@@ -2,18 +2,20 @@
 /**
  * Runs TLA+ models in parallel across worker slots while batching small models
  * to amortize `tla-ts` startup cost. Equivalent to `tla 'models/*.tla.ts' -noTE`.
+ *
+ * With `TLA_CACHE=<file>`, models that already passed with identical inputs are skipped. `--pending` only reports
+ * whether any model still needs checking, and runs without node_modules.
  */
 import { spawn } from "node:child_process";
-import { globSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
-import { buildBatches } from "./tla-lib.mjs";
-
-const require = createRequire(import.meta.url);
-const tlaCli = join(dirname(require.resolve("tla/package.json")), "dist", "cli.js");
+import { buildBatches, modelKey } from "./tla-lib.mjs";
 
 function runBatch(batch, flags) {
+  const require = createRequire(import.meta.url);
+  const tlaCli = join(dirname(require.resolve("tla/package.json")), "dist", "cli.js");
   return new Promise((resolve) => {
     const chunks = [];
     const child = spawn(process.execPath, [tlaCli, ...batch, ...flags], {
@@ -27,7 +29,7 @@ function runBatch(batch, flags) {
   });
 }
 
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((arg) => arg !== "--pending");
 const extraFlags = args.filter((arg) => arg.startsWith("-"));
 const explicitFiles = args.filter((arg) => !arg.startsWith("-"));
 const files =
@@ -40,13 +42,36 @@ if (files.length === 0) {
   process.exit(1);
 }
 
+const flags = extraFlags.length > 0 ? extraFlags : ["-noTE"];
+const cacheFile = process.env.TLA_CACHE;
+const keys = new Map();
+const verdicts = new Set(cacheFile && existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : []);
+if (cacheFile) {
+  const shared = [
+    "pnpm-lock.yaml",
+    "web/pnpm-lock.yaml",
+    "tsconfig.json",
+    "web/tsconfig.json",
+    "scripts/tla.mjs",
+    "scripts/tla-lib.mjs",
+  ];
+  const salt = JSON.stringify([process.version, flags, shared.map((file) => readFileSync(file, "utf8"))]);
+  for (const file of files) keys.set(file, modelKey(file, salt));
+}
+const pending = files.filter((file) => !verdicts.has(keys.get(file)));
+
+if (process.argv.includes("--pending")) {
+  console.log(`${pending.length} of ${files.length} TLA+ model(s) need checking.`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pending=${pending.length > 0}\n`);
+  process.exit(0);
+}
+
 const requested = Number(process.env.TLA_WORKERS);
 const workers = Math.max(
   1,
-  Math.min(files.length, requested > 0 ? Math.floor(requested) : Math.min(availableParallelism(), 8)),
+  Math.min(pending.length, requested > 0 ? Math.floor(requested) : Math.min(availableParallelism(), 8)),
 );
-const flags = extraFlags.length > 0 ? extraFlags : ["-noTE"];
-const batches = buildBatches(files, workers);
+const batches = buildBatches(pending, workers);
 
 let next = 0;
 let passed = 0;
@@ -57,20 +82,28 @@ const worker = async () => {
   while (next < batches.length) {
     const batch = batches[next++];
     const result = await runBatch(batch, flags);
-    if (result.code === 0) passed += batch.length;
-    else failures.push(result);
+    if (result.code === 0) {
+      passed += batch.length;
+      for (const file of batch) verdicts.add(keys.get(file));
+    } else failures.push(result);
   }
 };
 
 await Promise.all(Array.from({ length: workers }, worker));
 const elapsed = ((performance.now() - started) / 1000).toFixed(2);
 
+if (cacheFile) {
+  mkdirSync(dirname(cacheFile), { recursive: true });
+  const current = [...keys.values()].filter((key) => key !== null && verdicts.has(key));
+  writeFileSync(cacheFile, JSON.stringify(current));
+}
+
 if (failures.length > 0) {
   for (const failure of failures) {
     process.stderr.write(`\n--- TLA+ failed (${failure.batch.join(", ")}) ---\n${failure.output}`);
   }
-  console.error(`\nTLA+ failed in ${failures.length} batch(es) (${passed}/${files.length} models passed in ${elapsed}s).`);
+  console.error(`\nTLA+ failed in ${failures.length} batch(es) (${passed}/${pending.length} models passed in ${elapsed}s).`);
   process.exit(1);
 }
 
-console.log(`TLA+ checked ${passed} model(s) across ${workers} workers in ${elapsed}s.`);
+console.log(`TLA+ checked ${passed} model(s) across ${workers} workers in ${elapsed}s, ${files.length - pending.length} unchanged.`);

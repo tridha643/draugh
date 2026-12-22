@@ -32,6 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - run: node models/react/check.mjs
       - name: Typecheck, lint, format, fallow, and whitespace
         shell: bash
         run: |
@@ -52,48 +53,76 @@ jobs:
           exit "$rc"
 
   test:
-    name: Backend tests
+    name: Backend tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      kyber:
-        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
-        env:
-          POSTGRES_PASSWORD: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval=2s
-          --health-timeout=2s
-          --health-retries=30
-    env:
-      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Tune ephemeral test Postgres
-        run: |
-          node -e 'import("postgres").then(async ({default: pg}) => { const sql = pg(process.env.DRAUGH_TEST_DATABASE_URL); try { await sql`alter system set synchronous_commit = off`; await sql`select pg_reload_conf()`; } finally { await sql.end(); } })'
-      - run: pnpm test
+        with:
+          postgres: fast
+      - run: pnpm test --shard=${{ matrix.shard }}/3
 
   tla:
     name: TLA+ models
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      TLA_CACHE: .cache/tla.json
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # Models whose inputs already passed are skipped. Verdicts save even when another model fails.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TLA_CACHE }}
+          key: tla-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tla-
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - id: plan
+        run: node scripts/tla.mjs --pending
+      - if: steps.plan.outputs.pending == 'true'
+        uses: ./.github/actions/setup
+      # Some models import web/src, which needs web's own dependencies.
+      - if: steps.plan.outputs.pending == 'true'
+        run: pnpm --dir web install --frozen-lockfile
+      - if: steps.plan.outputs.pending == 'true'
+        run: node scripts/tla.mjs
+      - if: ${{ !cancelled() && steps.plan.outputs.pending == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TLA_CACHE }}
+          key: tla-${{ github.run_id }}-${{ github.run_attempt }}
+
+  web-test:
+    name: Web tests (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      # Some models import web/src, which needs web's own dependencies.
-      - run: pnpm --dir web install --frozen-lockfile
-      - run: pnpm tla
+        with:
+          dir: web
+      - run: pnpm --dir web test --shard=${{ matrix.shard }}/2
 
-  web:
-    name: Web tests & build
+  web-build:
+    name: Web build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -103,9 +132,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           dir: web
-          lockfile: web/pnpm-lock.yaml
-      # Tests run alone: sharing cores with the builds times out the property tests.
-      - run: pnpm --dir web test
       - run: pnpm web:check
 
   mutate-plan:
@@ -142,20 +168,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJson(needs.mutate-plan.outputs.shards) }}
-    services:
-      kyber:
-        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
-        env:
-          POSTGRES_PASSWORD: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval=2s
-          --health-timeout=2s
-          --health-retries=30
     env:
-      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
       SHARD_JSON: ${{ toJson(matrix.shard) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -163,9 +176,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Tune ephemeral test Postgres
-        run: |
-          node -e 'import("postgres").then(async ({default: pg}) => { const sql = pg(process.env.DRAUGH_TEST_DATABASE_URL); try { await sql`alter system set synchronous_commit = off`; await sql`select pg_reload_conf()`; } finally { await sql.end(); } })'
+        with:
+          postgres: fast
       - name: Run mutation shard
         run: pnpm mutate:plan --run-shard --concurrency 4
 
@@ -174,25 +186,13 @@ jobs:
     if: inputs.benchmarks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      kyber:
-        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
-        env:
-          POSTGRES_PASSWORD: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval=2s
-          --health-timeout=2s
-          --health-retries=30
-    env:
-      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          postgres: durable
       - run: pnpm --dir web install --frozen-lockfile
       - name: Run benchmarks
         shell: bash
