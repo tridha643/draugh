@@ -33,7 +33,7 @@
     "web:install": "pnpm --dir web install",
     "web:dev": "pnpm --dir web dev",
     "web:build": "pnpm --dir web build",
-    "web:check": "pnpm --dir web typecheck && pnpm --dir web build",
+    "web:check": "pnpm --dir web typecheck && pnpm --dir web imports && pnpm --dir web build",
     "daemon": "node src/main.ts daemon",
     "serve": "node src/main.ts serve",
     "mcp": "node src/main.ts mcp",
