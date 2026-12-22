@@ -31,5 +31,13 @@ export function navShortcut(e: NavKey): NavShortcut | null {
   return STEP_KEYS[e.key] ?? null;
 }
 
+const PC_KEYS: Readonly<Record<string, string>> = { "⌘": "Ctrl", "⌥": "Alt", "⇧": "Shift", "⌫": "Backspace" };
+
+/** The PC name of a Mac key cap, or the cap itself. */
+export const pcKey = (cap: string): string => PC_KEYS[cap] ?? cap;
+
+/** A shortcut written with Mac glyphs, as this keyboard prints it: `⌘⇧Z` stays, or becomes `Ctrl+Shift+Z`. */
+export const keyLabel = (mac: string, apple: boolean): string => (apple ? mac : mac.replace(/[⌘⌥⇧]/g, (cap) => `${pcKey(cap)}+`));
+
 /** True on Apple keyboards, where the command key is ⌘ rather than Ctrl. */
 export const isApplePlatform = (platform: string): boolean => /mac|iphone|ipad|ipod/i.test(platform);

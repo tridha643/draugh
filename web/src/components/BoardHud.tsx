@@ -18,6 +18,7 @@ import {
   CARD_CHROME_PX,
   EDGE_TOOLBAR_GAP_PX,
   IMAGE_ACCEPT,
+  keys,
   MOD_KEY,
   NO_SHAPES,
   worldToScreenBox,
@@ -253,7 +254,7 @@ export function BoardHud({
         hidden={readonlyBoard}
         className="activity-toggle"
         data-activity-toggle=""
-        title="Activity (⌘⇧H)"
+        title={`Activity (${keys("⌘⇧H")})`}
         aria-label="Activity"
         aria-expanded={activityOpen}
         onPointerDown={(event) => event.stopPropagation()}

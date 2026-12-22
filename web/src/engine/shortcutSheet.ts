@@ -1,3 +1,5 @@
+import { pcKey } from "./shortcuts";
+
 /** One row of the shortcut sheet: what it does and the keys that do it (alternatives are separate entries). */
 export interface ShortcutRow {
   readonly label: string;
@@ -105,5 +107,5 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
 /** One way to trigger a row, as the key caps to draw, for the platform's keyboard. */
 export function rowCombos(row: ShortcutRow, apple: boolean): string[][] {
   const keys = apple ? row.keys : (row.pcKeys ?? row.keys);
-  return keys.map((combo) => combo.split(" ").map((k) => (k === "Mod" ? (apple ? "⌘" : "Ctrl") : k)));
+  return keys.map((combo) => combo.split(" ").map((k) => (k === "Mod" ? "⌘" : k)).map((k) => (apple ? k : pcKey(k))));
 }

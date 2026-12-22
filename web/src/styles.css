@@ -1765,7 +1765,7 @@ h4.x-md__heading {
 
 /* Grows from ⋮: its right edge sits on the trigger's unless a panel is in the way, tools run two per line where the stage is wide enough. */
 .overflow-menu {
-  --menu-w: min(428px, calc(100% - var(--stage-left) - var(--pop-right)));
+  --menu-w: min(460px, calc(100% - var(--stage-left) - var(--pop-right)));
   position: absolute;
   bottom: calc(100% + 8px + var(--hud-lift));
   right: clamp(var(--pop-right), var(--menu-right, 0px), calc(100% - var(--stage-left) - var(--menu-w)));

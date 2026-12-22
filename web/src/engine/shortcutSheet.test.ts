@@ -25,6 +25,7 @@ describe("rowCombos", () => {
     const row = { label: "Quick switcher", keys: ["Mod K"] };
     expect(rowCombos(row, true)).toEqual([["⌘", "K"]]);
     expect(rowCombos(row, false)).toEqual([["Ctrl", "K"]]);
+    expect(rowCombos({ label: "Redo", keys: ["Mod ⇧ Z", "⌫"] }, false)).toEqual([["Ctrl", "Shift", "Z"], ["Backspace"]]);
   });
 
   it("keeps each alternative as its own combo", () => {

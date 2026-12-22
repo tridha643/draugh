@@ -1,3 +1,5 @@
+import { keyLabel } from "./shortcuts";
+
 /** Quick Switcher sections, in the order an empty query lists them. */
 export type CommandGroup = "Linked cards" | "Actions" | "Cards" | "Frames" | "Boards" | "Palette";
 
@@ -107,6 +109,7 @@ export function boardCommands(ctx: CommandContext): Command[] {
     hint,
     run: () => ctx.run({ kind }),
   });
+  const apple = ctx.mod === "⌘";
   const editing = !ctx.readonly;
   const workspace = editing && ctx.boards !== null;
   const active = ctx.cards.find((c) => c.id === ctx.activeCardId);
@@ -126,18 +129,18 @@ export function boardCommands(ctx: CommandContext): Command[] {
   }
   return [
     ...linked,
-    action("fit", "Zoom to fit", "fit all overview", "⇧1"),
-    action("zoom-reset", "Zoom to 100%", "reset actual size", `${ctx.mod} 0`),
+    action("fit", "Zoom to fit", "fit all overview", keyLabel("⇧1", apple)),
+    action("zoom-reset", "Zoom to 100%", "reset actual size", keyLabel("⌘0", apple)),
     action("search", "Find a card", "search filter", "/"),
     action("shortcuts", "Keyboard shortcuts", "help keys cheatsheet", "?"),
     ...(editing
       ? [
-          action("activity", "Activity", "history snapshots restore", `${ctx.mod} ⇧ H`),
+          action("activity", "Activity", "history snapshots restore", keyLabel("⌘⇧H", apple)),
           action("timeline", "Agent timeline", "trace runs"),
-          action("tidy", "Tidy tree", "layout arrange", "⇧L"),
+          action("tidy", "Tidy tree", "layout arrange", keyLabel("⇧L", apple)),
         ]
       : []),
-    ...(workspace ? [action("feed", "Activity feed", "inbox unread updates"), action("sidebar", "Show or hide the sidebar", "boards projects", `${ctx.mod} B`)] : []),
+    ...(workspace ? [action("feed", "Recent across boards", "activity feed inbox unread updates"), action("sidebar", "Show or hide the sidebar", "boards projects", keyLabel("⌘B", apple))] : []),
     ...cards,
     ...(ctx.frames ?? []).map(
       (f): Command => ({ id: `frame:${f.id}`, group: "Frames", title: f.name || f.id, keywords: `frame excalidraw layer ${f.id}`, hint: "frame", run: () => ctx.run({ kind: "frame", id: f.id }) }),
