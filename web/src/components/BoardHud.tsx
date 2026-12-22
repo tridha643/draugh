@@ -38,17 +38,11 @@ import { CollapsibleDock, PaletteSwitcher, ViewControls } from "./CollapsibleDoc
 import { Icon, MorphIcon } from "./icons";
 import { Minimap, type MinimapHandle } from "./Minimap";
 import { Presence } from "./motion";
+import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "./panelLoaders";
 
 const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
-
-export const loadCommandPalette = () =>
-  import("./CommandPalette").then((mod) => ({ default: mod.BoardCommandPalette }));
-export const loadSelectionToolbar = () =>
-  import("./SelectionToolbar").then((mod) => ({ default: mod.SelectionToolbar }));
-export const loadSearchBar = () =>
-  import("./SearchBar").then((mod) => ({ default: mod.SearchBar }));
 
 const ActivityDrawer = lazy(() =>
   import("./ActivityDrawer").then((mod) => ({ default: mod.ActivityDrawer })),

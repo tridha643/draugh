@@ -11,11 +11,11 @@ const TESTS = "\\.test\\.ts$|^src/testCanvas\\.ts$";
 export default {
   forbidden: [
     {
-      name: "no-runtime-cycles",
-      comment: "Modules in a cycle can read each other before they initialize. Type-only imports erase, so they don't count.",
+      name: "no-cycles",
+      comment: "Modules in a cycle can read each other before they initialize. Type-only cycles count too.",
       severity: "error",
       from: {},
-      to: { circular: true, viaOnly: { dependencyTypesNot: ["type-only"] } },
+      to: { circular: true },
     },
     {
       name: "no-unresolvable",
@@ -47,10 +47,10 @@ export default {
     },
     {
       name: "engine-without-ui",
-      comment: "models/ runs the engine in Node, so it must not load React components or app state.",
+      comment: "models/ runs the engine in Node, so it must not import React components or app state.",
       severity: "error",
       from: { path: "^src/engine/", pathNot: TESTS },
-      to: { path: "^src/", pathNot: "^src/(engine/|host\\.ts$|types\\.ts$)", dependencyTypesNot: ["type-only"] },
+      to: { path: "^src/", pathNot: "^src/(engine/|host\\.ts$|types\\.ts$)" },
     },
   ],
   options: {

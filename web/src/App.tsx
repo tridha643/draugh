@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { BoardHud, loadCommandPalette, type HudRefs } from "./components/BoardHud";
+import { BoardHud, type HudRefs } from "./components/BoardHud";
+import { loadCommandPalette } from "./components/panelLoaders";
 import { CanvasStage } from "./components/CanvasStage";
 import type { LaserOverlayHandle } from "./components/LaserOverlay";
 import type { MinimapHandle } from "./components/Minimap";
