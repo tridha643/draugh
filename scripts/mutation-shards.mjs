@@ -3,8 +3,9 @@
  * Plans and runs balanced Fallow mutation shards for GitHub Actions matrix execution.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { planShards, shardArgs } from "./mutation-shards-lib.mjs";
@@ -24,6 +25,30 @@ function runFallowPlan(mode, changedSince) {
   return JSON.parse(raw);
 }
 
+function runShard(shard, { changedSince, concurrency }) {
+  if (shard.mode === "changed" && shard.paths.length > 0) {
+    const dir = mkdtempSync(join(tmpdir(), "fallow-shard-"));
+    const diffFile = join(dir, "shard.diff");
+    try {
+      const diff = execFileSync("git", ["diff", `${changedSince}...HEAD`, "--", ...shard.paths], {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      if (!diff.trim()) {
+        throw new Error(`Empty git diff for ${changedSince}...HEAD -- ${shard.paths.join(" ")}`);
+      }
+      writeFileSync(diffFile, diff);
+      const args = shardArgs(shard, { changedSince, concurrency, diffFile });
+      execFileSync(process.execPath, [fallowBin, ...args], { stdio: "inherit" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    return;
+  }
+  const args = shardArgs(shard, { changedSince, concurrency });
+  execFileSync(process.execPath, [fallowBin, ...args], { stdio: "inherit" });
+}
+
 const { values } = parseArgs({
   options: {
     all: { type: "boolean", default: false },
@@ -38,11 +63,10 @@ const { values } = parseArgs({
 
 if (values["run-shard"]) {
   const shard = JSON.parse(process.env.SHARD_JSON);
-  const args = shardArgs(shard, {
+  runShard(shard, {
     changedSince: values["changed-since"],
     concurrency: Number(values.concurrency),
   });
-  execFileSync(process.execPath, [fallowBin, ...args], { stdio: "inherit" });
 } else {
   const mode = values.all ? "all" : "changed";
   const result = planShards(runFallowPlan(mode, values["changed-since"]), {
