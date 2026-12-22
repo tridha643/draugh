@@ -2,7 +2,7 @@
  * Models one live feed from `makeEventBus` in `src/adapters/events/bus.ts`. Saved events arrive through Kyber
  * (`src/adapters/kyber/events.ts`) and ephemeral ones through an in-process PubSub, so the two can swap order.
  * `viewport.focus` and `trace.updated` carry the board's current seq, but `formatSseFrame` in
- * `src/adapters/http/server.ts` sends them without an `id:`. An SSE client reconnects with the last `id:` it saw as
+ * `src/adapters/http/live-events.ts` sends them without an `id:`. An SSE client reconnects with the last `id:` it saw as
  * `Last-Event-ID`. One frame is one step because the client handles frames in order.
  *
  * Left out: the 1,000-event pages (see `event-replay.tla.ts`) and `workspace.updated`, whose seq is always 0.

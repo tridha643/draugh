@@ -1,6 +1,6 @@
 /**
  * Models one agent's `wait_for_feedback`: `waitForFeedback` in `src/control/marks.ts` reached through
- * `src/adapters/http/server.ts`, or over stdio through `serveLines` in `src/adapters/mcp/server.ts`. A timeout or a
+ * `src/adapters/http/routes/marks.ts`, or over stdio through `serveLines` in `src/adapters/mcp/server.ts`. A timeout or a
  * cancellation only ends the wait for a mark. `takeUserFeedback` moves the in-memory cursor and returns the marks without
  * yielding, and the cursor is saved in the background, so taking marks is one step.
  *
