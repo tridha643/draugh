@@ -250,19 +250,6 @@ describe("which failures keep a write", () => {
     expect(client.online).toBe(true);
   });
 
-  it("asks the page to sign in again when a replayed write is unauthorized", async () => {
-    const sent = heldServer();
-    const { client } = liveClient();
-    const onUnauthorized = vi.fn();
-    window.addEventListener("draugh:unauthorized", onUnauthorized);
-    void client.deleteCard("a");
-    await sent[0]!.answer("lost");
-    await vi.advanceTimersByTimeAsync(RETRY_MS);
-    await sent[1]!.answer(401);
-    window.removeEventListener("draugh:unauthorized", onUnauthorized);
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
-  });
-
   it("holds 200 writes and refuses the next one, then has room again after a replay", async () => {
     const sent = heldServer();
     const { client, pending } = liveClient();

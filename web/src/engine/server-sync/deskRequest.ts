@@ -16,7 +16,6 @@ export async function requestJson(url: string, path: string, init?: RequestInit)
     throw new UnreachableError(`${method} ${path}`);
   });
   const failure = `${method} ${path} → ${response.status}`;
-  if (response.status === 401) window.dispatchEvent(new Event("draugh:unauthorized"));
   if (GATEWAY_STATUSES.has(response.status)) {
     throw new UnreachableError(failure);
   }

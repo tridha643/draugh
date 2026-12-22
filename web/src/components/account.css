@@ -1,11 +1,6 @@
 .account-button {
-  justify-content: space-between;
   margin-top: 6px;
   flex-shrink: 0;
-}
-.account-button span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .account-page {
   height: 100%;

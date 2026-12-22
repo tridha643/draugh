@@ -16,7 +16,6 @@ export async function authRequest(path: string, data?: unknown) {
       ? {}
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
   });
-  if (response.status === 401) window.dispatchEvent(new Event("draugh:unauthorized"));
   if (response.status === 400 && path === "oauth")
     throw new Error("Check the identity or restart authentication in the MCP client.");
   if (response.status === 409 && path === "oauth")
