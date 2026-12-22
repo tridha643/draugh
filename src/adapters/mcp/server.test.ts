@@ -124,7 +124,7 @@ describe("adapters/mcp/server JSON-RPC messages", () => {
     expect((await rpc("tools/call", { arguments: {} }))?.error?.code).toBe(-32602);
     expect((await rpc("resources/list"))?.error).toEqual({ code: -32601, message: "Method not found: resources/list" });
     expect(await notify("resources/list")).toBeNull();
-    expect((await send([1, 2]))?.error?.code).toBe(-32600);
+    expect((await send([1, 2]))?.error).toEqual({ code: -32600, message: "Invalid Request" });
   });
 });
 
