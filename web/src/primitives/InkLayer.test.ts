@@ -16,8 +16,8 @@ import { InkShapeView, inkRotateTransform } from "./InkShapeView";
 import { ROUGH_STYLE } from "./roughInkPaths";
 import { strokePath } from "./inkStrokePath";
 
-it.each([true, false])("uses world-sized clipping only on desktop for both ink layers (touch: %s)", (touch) => {
-  vi.stubGlobal("matchMedia", () => ({ matches: touch }));
+it.each([true, false])("keeps both ink layers small in Safari and world-sized elsewhere (Safari: %s)", (safari) => {
+  if (safari) vi.stubGlobal("GestureEvent", class {});
   try {
     const layers = [
       createElement(InkLayer, { ink: [], marks: [], targets: () => null }),
@@ -27,9 +27,9 @@ it.each([true, false])("uses world-sized clipping only on desktop for both ink l
       const host = document.createElement("div");
       host.innerHTML = renderToStaticMarkup(layer);
       const svg = host.querySelector("svg")!;
-      expect(svg.style.width).toBe(touch ? "" : "2000000px");
-      expect(svg.style.overflow).toBe(touch ? "" : "hidden");
-      expect(svg.hasAttribute("viewBox")).toBe(!touch);
+      expect(svg.style.width).toBe(safari ? "" : "2000000px");
+      expect(svg.style.overflow).toBe(safari ? "" : "hidden");
+      expect(svg.hasAttribute("viewBox")).toBe(!safari);
     }
   } finally {
     vi.unstubAllGlobals();

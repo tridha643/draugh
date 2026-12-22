@@ -1,6 +1,5 @@
 import { frameIndex } from "../engine/structure";
 import { memo, useId, useMemo, type ReactElement } from "react";
-import { isTouchScreen } from "../components/motion";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/noteLeader";
 import { noteTargetBounds, type TargetLookup } from "../engine/noteTargetBounds";
@@ -15,8 +14,8 @@ const WORLD_SVG = {
   style: { left: -WORLD_HALF_PX, top: -WORLD_HALF_PX, width: 2 * WORLD_HALF_PX, height: 2 * WORLD_HALF_PX, overflow: "hidden" },
 } as const;
 
-// why: WebKit allocates tiles for both world-sized SVGs as a phone pans, even when there's no ink.
-const inkViewport = () => isTouchScreen() ? undefined : WORLD_SVG;
+// why: Safari allocates tiles for both world-sized SVGs as the Board pans, even when there's no ink, until the tab crashes.
+const inkViewport = () => "GestureEvent" in window ? undefined : WORLD_SVG;
 
 interface InkLayerProps {
   readonly frames?: readonly CanvasFrame[];
