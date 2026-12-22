@@ -15,6 +15,16 @@ const pageState = () => ({
   build: new URL(import.meta.url).pathname.split("/").at(-1) ?? "",
 });
 
+// why: every failure lands in the promise, because logging must never stop the Board from opening.
+async function send(entry: object): Promise<void> {
+  await fetch(`${apiBase()}/v1/browser-log`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(entry),
+    keepalive: true,
+  });
+}
+
 export function logToServer(event: "opened" | "error" | "stale-build", details: object = {}): void {
   const entry = {
     event,
@@ -23,12 +33,7 @@ export function logToServer(event: "opened" | "error" | "stale-build", details: 
     page: pageState(),
     ...details,
   };
-  void fetch(`${apiBase()}/v1/browser-log`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(entry),
-    keepalive: true,
-  }).catch(() => undefined);
+  void send(entry).catch(() => undefined);
 }
 
 function saveActivity(killedByBrowser: boolean): void {
@@ -89,6 +94,7 @@ export function startBrowserLog(): void {
   });
   window.addEventListener("pageshow", () => {
     closing = false;
+    notedAt = 0;
     note("idle");
   });
 }

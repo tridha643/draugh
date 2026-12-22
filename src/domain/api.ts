@@ -435,6 +435,7 @@ export const BrowserLogEntry = Schema.Struct({
   message: Schema.optionalKey(LogText),
   stack: Schema.optionalKey(LogText),
 });
+export type BrowserLogEntry = typeof BrowserLogEntry.Type;
 
 const WEBHOOK_FORMATS = ["draugh", "grok-routine"] as const;
 

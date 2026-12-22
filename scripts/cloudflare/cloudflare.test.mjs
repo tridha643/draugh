@@ -973,6 +973,11 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       for (const [method, path, body] of refused.toReversed()) {
         assert.equal((await send(method, path, body)).status, 200, `owner ${method} ${path}`);
       }
+      const opened = { event: "opened", board: "main", screen: "402x714@3", page: { doing: "idle", cards: 0, build: "a.js" } };
+      assert.equal((await agent("POST", "/v1/browser-log", opened)).status, 403);
+      assert.equal((await send("POST", "/v1/browser-log", opened)).status, 202);
+      assert.equal((await send("POST", "/v1/browser-log", {})).status, 400);
+      assert.equal((await send("POST", "/v1/browser-log", { ...opened, message: "x".repeat(20_000) })).status, 413);
       assert.deepEqual(h.workspaceBroadcasts.slice(-2).map((c) => [c.boardId, c.marksOnly]), [[board.id, false], [null, false]]);
     } finally {
       h.sqlStorage.close();

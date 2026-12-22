@@ -8,6 +8,7 @@ import {
   withOrigin,
 } from "../../../domain/api.ts";
 import { requestScheme, validatedHost } from "../access.ts";
+import { writeBrowserLog } from "../browser-log.ts";
 import type { RequestCtx } from "../request-context.ts";
 import { MARKDOWN_CONTENT_TYPE, sendJson, sendJsonRaw, sendResponseBody } from "../responses.ts";
 import { type AuthedRouteHandlers, jsonBodyRoute, type OpenRouteHandlers } from "../route-handlers.ts";
@@ -45,9 +46,7 @@ export const openServiceInfoRoutes = {
 
 export const serviceInfoRoutes = {
   "POST /v1/browser-log": jsonBodyRoute(202, BrowserLogEntry, async (entry, { req, caller }) => {
-    console.error(
-      `browser ${JSON.stringify({ ...entry, who: caller.instance, userAgent: req.headers["user-agent"] })}`,
-    );
+    writeBrowserLog(entry, caller.instance, req.headers["user-agent"]);
     return { logged: true };
   }),
   "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
