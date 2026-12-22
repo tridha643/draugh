@@ -13,7 +13,7 @@ import { currentCardScrollTop, resolveCardAnchor } from "../primitives/liveCardF
 import { useImageContent } from "../primitives/ImageCard";
 import { PEN_SIZE, useRedPen, useVisitStrokes, type PenState } from "./DeepDivePen";
 import { CompareBar, RevisionControls, useCompareSplit, useRevisionView } from "./DeepDiveRevisions";
-import { IconButton } from "./icons";
+import { IconButton } from "../primitives/icons";
 import { useDeferredClose } from "./motion";
 import { useAnchoredInk } from "./DiveAnchoredInk";
 import { DiveArtifact } from "./DiveArtifact";

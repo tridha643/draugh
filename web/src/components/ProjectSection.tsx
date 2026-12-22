@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import type { BoardSummary, ProjectGroup } from "../engine/workspace";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { type BoardListProps, BoardRow } from "./BoardRow";
 import { SidebarIconButton, SidebarActionMenu } from "./SidebarActionMenu";
 import { SidebarNameInput } from "./SidebarNameInput";

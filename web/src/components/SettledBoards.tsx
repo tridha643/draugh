@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import type { settledBoards } from "../engine/workspace";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { type BoardListProps, BoardRow } from "./BoardRow";
 import type { SidebarEdit, SidebarMenu } from "./sidebarEdit";
 

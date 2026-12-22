@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { Icon } from "../components/icons";
+import { Icon } from "./icons";
 import { zoomShortcut } from "../engine/shortcuts";
 import { isLocalNoteId, markRef, noteKey } from "../engine/notes";
 import { noteKeyAction, type NoteCommitVia } from "../engine/noteEditing";

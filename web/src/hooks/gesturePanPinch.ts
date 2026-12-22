@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { prefersReducedMotion } from "../components/motion";
+import { prefersReducedMotion } from "../engine/device";
 import { MIN_FLING_PX_PER_S } from "../engine/cameraMotion";
 import { panBy, pinchCamera } from "../engine/camera";
 import { trackVelocity } from "../engine/spring";

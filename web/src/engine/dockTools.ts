@@ -1,6 +1,6 @@
 import type { Tool } from "../types";
-import type { IconName } from "../engine/iconPaths";
-import { ALL_PINS, CORE_PINS, type PinId, type PinSpec } from "../engine/dockPins";
+import type { IconName } from "./iconPaths";
+import { ALL_PINS, CORE_PINS, type PinId, type PinSpec } from "./dockPins";
 
 export interface DockToolSpec {
   readonly tool: Tool;

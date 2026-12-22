@@ -1,4 +1,4 @@
-import type { SelectionOverlayHandle } from "../components/WorldOverlays";
+import type { SelectionOverlayHandle } from "./canvasHandles";
 import type { Camera } from "../engine/camera";
 import type { DomJournal } from "../engine/gesture";
 import { createSnapIndex, snapMoveIndexed, SNAP_THRESHOLD_PX } from "../engine/alignmentGuides";

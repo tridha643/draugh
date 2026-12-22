@@ -12,13 +12,12 @@ import { worldWaypoints, lineEndpoints, lineMidpoint } from "../engine/lineHandl
 import { isLineShape, type RigItem, type RigShape } from "../engine/rigShapes";
 import { normalizeDegrees } from "../engine/planeGeometry";
 import { rigFrame, selectionBounds } from "../engine/inkShapeBounds";
-import { isTouchScreen } from "./motion";
+import { isTouchScreen } from "../engine/device";
+import type { RigReadout, LiveRigState, RiggingBoxHandle } from "../hooks/canvasHandles";
 
 const READOUT_GAP_PX = 12;
 const READOUT_H_PX = 20;
 const MONO_CHAR_PX = 6.6;
-
-export type RigReadout = { readonly kind: "size"; readonly w: number; readonly h: number } | { readonly kind: "angle"; readonly rad: number };
 
 export interface RiggingBoxProps {
   readonly cards: readonly RigItem[];
@@ -26,17 +25,6 @@ export interface RiggingBoxProps {
   readonly zoom: LiveZoom;
   readonly activeReadout?: RigReadout | null;
   readonly onHandlePointerDown?: (handle: RigHandle, e: ReactPointerEvent<SVGGElement>) => void;
-}
-
-export interface LiveRigState {
-  readonly cards: readonly RigItem[];
-  readonly shapes: readonly RigShape[];
-  readonly readout: RigReadout | null;
-}
-
-export interface RiggingBoxHandle {
-  setDragOffset(dx: number, dy: number, active: boolean): void;
-  setLive(next: LiveRigState | null): void;
 }
 
 export const formatReadout = (r: RigReadout): string => (r.kind === "size" ? `${Math.round(r.w)} × ${Math.round(r.h)}` : `${normalizeDegrees(r.rad)}°`);

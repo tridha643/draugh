@@ -1,5 +1,5 @@
 import { FILL_STYLES } from "../../../src/domain/geo";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import type { StructureAction } from "../engine/structure";
 import type { ReactNode } from "react";
 import type { AlignMode, DistributeAxis } from "../engine/alignSelection";

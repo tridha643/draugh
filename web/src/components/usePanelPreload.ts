@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../components/panelLoaders";
-import { loadRiggingBox } from "../components/CanvasStage";
+import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "./panelLoaders";
+import { loadRiggingBox } from "./CanvasStage";
 
 export function usePanelPreload(loaded: boolean): void {
   useEffect(() => {

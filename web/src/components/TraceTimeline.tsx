@@ -3,7 +3,7 @@ import { relativeTime } from "../engine/activity";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { staggerStyle, useSwipeDismiss } from "./motion";
 
 interface TraceTimelineProps {

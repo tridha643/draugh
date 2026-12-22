@@ -3,9 +3,9 @@ import { createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetEngine, setEngine } from "./host";
-import { savedCanvas } from "./testCanvas";
-import type { Board, Card, InkShape, Mark } from "./types";
+import { resetEngine, setEngine } from "../host";
+import { savedCanvas } from "../testCanvas";
+import type { Board, Card, InkShape, Mark } from "../types";
 import { useBoardState } from "./useBoardState";
 
 type BoardState = ReturnType<typeof useBoardState>;

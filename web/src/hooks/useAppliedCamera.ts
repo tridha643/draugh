@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MinimapHandle } from "../components/Minimap";
+import type { MinimapHandle } from "./canvasHandles";
 import { cameraTransform, IDENTITY, snapCameraToDpr, type Camera } from "../engine/camera";
 import { saveCamera } from "../engine/savedCamera";
 import { createLiveZoom, type LiveZoom } from "../engine/liveZoom";

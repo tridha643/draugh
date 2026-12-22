@@ -1,15 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { cardPngUrl } from "../engine/server-sync/cardUrls";
 import type { Card } from "../types";
 import { MAX_MARK_TEXT } from "../../../src/domain/limits";
 import { normalizeEmbedUrl, selectionMark, type RegionMark } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
 import { parseXUrl } from "../engine/xUrl";
-import { isTouchScreen, useOriginToward } from "./motion";
+import { useOriginToward } from "./motion";
+import { isTouchScreen } from "../engine/device";
 import { useMermaidPreview } from "./useMermaidPreview";
-
-export type DialogMode = "ask" | "moodboard" | "mermaid" | "text-to-diagram" | "embed";
+import type { DialogMode } from "../hooks/boardPanels";
 
 interface GenerateDialogProps {
   readonly mode: DialogMode;

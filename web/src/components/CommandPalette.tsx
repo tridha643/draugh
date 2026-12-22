@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { boardCommands, filterCommands, stepIndex, type Command, type CommandContext } from "../engine/commands";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 interface CommandPaletteProps {
   readonly commands: readonly Command[];

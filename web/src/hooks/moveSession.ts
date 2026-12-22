@@ -1,5 +1,4 @@
-import type { RiggingBoxHandle } from "../components/RiggingBox";
-import type { SelectionOverlayHandle } from "../components/WorldOverlays";
+import type { RiggingBoxHandle, SelectionOverlayHandle } from "./canvasHandles";
 import { createSnapIndex, type Guide, type SnapIndex } from "../engine/alignmentGuides";
 import { resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
 import type { Camera } from "../engine/camera";

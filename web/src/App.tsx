@@ -2,11 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { BoardHud } from "./components/BoardHud";
 import type { HudRefs } from "./components/boardHudProps";
 import { loadCommandPalette } from "./components/panelLoaders";
+import { usePanelPreload } from "./components/usePanelPreload";
 import { CanvasStage } from "./components/CanvasStage";
-import type { LaserOverlayHandle } from "./components/LaserOverlay";
-import type { MinimapHandle } from "./components/Minimap";
-import type { RiggingBoxHandle } from "./components/RiggingBox";
-import type { SelectionOverlayHandle } from "./components/WorldOverlays";
+import type { LaserOverlayHandle, MinimapHandle, RiggingBoxHandle, SelectionOverlayHandle } from "./hooks/canvasHandles";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
 import type { ToastStore } from "./engine/toasts";
 import type { BoardActivity } from "./engine/workspace";
@@ -24,7 +22,7 @@ import { useSectionAnchors } from "./hooks/useSectionAnchors";
 import { useSelectionState } from "./hooks/useSelectionState";
 import type { ActiveInkOverlayHandle } from "./primitives/ActiveInkOverlay";
 import type { Palette } from "../../src/domain/board-values";
-import { useBoardState } from "./useBoardState";
+import { useBoardState } from "./hooks/useBoardState";
 import { resolveDockHint } from "./dockHint";
 import { useArrowPrefs } from "./useArrowPrefs";
 import { useBoardFocus } from "./useBoardFocus";
@@ -204,6 +202,7 @@ export function App({
     toolLockedRef,
     setLock,
   });
+  usePanelPreload(state.loaded);
 
   const gestures = useCanvasGestures({
     state,

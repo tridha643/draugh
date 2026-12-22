@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, type ReactElement } from "react";
 import { itemsInFrame } from "../engine/canvasFrames";
-import type { DialogMode } from "./GenerateDialog";
+import type { DialogMode } from "../hooks/boardPanels";
 import type { BoardHudProps } from "./boardHudProps";
 
 const GenerateDialog = lazy(() =>

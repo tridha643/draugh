@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement, type Ref } from "react";
 import { shortcutFrames } from "../engine/frameShortcut";
 import type { CanvasFrame } from "../types";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 interface FrameShortcutProps {
   readonly boardId: string;

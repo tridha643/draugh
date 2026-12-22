@@ -1,4 +1,4 @@
-import { isTouchScreen } from "./motion";
+import { isTouchScreen } from "../engine/device";
 import { ShapeOptions } from "./ShapeOptions";
 import { memo, useRef, useState, type ReactElement } from "react";
 import { placeToolbar } from "../engine/toolbarPlacement";

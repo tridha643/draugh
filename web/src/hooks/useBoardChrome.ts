@@ -1,5 +1,4 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { WelcomeAction } from "../components/BoardWelcome";
 import type { BoardSnapshot } from "../engine/activity";
 import { floatCanvas } from "../engine/floatingCanvas";
 import { DRAWER_MAX_PX } from "../engine/workspace";
@@ -7,14 +6,13 @@ import { filterCardIds } from "../engine/cardOrder";
 import { stageCramped, type ConnectionNotice } from "../engine/chrome";
 import type { CommandAction, CommandContext } from "../engine/commands";
 import type { OverflowAction } from "../engine/dockPins";
-import type { OverlayModal, Popover } from "./boardPanels";
+import type { OverlayModal, Popover, WelcomeAction } from "./boardPanels";
 import { PALETTES } from "../../../src/domain/board-values";
 import type { UseBoardChromeOptions } from "./boardChromeOptions";
 import { useBottomRowStack } from "./useBottomRowStack";
 import { useTldrFile } from "./useTldrFile";
 import { useCommandContext } from "./useCommandContext";
 import { useConnectionNotice } from "./useConnectionNotice";
-import { usePanelPreload } from "./usePanelPreload";
 import { useSearchActions, type SearchActions } from "./useSearchActions";
 import { useTidyTree } from "./useTidyTree";
 import { usePanelToggles, type PanelToggles } from "./usePanelToggles";
@@ -215,7 +213,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
   const searchActions = useSearchActions(options, searchQuery, setSearchQuery, setPopover);
   const notice = useConnectionNotice(options);
   useBottomRowStack(appRef, state.readonly, setStacked);
-  usePanelPreload(state.loaded);
 
   return {
     stacked,

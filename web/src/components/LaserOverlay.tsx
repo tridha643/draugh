@@ -1,6 +1,7 @@
 import { getStroke } from "perfect-freehand";
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, type ReactElement } from "react";
 import { outlinePath } from "../primitives/inkStrokePath";
+import type { LaserOverlayHandle } from "../hooks/canvasHandles";
 
 export const LASER_LIFE_MS = 650;
 
@@ -8,10 +9,6 @@ interface LaserSample {
   readonly x: number;
   readonly y: number;
   readonly t: number;
-}
-
-export interface LaserOverlayHandle {
-  push(x: number, y: number): void;
 }
 
 export const LaserOverlay = memo(

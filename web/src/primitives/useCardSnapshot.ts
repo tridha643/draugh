@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { cardPngUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
-import { markSnapshot } from "../hooks/missingSnapshots";
+import { markSnapshot } from "./missingSnapshots";
 import type { Card } from "../types";
 
 const RETRY_MS = [3_000, 10_000, 30_000, 60_000];

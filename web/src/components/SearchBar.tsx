@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type ReactElement } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 interface SearchBarProps {
   readonly query: string;

@@ -4,7 +4,7 @@ import type { SnapshotView } from "../engine/server-sync/cardUrls";
 import { useZoomedOut } from "../hooks/screenScale";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CardSnapshots } from "../primitives/useCardSnapshot";
-import { isSafari } from "./motion";
+import { isSafari } from "../engine/device";
 
 const SHARP_FROM = 2;
 

@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Card } from "../types";
 import { AgentWorkingLayer } from "./AgentWorking";
-import { MorphIcon } from "./icons";
+import { MorphIcon } from "../primitives/icons";
 
 let host: HTMLDivElement;
 let root: Root;

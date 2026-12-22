@@ -6,7 +6,7 @@ import { phoneHint } from "../engine/phoneHint";
 import { phoneExtras, phoneRow } from "../engine/toolGroups";
 import type { Tool } from "../types";
 import { DockActionButton, DockLockBadge, DockToolButton } from "./DockButtons";
-import { dockToolOf, SELECT_SPEC, TOOL_SPECS, type DockToolSpec } from "./dockTools";
+import { dockToolOf, SELECT_SPEC, TOOL_SPECS, type DockToolSpec } from "../engine/dockTools";
 import { FlickButton } from "./FlickButton";
 import type { OverflowMenuProps } from "./OverflowMenu";
 import { ToolTray } from "./ToolTray";

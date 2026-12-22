@@ -8,7 +8,7 @@ import type { NoteActionsController } from "../hooks/useNoteActions";
 import type { SectionAnchorsController } from "../hooks/useSectionAnchors";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card, Frame, InkShape, Tool } from "../types";
-import type { useBoardState } from "../useBoardState";
+import type { useBoardState } from "../hooks/useBoardState";
 
 export interface CanvasStageProps {
   readonly state: ReturnType<typeof useBoardState>;

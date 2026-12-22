@@ -4,7 +4,7 @@ import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
 import { formatDuration, parseTraceFile, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";
 import type { Card } from "../types";
-import { Icon, IconButton } from "../components/icons";
+import { Icon, IconButton } from "./icons";
 
 const assetHref = (url: string): string => (url.startsWith("/") ? `${apiBase()}${url}` : url);
 

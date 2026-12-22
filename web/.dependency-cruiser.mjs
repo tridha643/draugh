@@ -65,10 +65,33 @@ export default {
     {
       name: "engine-without-react",
       comment:
-        "src/engine is plain board logic. Put the hook in src/hooks or the component in src/components, and have it call an engine function that takes and returns plain data. src/useBoardState.ts is where the engine meets React state, undo and server sync.",
+        "src/engine is plain board logic. Put the hook in src/hooks or the component in src/components, and have it call an engine function that takes and returns plain data. src/hooks/useBoardState.ts is where the engine meets React state, undo and server sync.",
       severity: "error",
       from: { path: "^src/engine/", pathNot: TESTS },
       to: { path: "(^|/)node_modules/(@types/)?react(-dom)?/" },
+    },
+    {
+      name: "primitives-below-hooks",
+      comment:
+        "Layers run components, hooks, primitives, engine, and each imports only from itself or below. Move the shared part down: plain logic and constants into src/engine, small shared UI into src/primitives.",
+      severity: "error",
+      from: { path: "^src/primitives/", pathNot: TESTS },
+      to: { path: "^src/", pathNot: "^src/(primitives/|engine/|host\\.ts$|types\\.ts$)" },
+    },
+    {
+      name: "hooks-below-components",
+      comment:
+        "Layers run components, hooks, primitives, engine, and each imports only from itself or below. If the hook needs a component's ref handle, declare that type in src/hooks/canvasHandles.ts. Move shared constants and plain logic into src/engine.",
+      severity: "error",
+      from: { path: "^src/hooks/", pathNot: TESTS },
+      to: { path: "^src/", pathNot: "^src/(hooks/|primitives/|engine/|host\\.ts$|types\\.ts$)" },
+    },
+    {
+      name: "components-below-app",
+      comment: "App.tsx and the other files directly in src assemble the layers, so components must not import them. Pass the value in as a prop, or move the shared part into src/hooks or src/engine.",
+      severity: "error",
+      from: { path: "^src/components/", pathNot: TESTS },
+      to: { path: "^src/[^/]+$", pathNot: "^src/(host|types)\\.ts$" },
     },
     {
       name: "wire-decoders-stay-in-server-sync",

@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 export function BoardFilter({
   query,

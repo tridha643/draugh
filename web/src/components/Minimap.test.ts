@@ -9,7 +9,8 @@ import { minimapPointToCamera, minimapTransform, minimapWorld, viewportWorldRect
 import { targetLookup } from "../engine/noteTargetBounds";
 import type { Card } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { Minimap, type MinimapHandle } from "./Minimap";
+import { Minimap } from "./Minimap";
+import type { MinimapHandle } from "../hooks/canvasHandles";
 
 const roots: Array<{ root: Root; el: HTMLElement }> = [];
 

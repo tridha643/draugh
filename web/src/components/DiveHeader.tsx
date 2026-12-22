@@ -2,10 +2,10 @@ import { useEffect, type Dispatch, type ReactElement, type RefObject, type SetSt
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { CardNeighborhood, OrderedCard } from "../engine/cardOrder";
 import type { Card } from "../types";
-import { ShareMenu } from "./CardMenus";
+import { ShareMenu } from "../primitives/CardMenus";
 import { CardPickerMenu } from "./CardNavigator";
 import type { PenState } from "./DeepDivePen";
-import { Icon, IconButton } from "./icons";
+import { Icon, IconButton } from "../primitives/icons";
 import type { DiveKind } from "./diveKind";
 
 export type DiveViewport = "desktop" | "mobile";

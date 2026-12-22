@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from "react";
 import { originTowardTrigger } from "../engine/chrome";
 import { runSpring, SPRINGS, trackVelocity, type PointerSample } from "../engine/spring";
+import { isTouchScreen, prefersReducedMotion } from "../engine/device";
 
 export function useOriginToward(ref: RefObject<HTMLElement | null>, trigger: string, centered: boolean, placement?: number): void {
   useLayoutEffect(() => {
@@ -17,12 +18,6 @@ export function useOriginToward(ref: RefObject<HTMLElement | null>, trigger: str
 }
 
 export const EXIT_MS = 160;
-
-export const isTouchScreen = (): boolean => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
-
-export const isSafari = (): boolean => typeof window !== "undefined" && "GestureEvent" in window;
-
-export const prefersReducedMotion = (): boolean => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function usePresence(show: boolean): boolean {
   const [mounted, setMounted] = useState(show);

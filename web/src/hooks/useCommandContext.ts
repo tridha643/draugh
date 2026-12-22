@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { PALETTE_LABELS } from "../components/PaletteSwitcher";
+import { PALETTE_LABELS } from "../engine/paletteLabels";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { orderBoardStops } from "../engine/boardNavigation";
 import type { CommandAction, CommandContext } from "../engine/commands";

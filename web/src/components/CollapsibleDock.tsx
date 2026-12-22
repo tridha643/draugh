@@ -1,12 +1,12 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import type { Tool } from "../types";
-import { Icon, IconButton } from "./icons";
+import { Icon, IconButton } from "../primitives/icons";
 import { DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
-import { prefersReducedMotion } from "./motion";
+import { prefersReducedMotion } from "../engine/device";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
 import { DockTools } from "./DockTools";
-import { CORE_IDS, PIN_BY_ID, TOOL_SPECS, SELECT_SPEC, CORE_TOOLS } from "./dockTools";
+import { CORE_IDS, PIN_BY_ID, TOOL_SPECS, SELECT_SPEC, CORE_TOOLS } from "../engine/dockTools";
 import type { OverflowMenuProps } from "./OverflowMenu";
 import { useIsPhone } from "./useIsPhone";
 

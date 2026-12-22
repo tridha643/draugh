@@ -31,15 +31,12 @@ import {
 import { notePosition, type TargetLookup } from "../engine/noteTargetBounds";
 import type { Card, CanvasFrame, InkShape, Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { MinimapInkGlyph } from "./MinimapInkGlyph";
 import { useMinimapOpen } from "./useMinimapOpen";
+import type { MinimapHandle } from "../hooks/canvasHandles";
 
 const VIEW_RADIUS = 3.5;
-
-export interface MinimapHandle {
-  syncCamera: (cam: Camera) => void;
-}
 
 interface MinimapProps {
   readonly cards: readonly Card[];

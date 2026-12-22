@@ -2,7 +2,7 @@ import { memo, useRef, useState, type ReactElement } from "react";
 import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import { GROUPED_TOOLS } from "../engine/toolGroups";
 import type { OverflowMenuProps } from "./OverflowMenu";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { useOriginToward } from "./motion";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { useRovingMenu } from "./useRovingMenu";
