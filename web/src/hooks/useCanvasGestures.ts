@@ -18,7 +18,7 @@ import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal, penRest, type PenRest } from "../engine/gesture";
 import { bucketFill, eraseAt, normalizeRect } from "../engine/interaction";
 import type { NoteResizeEdge, TargetLookup } from "../engine/notes";
-import type { RigHandle } from "../engine/rigging";
+import type { RigHandle } from "../engine/riggingGeometry";
 import { resolveBoardInk } from "../engine/sectionAnchor";
 import {
   findSnapIndexed,

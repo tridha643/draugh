@@ -3,7 +3,7 @@ import { createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { unionBounds, type Camera } from "../engine/camera";
+import { unionBoundsOrNull, type Camera } from "../engine/camera";
 import { minimapPointToCamera, minimapTransform, minimapWorld, viewportWorldRect, worldToMinimap } from "../engine/minimap";
 import { targetLookup } from "../engine/notes";
 import type { Card } from "../types";
@@ -23,7 +23,7 @@ const VIEWPORT = { w: 1200, h: 800 };
 const cardAt = (id: string, x: number, y: number): Card => ({ id, kind: "html", title: id, order: 0, url: `/s/${id}`, frame: { x, y, w: 600, h: 400 }, rev: 1 });
 /** A board far larger than the viewport, so the view rect is a small part of the map. */
 const FAR_CARDS = [cardAt("a", 0, 0), cardAt("b", 6000, 4000)];
-const T = minimapTransform(minimapWorld(unionBounds(FAR_CARDS.map((c) => c.frame)), viewportWorldRect({ x: 0, y: 0, z: 1 }, VIEWPORT)));
+const T = minimapTransform(minimapWorld(unionBoundsOrNull(FAR_CARDS.map((c) => c.frame)), viewportWorldRect({ x: 0, y: 0, z: 1 }, VIEWPORT)));
 
 /** Where the middle of what `cam` shows sits on the map. */
 function viewCenter(cam: Camera): Point {

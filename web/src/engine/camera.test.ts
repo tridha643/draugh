@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBoundsOrNull, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
 import { flingDistance, worldToScreen } from "./camera.reference";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
@@ -69,8 +69,8 @@ describe("applyWheel", () => {
 
 describe("fit to board", () => {
   it("unions bounds and returns null for nothing", () => {
-    expect(unionBounds([])).toBeNull();
-    expect(unionBounds([{ x: 0, y: 0, w: 10, h: 10 }, { x: -5, y: 20, w: 10, h: 5 }])).toEqual({ x: -5, y: 0, w: 15, h: 25 });
+    expect(unionBoundsOrNull([])).toBeNull();
+    expect(unionBoundsOrNull([{ x: 0, y: 0, w: 10, h: 10 }, { x: -5, y: 20, w: 10, h: 5 }])).toEqual({ x: -5, y: 0, w: 15, h: 25 });
   });
 
   it("centers the bounds and fits inside the padded viewport", () => {

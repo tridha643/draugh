@@ -2,7 +2,7 @@ import { geoPoints } from "./geo";
 import type { Board, Card, InkShape } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 import { diamondPoints, fillStyleOf } from "./interaction";
-import { boundsIntersect, selectionBounds, shapeBounds } from "./rigging";
+import { boundsIntersect, selectionBounds, inkShapeBounds } from "./riggingGeometry";
 
 type RoughShape = Extract<InkShape, { x1: number }>;
 
@@ -40,7 +40,7 @@ function toWireRoughs(s: RoughShape): WireRough[] {
   if (s.kind === "rect" || s.kind === "ellipse" || s.kind === "line" || s.kind === "arrow") {
     return [{ id: s.id, shape: s.kind, x: s.x1, y: s.y1, w: s.x2 - s.x1, h: s.y2 - s.y1, seed: Math.round(s.seed), hachure: fillStyleOf(s) !== "none" }];
   }
-  const b = shapeBounds(s);
+  const b = inkShapeBounds(s);
   const pts = s.kind === "diamond" ? diamondPoints(b) : geoPoints(s.kind, b).map(([x, y]) => ({ x, y }));
   return pts.map((a, i) => {
     const b = pts[(i + 1) % pts.length] ?? a;
@@ -82,7 +82,7 @@ export function penMark(cardId: string, ink: readonly InkShape[]): RegionMark {
   };
 }
 
-export const inkInRegion = (board: Board, region: Bounds): InkShape[] => board.ink.filter((s) => boundsIntersect(shapeBounds(s), region));
+export const inkInRegion = (board: Board, region: Bounds): InkShape[] => board.ink.filter((s) => boundsIntersect(inkShapeBounds(s), region));
 
 export const TEXT_TO_DIAGRAM_TAG = "[text-to-diagram]";
 export const WIREFRAME_TAG = "[wireframe-to-code]";
@@ -123,7 +123,7 @@ export const wireframePrompt = (region: Bounds, count: number): string =>
 
 // ── web embed card ──────────────────────────────────────────────────────────
 
-const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escapeHtmlNumeric = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Normalizes user input to an http(s) URL, or null. Bare domains get https://. */
 export function normalizeEmbedUrl(raw: string): string | null {
@@ -173,9 +173,9 @@ const EMBED_ALLOW = "accelerometer; autoplay; clipboard-write; encrypted-media; 
  */
 export function embedCardHtml(href: string): string {
   const url = new URL(href);
-  const host = escapeHtml(url.hostname.replace(/^www\./, ""));
-  const safe = escapeHtml(url.toString());
-  const src = escapeHtml(toEmbedSrc(href));
+  const host = escapeHtmlNumeric(url.hostname.replace(/^www\./, ""));
+  const safe = escapeHtmlNumeric(url.toString());
+  const src = escapeHtmlNumeric(toEmbedSrc(href));
   return `<!doctype html>
 <style>
   html, body { height: 100%; margin: 0; }
@@ -200,8 +200,8 @@ export function embedCardHtml(href: string): string {
 
 /** Native HTML `<video>` card for an uploaded `/a/:id` recording (MP4, WebM, MOV). */
 export function videoCardHtml(src: string, title: string): string {
-  const safeSrc = escapeHtml(src);
-  const safeTitle = escapeHtml(title);
+  const safeSrc = escapeHtmlNumeric(src);
+  const safeTitle = escapeHtmlNumeric(title);
   return `<!doctype html>
 <style>
   html, body { margin: 0; background: var(--desk-ground); }
@@ -210,5 +210,3 @@ export function videoCardHtml(src: string, title: string): string {
 <video src="${safeSrc}" title="${safeTitle}" controls playsinline preload="metadata"></video>
 `;
 }
-
-export { looksLikeHtmlSnippet, snippetId, snippetTitle } from "./snippet";

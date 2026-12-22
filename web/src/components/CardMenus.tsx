@@ -2,7 +2,8 @@ import { memo, useEffect, useRef, useState, type ReactElement, type ReactNode, t
 import { cardPngUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
 import { writeClipboard } from "../engine/clipboard";
 import type { Card } from "../types";
-import { Icon, IconButton, type IconName } from "./icons";
+import { Icon, IconButton } from "./icons";
+import type { IconName } from "../engine/iconPaths";
 
 interface Popover {
   readonly ref: RefObject<HTMLSpanElement | null>;

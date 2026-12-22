@@ -9,7 +9,7 @@ export type Identity = {
   scopes: string[];
 };
 
-export async function auth(path: string, data?: unknown) {
+export async function authRequest(path: string, data?: unknown) {
   const response = await fetch(`${apiBase()}/auth/${path}`, {
     cache: "no-store",
     ...(data === undefined

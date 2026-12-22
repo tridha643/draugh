@@ -6,7 +6,7 @@ import type { DomJournal } from "../engine/gesture";
 import type { Guide, SnapIndex } from "../engine/interaction";
 import { markRef, type NoteResizeEdge, type NoteSize, type TargetLookup } from "../engine/notes";
 import { TLDRAW_COLORS } from "../engine/tldrawColors";
-import type { RigHandle } from "../engine/rigging";
+import type { RigHandle } from "../engine/riggingGeometry";
 import type { CardAnchorLayout } from "../engine/sectionAnchor";
 import {
   bindingFor,

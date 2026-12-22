@@ -43,8 +43,6 @@ import type { Tool } from "./types";
 import type { Palette } from "../../src/domain/board-values";
 import { useBoardState } from "./useBoardState";
 
-export type { WorkspaceNav };
-
 interface AppProps {
   /** Fixed for the life of this instance; switching boards remounts the whole canvas. */
   readonly boardId: string;

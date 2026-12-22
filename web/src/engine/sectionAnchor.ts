@@ -1,8 +1,9 @@
 import type { CanvasFrame, Card, Frame, InkShape, SectionAnchor } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { AnchorRect } from "./bridge";
-import { isClosedShape, lineVertices, shapeBounds, translateShape } from "./rigging";
-import { followBindings, isLineInk, snapTargets, targetMap } from "./snap";
+import { lineVertices, translateShape } from "./rigging";
+import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
+import { followInkBindings, isLineInk, snapTargets, targetMap } from "./snap";
 
 /** Watched DOM section descriptor posted to a card's sandbox iframe (`desk:watch-anchors`). */
 export interface WatchedAnchor {
@@ -24,7 +25,7 @@ export function anchorKey(anchor: Pick<SectionAnchor, "selector" | "textSnippet"
 
 /** Card-local `(x, y)` sample point inside `frame` to query `document.elementFromPoint` for a drawn shape. */
 export function anchorSamplePoint(shape: InkShape, frame: Frame): Point {
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const cx = b.x + b.w / 2 - frame.x;
   const cy = b.y + b.h / 2 - frame.y;
   return {
@@ -39,7 +40,7 @@ export function buildSectionAnchor(
   frame: Frame,
   resolved: { readonly selector: string; readonly textSnippet?: string; readonly rect: AnchorRect; readonly scrollTop: number },
 ): SectionAnchor {
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const localX = b.x - frame.x;
   const localY = b.y - frame.y;
   return {
@@ -54,7 +55,7 @@ export function buildSectionAnchor(
 
 /** Pure document-scroll anchor when no inner DOM selector is available yet (or for `x-post` / fallback). */
 export function buildDocumentAnchor(shape: InkShape, frame: Frame, scrollTop: number): SectionAnchor {
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const localX = b.x - frame.x;
   const localY = b.y - frame.y;
   return {
@@ -112,7 +113,7 @@ export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
   if (isLineInk(shape)) {
     return lineVertices(shape).every((p) => pointInFrame(p, frame));
   }
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   return pointInFrame({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, frame);
 }
 
@@ -132,7 +133,7 @@ export function resolveAnchoredShape(
 ): { readonly shape: InkShape; readonly dx: number; readonly dy: number; readonly visible: boolean } {
   const anchor = shape.sectionAnchor;
   if (!anchor) return { shape, dx: 0, dy: 0, visible: true };
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const key = anchorKey(anchor);
   const rect = layout?.rects[key];
   const scrollTop = layout?.scrollTop ?? 0;
@@ -149,7 +150,7 @@ export function resolveAnchoredShape(
 export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayout | undefined): InkShape | null {
   const anchor = shape.sectionAnchor;
   if (!anchor) return null;
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const rect = layout?.rects[anchorKey(anchor)];
   const scrollTop = layout?.scrollTop ?? 0;
   const targetX = rect ? rect.x + anchor.offsetX : anchor.fallbackDocX;
@@ -211,7 +212,7 @@ export function resolveBoardInk(
           (s.endBinding?.targetKind === "shape" && anchoredMoved.has(s.endBinding.targetId))),
     );
   const finalInk = needsFollow
-    ? followBindings(resolved, targetMap(snapTargets({ cards, frames, ink: resolved })), clippedIds)
+    ? followInkBindings(resolved, targetMap(snapTargets({ cards, frames, ink: resolved })), clippedIds)
     : resolved;
 
   return { ink: finalInk, hiddenIds, clippedIds, clippedCardIds };
@@ -268,7 +269,7 @@ type CardAtPoint = (cards: readonly Card[], p: Point) => Card | null | undefined
 
 /** The card under a shape's center, when the shape lives inside it. */
 function cardHolding(shape: InkShape, cards: readonly Card[], cardAtPoint: CardAtPoint): Card | null {
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   const hit = cardAtPoint(cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
   return hit && shapeLivesInsideCard(shape, hit.frame) ? hit : null;
 }

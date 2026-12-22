@@ -73,7 +73,7 @@ function hasEpochAfter(map: ReadonlyMap<string, number>, version: number): boole
   return false;
 }
 
-const changedSince = (epochs: ReadonlyMap<string, number>, id: string, version: number): boolean =>
+const touchedSince = (epochs: ReadonlyMap<string, number>, id: string, version: number): boolean =>
   (epochs.get(id) ?? 0) > version;
 
 /** `epochs` with `ids` touched at `version`; the same map when there are none. */
@@ -242,13 +242,13 @@ function reconcileByEpoch<T extends { readonly id: string }>(
   snapshotVersion: number,
 ): readonly T[] {
   if (!hasEpochAfter(epochs, snapshotVersion)) return items;
-  return reconcileItems(items, reference, (id) => changedSince(epochs, id, snapshotVersion), (_item, current) => current);
+  return reconcileItems(items, reference, (id) => touchedSince(epochs, id, snapshotVersion), (_item, current) => current);
 }
 
 /** Take only the parts of `current` that remote updates touched; the rest stays as the snapshot had it. */
 function reconcileCard(card: Card, current: Card, remote: RemoteRebaseState, snapshotVersion: number): Card {
-  const base = changedSince(remote.cardMeta, card.id, snapshotVersion) ? current : card;
-  const frame = changedSince(remote.cardFrame, card.id, snapshotVersion) ? current.frame : card.frame;
+  const base = touchedSince(remote.cardMeta, card.id, snapshotVersion) ? current : card;
+  const frame = touchedSince(remote.cardFrame, card.id, snapshotVersion) ? current.frame : card.frame;
   const order = remote.cardOrderEpoch > snapshotVersion ? current.order : card.order;
   const candidate = frame === base.frame && order === base.order ? base : { ...base, frame, order };
   if (sameCard(card, candidate)) return card;
@@ -272,7 +272,7 @@ function reconcileCards(
   });
   const held = new Set(cards.map((card) => card.id));
   const next = kept.concat(
-    reference.filter((card) => !held.has(card.id) && changedSince(remote.cardAdded, card.id, snapshotVersion)),
+    reference.filter((card) => !held.has(card.id) && touchedSince(remote.cardAdded, card.id, snapshotVersion)),
   );
   return sameItems(cards, next) ? cards : next;
 }
@@ -284,7 +284,7 @@ function reconcileEdges(
   snapshotVersion: number,
 ): readonly Edge[] {
   if (!hasEpochAfter(edgesTo, snapshotVersion)) return edges;
-  const changed = (edge: Edge) => changedSince(edgesTo, edge.to, snapshotVersion);
+  const changed = (edge: Edge) => touchedSince(edgesTo, edge.to, snapshotVersion);
   return [...edges.filter((edge) => !changed(edge)), ...reference.filter(changed)];
 }
 
@@ -295,8 +295,8 @@ function reconcileMarks(
   snapshotVersion: number,
 ): readonly Mark[] {
   if (!hasEpochAfter(markFull, snapshotVersion) && !hasEpochAfter(markMeta, snapshotVersion)) return marks;
-  const full = (id: string) => changedSince(markFull, id, snapshotVersion);
-  const changed = (id: string) => full(id) || changedSince(markMeta, id, snapshotVersion);
+  const full = (id: string) => touchedSince(markFull, id, snapshotVersion);
+  const changed = (id: string) => full(id) || touchedSince(markMeta, id, snapshotVersion);
   return reconcileItems(marks, reference, changed, (mark, current) => {
     const candidate = full(mark.id) ? withFallbackKey(current, mark) : withLocalNote(current, mark);
     return sameMark(mark, candidate) ? mark : candidate;

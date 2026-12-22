@@ -49,7 +49,7 @@ const parseJson = (text: string): unknown => {
 const EMPTY: TraceContent = { title: null, steps: [], assetUrl: null };
 
 /** Reads a `trace` card body or a downloaded trace file: a trace document, a bare step array, or JSONL. Never throws. */
-export function parseTraceContent(content: string): TraceContent {
+export function parseTraceFile(content: string): TraceContent {
   const raw = parseJson(content);
   if (raw === undefined) return { ...EMPTY, steps: toTraceSteps(content.split("\n").map(parseJson)) };
   const steps = Array.isArray(raw) ? toTraceSteps(raw) : toTraceSteps([raw]);

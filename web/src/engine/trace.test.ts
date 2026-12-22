@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeskClient } from "./server-sync/deskClient";
-import { formatDuration, groupTurns, parseTraceContent, tallyLabel, tallyTrace, toTraceSteps, traceFile, type TraceStep } from "./trace";
+import { formatDuration, groupTurns, parseTraceFile, tallyLabel, tallyTrace, toTraceSteps, traceFile, type TraceStep } from "./trace";
 import { MAX_TRACE_STEPS } from "../../../src/domain/trace-format";
 
 const step = (title: string, extra: Partial<TraceStep> = {}): TraceStep => ({ kind: "tool", title, ...extra });
@@ -26,29 +26,29 @@ describe("toTraceSteps", () => {
   });
 });
 
-describe("parseTraceContent", () => {
+describe("parseTraceFile", () => {
   it("reads a trace document", () => {
-    expect(parseTraceContent(JSON.stringify({ title: "Build", steps: [step("a"), { kind: "nope", title: "x" }], assetUrl: "/a/t.jsonl" }))).toEqual({
+    expect(parseTraceFile(JSON.stringify({ title: "Build", steps: [step("a"), { kind: "nope", title: "x" }], assetUrl: "/a/t.jsonl" }))).toEqual({
       title: "Build",
       steps: [step("a")],
       assetUrl: "/a/t.jsonl",
     });
-    expect(parseTraceContent(JSON.stringify({ title: 7, steps: "x", assetUrl: "ftp://x" }))).toEqual({ title: null, steps: [], assetUrl: null });
-    expect(parseTraceContent(JSON.stringify({ assetUrl: "https://x.dev/t.json" })).assetUrl).toBe("https://x.dev/t.json");
-    expect(parseTraceContent(JSON.stringify({ assetUrl: "http://x.dev/t.json" })).assetUrl).toBeNull();
-    expect(parseTraceContent(JSON.stringify({ assetUrl: "javascript:alert(1)" })).assetUrl).toBeNull();
+    expect(parseTraceFile(JSON.stringify({ title: 7, steps: "x", assetUrl: "ftp://x" }))).toEqual({ title: null, steps: [], assetUrl: null });
+    expect(parseTraceFile(JSON.stringify({ assetUrl: "https://x.dev/t.json" })).assetUrl).toBe("https://x.dev/t.json");
+    expect(parseTraceFile(JSON.stringify({ assetUrl: "http://x.dev/t.json" })).assetUrl).toBeNull();
+    expect(parseTraceFile(JSON.stringify({ assetUrl: "javascript:alert(1)" })).assetUrl).toBeNull();
   });
 
   it("reads a bare step array, a lone step, and JSONL", () => {
     const empty = { title: null, assetUrl: null };
-    expect(parseTraceContent(JSON.stringify([step("a"), 5, step("b")]))).toEqual({ ...empty, steps: [step("a"), step("b")] });
-    expect(parseTraceContent(JSON.stringify(step("solo")))).toEqual({ ...empty, steps: [step("solo")] });
-    expect(parseTraceContent(`${JSON.stringify(step("a"))}\nnot json\n\n${JSON.stringify(step("b"))}\n{"kind":"tool","ti`)).toEqual({ ...empty, steps: [step("a"), step("b")] });
+    expect(parseTraceFile(JSON.stringify([step("a"), 5, step("b")]))).toEqual({ ...empty, steps: [step("a"), step("b")] });
+    expect(parseTraceFile(JSON.stringify(step("solo")))).toEqual({ ...empty, steps: [step("solo")] });
+    expect(parseTraceFile(`${JSON.stringify(step("a"))}\nnot json\n\n${JSON.stringify(step("b"))}\n{"kind":"tool","ti`)).toEqual({ ...empty, steps: [step("a"), step("b")] });
   });
 
   it("returns an empty trace for content with no steps", () => {
     const empty = { title: null, steps: [], assetUrl: null };
-    expect(["", "not json", "5", "null", '"text"', "[]", "[1,2]"].map(parseTraceContent)).toEqual(Array.from({ length: 7 }, () => empty));
+    expect(["", "not json", "5", "null", '"text"', "[]", "[1,2]"].map(parseTraceFile)).toEqual(Array.from({ length: 7 }, () => empty));
   });
 });
 

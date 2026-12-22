@@ -19,7 +19,7 @@ import {
   type NoteResizeEdge,
   type TargetLookup,
 } from "../engine/notes";
-import { isClosedShape, rotatedShapeBounds } from "../engine/rigging";
+import { isClosedShape, rotatedShapeBounds } from "../engine/riggingGeometry";
 import { autoGrow } from "../primitives/MarkNote";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";

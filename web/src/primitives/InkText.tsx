@@ -1,12 +1,12 @@
 import { wrapLabel } from "../../../src/domain/text-fonts";
-import { isLineShape, lineMidpoint, shapeBounds } from "../engine/rigging";
+import { isLineShape, lineMidpoint, inkShapeBounds } from "../engine/riggingGeometry";
 import type { InkShape, RichTextRun, TextAlign } from "../types";
 
 type Labelled = Exclude<InkShape, { kind: "stroke" }>;
 const fraction = { start: 0, middle: 0.5, end: 1 };
 
 export function textLayout(shape: Labelled) {
-  const b = shapeBounds(shape);
+  const b = inkShapeBounds(shape);
   if (shape.kind === "text") {
     const align = shape.align ?? "start";
     return { ...shape, align, x: shape.x + b.w * fraction[align] };

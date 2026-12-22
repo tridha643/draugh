@@ -3,15 +3,9 @@ import { mapPreservingIdentity } from "./mapPreservingIdentity";
 import type { Board, CanvasFrame, Card, FillStyle, InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import {
-  boundsCenter,
-  hitTestInkSegment,
-  isClosedShape,
-  rotatePoint,
-  rotatedShapeBounds,
-  segmentToSegmentDistance,
-  shapeBounds,
   translateShape,
 } from "./rigging";
+import { boundsCenter, hitTestInkSegment, isClosedShape, rotatePoint, rotatedShapeBounds, segmentToSegmentDistance, inkShapeBounds } from "./riggingGeometry";
 
 export const SNAP_THRESHOLD_PX = 6;
 /** World-space title band above a frame's top edge: one 11px mono line, a 6px gap, ~7px per character. */
@@ -243,7 +237,7 @@ export function fillStyleOf(shape: RoughShape): FillStyle {
 /** Point inside the closed outline (rect, diamond via L1, ellipse via L2), in the shape's own unrotated frame. */
 export function insideClosedShape(shape: InkShape, point: Point): boolean {
   if (!isClosedShape(shape)) return false;
-  const bounds = shapeBounds(shape);
+  const bounds = inkShapeBounds(shape);
   const center = boundsCenter(bounds);
   const local = shape.rotation ? rotatePoint(point, center, -shape.rotation) : point;
   const normX = Math.abs(local.x - center.x) / Math.max(1e-6, bounds.w / 2);
@@ -356,7 +350,7 @@ export function lassoSelect(board: Board, polygon: readonly Point[]): LassoHit {
       .map((card) => card.id),
     ink: board.ink
       .filter((shape) => {
-        const center = boundsCenter(shapeBounds(shape));
+        const center = boundsCenter(inkShapeBounds(shape));
         return isInsideBox(parentState(board.frames, shape).clip, center) && pointInPolygon(center, polygon);
       })
       .map((shape) => shape.id),
@@ -414,12 +408,12 @@ export function deleteFrame(board: Board, id: string): Board {
 }
 
 /** Explicit parentage takes priority over the center test used by legacy boards. */
-export function frameContents(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? frameDescendants(board.frames, frame.id) : new Set<string>()): LassoHit {
+export function itemsInFrame(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? frameDescendants(board.frames, frame.id) : new Set<string>()): LassoHit {
   const ids: string[] = [];
   for (const shape of board.ink) {
     const carried = shape.parentId
       ? moving.has(shape.parentId)
-      : !shape.locked && containsPoint(frame, boundsCenter(shapeBounds(shape)));
+      : !shape.locked && containsPoint(frame, boundsCenter(inkShapeBounds(shape)));
     if (carried) ids.push(shape.id);
   }
   return {
@@ -432,7 +426,7 @@ export function moveFrame(board: Board, id: string, dx: number, dy: number): Boa
   const targetFrame = board.frames.find((frame) => frame.id === id);
   if (!targetFrame || isItemLocked(board.frames, targetFrame) || (dx === 0 && dy === 0)) return board;
   const moving = frameDescendants(board.frames, id);
-  const contents = frameContents(board, targetFrame, moving);
+  const contents = itemsInFrame(board, targetFrame, moving);
   const groupedInkIds = new Set(contents.ink);
   const moved = { ...targetFrame, x: targetFrame.x + dx, y: targetFrame.y + dy };
   const parentId = parentAt(board.frames, boundsCenter(moved), { exclude: moving, enclose: moved });

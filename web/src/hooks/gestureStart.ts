@@ -2,7 +2,7 @@ import { editableInk, expandGroups, isInsideBox, parentState } from "../engine/s
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { edgeAt } from "../engine/bindings";
 import { containsPoint, frameEdgeAt } from "../engine/interaction";
-import { findTopInkAt, selectionBounds } from "../engine/rigging";
+import { findTopInkAt, selectionBounds } from "../engine/riggingGeometry";
 import {
   createSnapTargetIndex,
   findSnapIndexed,

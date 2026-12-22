@@ -3,7 +3,7 @@ import { Option, Schema, Struct } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 import { channelNotice, eventNameOf, splitSseChunk, type ChannelNotice } from "../../domain/events.ts";
 import { BoardId } from "../../domain/workspace.ts";
-import { decodeJsonRpcRequest, initializeResult, ok, rpcError, serveLines, withMcpBoard } from "./server.ts";
+import { decodeJsonRpcRequest, initializeResult, rpcError, rpcResult, serveLines, withMcpBoard } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 /** Claude Code's channel capability and notification method. */
@@ -95,7 +95,7 @@ const relay = async (
 /** `initialize` answers locally with the channel capability; everything else goes to the daemon. */
 export const answerLine = async (opts: ChannelOptions, line: string, signal?: AbortSignal): Promise<string | null> => {
   const request = requestOf(line);
-  if (request?.method === "initialize") return JSON.stringify(ok(request.id, channelInitResult(request.params)));
+  if (request?.method === "initialize") return JSON.stringify(rpcResult(request.id, channelInitResult(request.params)));
   return withMcpBoard((body) => relay(opts, body, request?.id, signal), opts.boardId)(line);
 };
 
