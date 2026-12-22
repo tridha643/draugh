@@ -86,6 +86,22 @@ it("badges immediately and reloads the workspace and open feed once per burst", 
   expect(feed).toHaveBeenCalledTimes(2);
 });
 
+it("opens a recent card's board and hands the card over once", async () => {
+  const side = { ...SEED_WORKSPACE.boards[0]!, id: "side", name: "Side" };
+  vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });
+  vi.spyOn(WorkspaceClient.prototype, "feed").mockResolvedValue([
+    { boardId: "side", boardName: "Side", projectId: "default", cardId: "fare", title: "Fare", kind: "html", updatedAt: "" },
+  ]);
+  flushSync(() => root.render(createElement(Desk)));
+  flushSync(() => sidebar.onOpenFeed());
+  await vi.waitFor(() => expect(host.querySelector("[data-feed-item]")).not.toBeNull());
+  flushSync(() => host.querySelector<HTMLButtonElement>("[data-feed-item]")?.click());
+  await vi.waitFor(() => expect(app.boardId).toBe("side"));
+  expect(app.revealCardId).toBe("fare");
+  flushSync(() => app.onCardRevealed?.());
+  expect(app.revealCardId).toBeNull();
+});
+
 it.each([true, false])("keeps a deleted Board's row hidden while a newer workspace read replaces its own, delete accepted: %s", async (accepted) => {
   const old = { ...SEED_WORKSPACE.boards[0]!, id: "old", name: "Old" };
   const before = { ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, old] };
