@@ -39,7 +39,8 @@ import { createFrameBatch } from "../engine/frameBatch";
 import { normalizeRect } from "../engine/planeGeometry";
 import { createLiveZoom, type LiveZoom } from "../engine/liveZoom";
 import { DRAWER_MAX_PX } from "../engine/workspace";
-import { cardScrollState, LOD_ZOOM, scrollCard } from "../primitives/ArtifactCard";
+import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
+import { LOD_ZOOM } from "../primitives/ArtifactCard";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import {

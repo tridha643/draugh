@@ -1,35 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { BoardHud, type HudRefs } from "./components/BoardHud";
+import { BoardHud } from "./components/BoardHud";
+import type { HudRefs } from "./components/boardHudProps";
 import { loadCommandPalette } from "./components/panelLoaders";
 import { CanvasStage } from "./components/CanvasStage";
 import type { LaserOverlayHandle } from "./components/LaserOverlay";
 import type { MinimapHandle } from "./components/Minimap";
 import type { RiggingBoxHandle } from "./components/RiggingBox";
 import type { SelectionOverlayHandle } from "./components/WorldOverlays";
-import { loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
-import { primitiveFrames } from "./engine/agentCanvas";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
-import { GLIDE_OMEGA_AUTO } from "./engine/cameraMotion";
-import { orderCards } from "./engine/cardOrder";
-import { liveDiveId } from "./engine/diveInk";
-import { FRAME_LABEL_H } from "./engine/canvasFrames";
-import { targetLookup, type TargetLookup } from "./engine/noteTargetBounds";
-import { createSnapTargetIndex } from "./engine/snap";
-import { snapTargets } from "./engine/snapTargets";
 import type { ToastStore } from "./engine/toasts";
 import type { BoardActivity } from "./engine/workspace";
-import {
-  AUTO_SELECT,
-  ENGAGED_HINT,
-  INSPECT_HINT,
-  NO_PRIMITIVES,
-  RESIZE_HINT,
-  RIG_HINTS,
-  TOOL_HINTS,
-  type Drawer,
-  type TextDraft,
-  type WorkspaceNav,
-} from "./hooks/canvasHelpers";
+import type { Drawer, TextDraft, WorkspaceNav } from "./hooks/canvasHelpers";
 import type { Gesture } from "./hooks/gestureTypes";
 import { useBoardChrome } from "./hooks/useBoardChrome";
 import { useCameraController } from "./hooks/useCameraController";
@@ -39,10 +20,16 @@ import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useNoteActions } from "./hooks/useNoteActions";
 import { useSectionAnchors } from "./hooks/useSectionAnchors";
 import { useSelectionState } from "./hooks/useSelectionState";
-import type { ActiveInkOverlayHandle } from "./primitives/InkLayer";
-import type { Tool } from "./types";
+import type { ActiveInkOverlayHandle } from "./primitives/ActiveInkOverlay";
 import type { Palette } from "../../src/domain/board-values";
 import { useBoardState } from "./useBoardState";
+import { resolveDockHint } from "./dockHint";
+import { useArrowPrefs } from "./useArrowPrefs";
+import { useBoardFocus } from "./useBoardFocus";
+import { useBoardInteracting } from "./useBoardInteracting";
+import { useBoardLookups } from "./useBoardLookups";
+import { useDiveTarget } from "./useDiveTarget";
+import { useToolMode } from "./useToolMode";
 
 interface AppProps {
   readonly boardId: string;
@@ -87,66 +74,14 @@ export function App({
   );
   const hudRefs = useMemo<HudRefs>(() => ({ imageInputRef, zoomTextRef, minimapRef }), []);
 
-  const [tool, setToolState] = useState<Tool>("select");
-  const [toolLocked, setToolLocked] = useState(false);
-  const [instantUi, setInstantUi] = useState(false);
+  const { tool, setToolState, toolLocked, toolLockedRef, instantUi, setInstantUi, setToolFromPointer, setToolFromKeyboard, afterCreate, setLock } = useToolMode(toasts);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const [diveTarget, setDiveId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [hoverCardId, setHoverCardId] = useState<string | null>(null);
 
-  const toolRef = useRef(tool);
-  toolRef.current = tool;
-  const toolLockedRef = useRef(toolLocked);
-  toolLockedRef.current = toolLocked;
-
-  const [initialArrowPrefs] = useState(loadArrowPrefs);
-  const arrowPrefsRef = useRef<ArrowPrefs>(initialArrowPrefs);
-  const rememberArrow = useCallback((patch: ArrowPrefs) => {
-    arrowPrefsRef.current = { ...arrowPrefsRef.current, ...patch };
-    saveArrowPrefs(arrowPrefsRef.current);
-  }, []);
-
-  const [interacting, setInteracting] = useState(false);
-  const interactRef = useRef({ gesture: false, camera: false });
-  const syncInteracting = useCallback(() => {
-    const active = interactRef.current.gesture || interactRef.current.camera;
-    setInteracting((previous) => (previous === active ? previous : active));
-  }, []);
-
-  const onCameraMovingChange = useCallback(
-    (moving: boolean) => {
-      if (interactRef.current.camera === moving) return;
-      interactRef.current.camera = moving;
-      const world = worldRef.current;
-      if (world) {
-        if (moving) world.dataset.moving = "true";
-        else delete world.dataset.moving;
-      }
-      syncInteracting();
-    },
-    [syncInteracting],
-  );
-
-  const onGestureInteractingChange = useCallback(
-    (active: boolean) => {
-      if (interactRef.current.gesture === active) return;
-      interactRef.current.gesture = active;
-      syncInteracting();
-    },
-    [syncInteracting],
-  );
-
-  const setToolFromPointer = useCallback((next: Tool) => {
-    setInstantUi(false);
-    setToolState(next);
-  }, []);
-
-  const setToolFromKeyboard = useCallback((next: Tool) => {
-    setInstantUi(true);
-    setToolState(next);
-  }, []);
+  const { arrowPrefsRef, rememberArrow } = useArrowPrefs();
+  const { interacting, onCameraMovingChange, onGestureInteractingChange } = useBoardInteracting(worldRef);
 
   const getPresentBoardRef = useRef<() => ReturnType<typeof useBoardState>["board"]>(
     () => ({ cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 }),
@@ -169,8 +104,6 @@ export function App({
   });
 
   const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
-  const focusCardRef = useRef<(cardId: string) => void>(() => undefined);
-  const focusFrameRef = useRef<(frameId: string) => void>(() => undefined);
   const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
 
   const state = useBoardState(
@@ -195,20 +128,7 @@ export function App({
 
   const showToast = useCallback((text: string) => void toasts.show({ text }), [toasts]);
 
-  const diveId = liveDiveId(diveTarget, board.cards);
-  useEffect(() => {
-    if (diveTarget === null || diveId !== null) return;
-    setDiveId(null);
-    showToast("That card was deleted — Deep Dive closed");
-  }, [diveTarget, diveId, showToast]);
-  const diveIdRef = useRef(diveId);
-  diveIdRef.current = diveId;
-
-  const afterCreate = useCallback((): boolean => {
-    if (toolLockedRef.current || !AUTO_SELECT.has(toolRef.current)) return false;
-    setToolFromPointer("select");
-    return true;
-  }, [setToolFromPointer]);
+  const { diveId, diveIdRef, setDiveId } = useDiveTarget(board.cards, showToast);
 
   const sectionAnchors = useSectionAnchors(state);
   const selectionState = useSelectionState({ stateRef, toasts, rememberArrow });
@@ -232,94 +152,30 @@ export function App({
     showToast,
   });
 
-  const { selection, inkSelection, engaged, inspectId } = selectionState;
-  const { anchored, resolvedBoard } = sectionAnchors;
+  const { engaged, inspectId } = selectionState;
 
-  const frames = useMemo(
-    () => new Map(board.cards.map((card) => [card.id, card.frame])),
-    [board.cards],
-  );
-  const selectedCards = useMemo(
-    () => board.cards.filter((card) => selection.has(card.id)),
-    [board.cards, selection],
-  );
-  const selectedShapes = useMemo(
-    () =>
-      anchored.ink.filter(
-        (shape) => inkSelection.has(shape.id) && !anchored.hiddenIds.has(shape.id),
-      ),
-    [anchored, inkSelection],
-  );
-  const hoverTargetIndex = useMemo(
-    () =>
-      tool === "arrow" || tool === "line" ? createSnapTargetIndex(snapTargets(resolvedBoard)) : null,
-    [resolvedBoard, tool],
-  );
-  const targets: TargetLookup = useMemo(
-    () =>
-      targetLookup({
-        cards: board.cards,
-        ink: anchored.ink,
-        frames: board.frames,
-        edges: board.edges,
-        primitives: board.primitives ?? NO_PRIMITIVES,
-      }),
-    [board.cards, anchored.ink, board.frames, board.edges, board.primitives],
-  );
-  const orderedCards = useMemo(
-    () => orderCards(board.cards, board.edges),
-    [board.cards, board.edges],
-  );
+  const { frames, selectedCards, selectedShapes, hoverTargetIndex, targets, orderedCards } = useBoardLookups({
+    board,
+    sectionAnchors,
+    selectionState,
+    tool,
+  });
 
   const openImagePicker = useCallback(() => imageInputRef.current?.click(), []);
   const preloadCommandPalette = useCallback(() => void loadCommandPalette(), []);
-  const setLock = useCallback(
-    (on: boolean) => {
-      setToolLocked(on);
-      toasts.show({ text: on ? "Tool lock on" : "Tool lock off", key: "tool-lock" });
-    },
-    [toasts],
-  );
 
-  const focusCard = useCallback(
-    (cardId: string) => {
-      const card = stateRef.current.present().cards.find((candidate) => candidate.id === cardId);
-      if (!card) return;
-      selectionState.selectOnlyCard(cardId);
-      cameraController.glideToBounds(card.frame, 72);
-    },
-    [cameraController, selectionState],
-  );
-  focusCardRef.current = focusCard;
-  useEffect(() => {
-    if (!state.loaded || revealCardId === null) return;
-    focusCard(revealCardId);
-    onCardRevealed?.();
-  }, [focusCard, onCardRevealed, revealCardId, state.loaded]);
-
-  const focusFrame = useCallback(
-    (frameId: string) => {
-      const present = stateRef.current.present();
-      const frame =
-        present.frames.find((candidate) => candidate.id === frameId) ??
-        primitiveFrames(present.primitives ?? NO_PRIMITIVES).find(
-          (candidate) => candidate.id === frameId,
-        );
-      if (!frame) return;
-      selectionState.selectOnlyFrame(frameId);
-      cameraController.glideToBounds(
-        {
-          x: frame.x,
-          y: frame.y - FRAME_LABEL_H,
-          w: frame.w,
-          h: frame.h + FRAME_LABEL_H,
-        },
-        72,
-      );
-    },
-    [cameraController, selectionState],
-  );
-  focusFrameRef.current = focusFrame;
+  const { focusCard, focusCardRef, focusFrame, focusFrameRef } = useBoardFocus({
+    stateRef,
+    cameraController,
+    selectionState,
+    gestureRef,
+    focusHandlerRef,
+    diveId,
+    textDraft,
+    state,
+    revealCardId,
+    onCardRevealed,
+  });
 
   const chrome = useBoardChrome({
     boardId,
@@ -395,15 +251,6 @@ export function App({
     openImagePicker,
     preloadCommandPalette,
   });
-
-  focusHandlerRef.current = (target: FocusTarget): void => {
-    if (gestureRef.current || diveId || textDraft) return;
-    const frame = target.cardId
-      ? state.present().cards.find((card) => card.id === target.cardId)?.frame
-      : undefined;
-    const bounds = frame ?? target.bounds;
-    if (bounds) cameraController.glideToBounds(bounds, undefined, GLIDE_OMEGA_AUTO);
-  };
 
   const onNavigateDive = useCallback(
     (cardId: string) => {
@@ -514,17 +361,4 @@ export function App({
       />
     </div>
   );
-}
-
-function resolveDockHint(
-  inspectId: string | null,
-  engaged: string | null,
-  rigActive: ReturnType<typeof useCanvasGestures>["rigActive"],
-  tool: Tool,
-): string | null {
-  if (inspectId !== null) return INSPECT_HINT;
-  if (engaged !== null) return ENGAGED_HINT;
-  if (rigActive?.startsWith("waypoint-")) return "Alt-drag to add a point · Double-click to remove";
-  if (rigActive !== null) return RIG_HINTS[rigActive] ?? RESIZE_HINT;
-  return TOOL_HINTS[tool] ?? null;
 }

@@ -4,7 +4,7 @@ import { authRequest, type Identity } from "./accountApi";
 import "./account.css";
 
 const AccountPanel = lazy(() => import("./Account").then((m) => ({ default: m.AccountPanel })));
-const OAuthReview = lazy(() => import("./Account").then((m) => ({ default: m.OAuthReview })));
+const OAuthReview = lazy(() => import("./OAuthReview").then((m) => ({ default: m.OAuthReview })));
 const loading = <p role="status">Loading…</p>;
 const Session = createContext<Identity | null>(null);
 

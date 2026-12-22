@@ -5,7 +5,8 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
-import { ArtifactCard, cardScrollState, resolveCardAnchor, watchCardAnchors } from "./ArtifactCard";
+import { ArtifactCard } from "./ArtifactCard";
+import { cardScrollState, resolveCardAnchor, watchCardAnchors } from "./liveCardFrames";
 
 let root: Root;
 let host: HTMLDivElement;

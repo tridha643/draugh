@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { TOOL_KEYS } from "../components/CollapsibleDock";
+import { TOOL_KEYS } from "../components/dockTools";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { resetZoom, zoomStep } from "../engine/camera";
 import { findDirectionalStop, type ActiveNavStop, type NavDirection } from "../engine/boardNavigation";

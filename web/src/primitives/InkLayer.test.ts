@@ -10,7 +10,10 @@ import { hitTestInkShape } from "../engine/inkHitTest";
 import { inkShapeBounds } from "../engine/inkShapeBounds";
 import { resolveBindings } from "../engine/followBindings";
 import type { Board, InkShape } from "../types";
-import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView, inkRotateTransform, ROUGH_STYLE, strokePath } from "./InkLayer";
+import { ActiveInkOverlay, type ActiveInkOverlayHandle } from "./ActiveInkOverlay";
+import { InkShapeView, inkRotateTransform } from "./InkShapeView";
+import { ROUGH_STYLE } from "./roughInkPaths";
+import { strokePath } from "./inkStrokePath";
 
 function renderShape(shape: InkShape): SVGElement {
   const host = document.createElement("div");

@@ -25,7 +25,7 @@ import { boundFollowers, followLinesShifted, followLinesWithOverrides } from "..
 import { createSnapTargetIndex, SNAP_RADIUS_PX, type SnapHit, type SnapTargetIndex } from "../engine/snap";
 import { isLineInk, snapLineEnds, type LineEnd, type LineInk } from "../engine/lineBindings";
 import { snapTargets, targetKey, type SnapTarget } from "../engine/snapTargets";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Card, Frame, InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { carriedKeys, withRig } from "./canvasHelpers";
