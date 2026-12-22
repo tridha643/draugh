@@ -18,22 +18,22 @@ import { TLDRAW_COLORS } from "./tldrawColors";
 import { isFiniteNumber, optionalString, readString, toArray } from "./server-sync/wireFields";
 import { toInkShape } from "./server-sync/wireDecode";
 
-const origin = { x: 0, y: 0 };
-const list = (v: unknown): Loose[] => toArray(v).filter(isObj);
-const str = (v: unknown) => readString(v, "");
-const byIndex = (a: Loose, b: Loose) => (str(a.index) < str(b.index) ? -1 : str(a.index) > str(b.index) ? 1 : 0);
+const ORIGIN = { x: 0, y: 0 };
+const looseObjects = (v: unknown): Loose[] => toArray(v).filter(isObj);
+const looseString = (v: unknown) => readString(v, "");
+const byIndex = (a: Loose, b: Loose) => (looseString(a.index) < looseString(b.index) ? -1 : looseString(a.index) > looseString(b.index) ? 1 : 0);
 const palette = new Map(Object.entries(TLDRAW_COLORS));
-const color = (v: unknown) => palette.get(str(v));
+const color = (v: unknown) => palette.get(looseString(v));
 
-function number(v: unknown, fallback?: number): number {
+function requireNumber(v: unknown, fallback?: number): number {
   if (v === undefined && fallback !== undefined) return fallback;
   if (!isFiniteNumber(v)) throw Error("Invalid coordinates in .tldr file");
   return v;
 }
 
-function point(v: unknown): Point {
+function requirePoint(v: unknown): Point {
   if (!isObj(v)) throw Error("Invalid point in .tldr file");
-  return { x: number(v.x), y: number(v.y) };
+  return { x: requireNumber(v.x), y: requireNumber(v.y) };
 }
 
 // why: older webviews have no `DataView.getFloat16`.
@@ -48,14 +48,14 @@ function unpackPenPoints(view: DataView, delta: boolean, dim: 2 | 3): InkPoint[]
   const values = [0, 0, 0.5];
   let cursor = 0;
   if (delta && view.byteLength > 0) {
-    for (let i = 0; i < dim; i++) values[i] = number(view.getFloat32(i * 4, true));
+    for (let i = 0; i < dim; i++) values[i] = requireNumber(view.getFloat32(i * 4, true));
     points.push([values[0]!, values[1]!, values[2]!]);
     cursor = dim * 4;
   }
   while (cursor < view.byteLength) {
     for (let i = 0; i < dim; i++) {
       const previous = delta ? values[i]! : 0;
-      values[i] = number(previous + float16FromBits(view.getUint16(cursor, true)));
+      values[i] = requireNumber(previous + float16FromBits(view.getUint16(cursor, true)));
       cursor += 2;
     }
     points.push([values[0]!, values[1]!, values[2]!]);
@@ -65,8 +65,8 @@ function unpackPenPoints(view: DataView, delta: boolean, dim: 2 | 3): InkPoint[]
 
 function strokePoints(segment: Loose): InkPoint[] {
   if (Array.isArray(segment.points))
-    return list(segment.points).map((p) => [number(p.x), number(p.y), number(p.z, 0.5)]);
-  const bytes = Uint8Array.from(atob(str(segment.path ?? segment.points)), (c) => c.charCodeAt(0));
+    return looseObjects(segment.points).map((p) => [requireNumber(p.x), requireNumber(p.y), requireNumber(p.z, 0.5)]);
+  const bytes = Uint8Array.from(atob(looseString(segment.path ?? segment.points)), (c) => c.charCodeAt(0));
   const delta = optionalString(segment.path) !== undefined;
   return unpackPenPoints(new DataView(bytes.buffer), delta, segment.dim === 2 ? 2 : 3);
 }
@@ -78,7 +78,7 @@ const BLOCK_TYPES: ReadonlySet<unknown> = new Set(["paragraph", "heading", "code
 function flaggedRun(text: string, marks: Loose[], warnings: Set<string>): RichTextRun {
   const flags: Loose = {};
   for (const { type } of marks) {
-    if (TEXT_FLAGS.has(type)) flags[str(type)] = true;
+    if (TEXT_FLAGS.has(type)) flags[looseString(type)] = true;
     else warnings.add("Some text formatting was simplified");
   }
   return { text, ...flags };
@@ -104,10 +104,10 @@ function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
   function visit(node: Loose, depth: number, indent = "") {
     if (depth > 32) throw Error("Text is nested too deeply");
     if (node.type === "hardBreak") append({ text: "\n" });
-    const text = str(node.text);
-    if (text) append(flaggedRun(text, list(node.marks), warnings));
+    const text = looseString(node.text);
+    if (text) append(flaggedRun(text, looseObjects(node.marks), warnings));
     const isList = LIST_TYPES.has(node.type);
-    list(node.content).forEach((child, i) => {
+    looseObjects(node.content).forEach((child, i) => {
       if (i && (isList || BLOCK_TYPES.has(child.type))) append({ text: "\n" + indent });
       if (isList) append({ text: listMarker(node, child, i) });
       visit(child, depth + 1, isList ? indent + "  " : indent);
@@ -121,7 +121,7 @@ function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
   return runs;
 }
 
-const isHex = (v: unknown) => /^#[a-f0-9]{6}$/i.test(str(v));
+const isHex = (v: unknown) => /^#[a-f0-9]{6}$/i.test(looseString(v));
 
 const WIDTHS = new Map([["s", 2], ["l", 7], ["xl", 12]]);
 const FONT_SIZES = new Map([["s", 18], ["l", 36], ["xl", 44]]);
@@ -139,8 +139,8 @@ interface Native {
 }
 
 function readNative(type: string, p: Loose, meta: Loose, warnings: Set<string>): Native {
-  const scale = number(p.scale, 1);
-  const size = str(p.size);
+  const scale = requireNumber(p.scale, 1);
+  const size = looseString(p.size);
   const width = (WIDTHS.get(size) ?? 4) * scale;
   const keepsColor = meta.draughPalette === p.color && isHex(meta.draughColor);
   return {
@@ -150,7 +150,7 @@ function readNative(type: string, p: Loose, meta: Loose, warnings: Set<string>):
     warnings,
     scale,
     width,
-    strokeWidth: number(meta.draughStrokeWidth, width),
+    strokeWidth: requireNumber(meta.draughStrokeWidth, width),
     fontSize: (FONT_SIZES.get(size) ?? 24) * scale,
     inkColor: keepsColor ? meta.draughColor : (color(p.color) ?? TLDRAW_COLORS.black),
   };
@@ -172,9 +172,9 @@ function inkProps(type: string, p: Loose, meta: Loose, warnings: Set<string>): L
 }
 
 function readStroke({ type, p, meta, width, strokeWidth, fontSize, inkColor }: Native): Loose | null {
-  const sx = number(p.scaleX, 1),
-    sy = number(p.scaleY, 1);
-  const points = list(p.segments)
+  const sx = requireNumber(p.scaleX, 1),
+    sy = requireNumber(p.scaleY, 1);
+  const points = looseObjects(p.segments)
     .flatMap(strokePoints)
     .map(([x, y, z]) => [x * sx, y * sy, z]);
   if (!points.length) return null;
@@ -184,7 +184,7 @@ function readStroke({ type, p, meta, width, strokeWidth, fontSize, inkColor }: N
     points,
     color: inkColor,
     highlighter,
-    size: number(meta.draughSize, highlighter ? fontSize * 1.12 : width),
+    size: requireNumber(meta.draughSize, highlighter ? fontSize * 1.12 : width),
     strokeWidth: meta.draughStrokeWidth === undefined ? undefined : strokeWidth,
   };
 }
@@ -201,7 +201,7 @@ function labelColor(type: string, p: Loose, meta: Loose): unknown {
 
 function readLabel({ type, p, meta, warnings, inkColor }: Native) {
   const richText = readText(p.richText ?? meta.draughLineLabel, warnings);
-  const text = richText.length ? richText.map((run) => run.text).join("") : str(p.text);
+  const text = richText.length ? richText.map((run) => run.text).join("") : looseString(p.text);
   if (text.length > (type === "text" ? 8000 : 500)) throw Error("A text or label exceeds Draugh’s character limit");
   const style = {
     color: inkColor,
@@ -246,9 +246,9 @@ function readGeo(native: Native): Loose | null {
   if (p.geo === "arrow" || p.geo === "line") return null;
   warnMirrored(native);
   const kind = p.geo === "rectangle" ? "rect" : p.geo;
-  const w = number(p.w);
-  const grow = number(p.growY, 0);
-  return { ...base, kind, x1: 0, y1: 0, x2: w, y2: number(p.h) + grow };
+  const w = requireNumber(p.w);
+  const grow = requireNumber(p.growY, 0);
+  return { ...base, kind, x1: 0, y1: 0, x2: w, y2: requireNumber(p.h) + grow };
 }
 
 function readNote(native: Native): Loose {
@@ -256,8 +256,8 @@ function readNote(native: Native): Loose {
   const base = readRough(native);
   warnMirrored(native);
   const w = 200 * scale;
-  const grow = number(p.growY, 0);
-  const h = grow ? w + grow * scale : w * number(meta.draughNoteRatio, 1);
+  const grow = requireNumber(p.growY, 0);
+  const h = grow ? w + grow * scale : w * requireNumber(meta.draughNoteRatio, 1);
   return { ...base, kind: "note", x1: 0, y1: 0, x2: w, y2: h };
 }
 
@@ -265,7 +265,7 @@ function readLine(native: Native): Loose | null {
   const { p, meta } = native;
   const base = readRough(native);
   if (!isObj(p.points)) return null;
-  const pts = Object.values(p.points).filter(isObj).sort(byIndex).map(point);
+  const pts = Object.values(p.points).filter(isObj).sort(byIndex).map(requirePoint);
   if (pts.length < 2) return null;
   if (pts.length > 4098) throw Error("A line has more than 4,096 interior points");
   const start = pts[0]!,
@@ -284,7 +284,7 @@ function readLine(native: Native): Loose | null {
   };
 }
 
-const arrowEnd = (end: unknown, bound: Point) => (isObj(end) && end.type === "binding" ? bound : point(end));
+const arrowEnd = (end: unknown, bound: Point) => (isObj(end) && end.type === "binding" ? bound : requirePoint(end));
 
 function arrowCurve(a: Point, b: Point, bend: number): Point | undefined {
   const dx = b.x - a.x,
@@ -296,11 +296,11 @@ function arrowCurve(a: Point, b: Point, bend: number): Point | undefined {
 function readArrow(native: Native): Loose {
   const { p, meta } = native;
   const base = readRough(native);
-  const waypoints = list(meta.draughWaypoints).map(point);
+  const waypoints = looseObjects(meta.draughWaypoints).map(requirePoint);
   if (waypoints.length > 4096) throw Error("An arrow has more than 4,096 interior points");
-  const a = arrowEnd(p.start, origin),
+  const a = arrowEnd(p.start, ORIGIN),
     b = arrowEnd(p.end, { x: 120, y: 0 });
-  const curve = arrowCurve(a, b, number(p.bend, 0));
+  const curve = arrowCurve(a, b, requireNumber(p.bend, 0));
   const bent = curve ? "curved" : "straight";
   return {
     ...base,
@@ -341,10 +341,10 @@ function indexShapes(records: Loose[], prefix: string) {
   const children = new Map<string, Loose[]>();
   for (const r of records) {
     if (r.typeName !== "shape") continue;
-    const id = str(r.id);
+    const id = looseString(r.id);
     if (!id || ids.has(id)) throw Error("Missing or duplicate .tldr shape ID");
     ids.set(id, prefix + "-" + ids.size);
-    const parent = str(r.parentId);
+    const parent = looseString(r.parentId);
     const siblings = children.get(parent) ?? [];
     siblings.push(r);
     children.set(parent, siblings);
@@ -355,7 +355,7 @@ function indexShapes(records: Loose[], prefix: string) {
 function indexBindings(records: Loose[], ids: ReadonlyMap<string, string>): Map<string, Endpoints> {
   const bindings = new Map<string, Endpoints>();
   const bind = (id: unknown, ends: Endpoints) => {
-    const from = ids.get(str(id));
+    const from = ids.get(looseString(id));
     if (from && (ends.start || ends.end)) bindings.set(from, { ...bindings.get(from), ...ends });
   };
   const arrows = records.filter((r) => r.type === "arrow" && isObj(r.props)) as (Loose & { props: Loose })[];
@@ -367,36 +367,36 @@ function indexBindings(records: Loose[], ids: ReadonlyMap<string, string>): Map<
 function readFrame(r: Loose, at: Transform & { id: string }, warnings: Set<string>): CanvasFrame {
   const p = isObj(r.props) ? r.props : {};
   const clip = !isObj(r.meta) || r.meta.draughClip !== false;
-  const name = str(p.name);
+  const name = looseString(p.name);
   if (name.length > 200) throw Error("A frame title exceeds 200 characters");
   if (at.rotation) warnings.add("Rotated frames were straightened");
   const { id, groupId, parentId, locked, x, y } = at;
-  return { id, groupId, parentId, locked, name, x, y, w: number(p.w), h: number(p.h), clip: clip && !at.rotation };
+  return { id, groupId, parentId, locked, name, x, y, w: requireNumber(p.w), h: requireNumber(p.h), clip: clip && !at.rotation };
 }
 
 function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<string>): InkShape[] {
   const { id, groupId, parentId, locked, rotation, x, y } = at;
-  const props = inkProps(str(r.type), isObj(r.props) ? r.props : {}, isObj(r.meta) ? r.meta : {}, warnings);
+  const props = inkProps(looseString(r.type), isObj(r.props) ? r.props : {}, isObj(r.meta) ? r.meta : {}, warnings);
   const shape =
     props &&
-    toInkShape({ id, groupId, parentId, locked, ...props, seed: seedOf(id), rotation, opacity: number(r.opacity, 1) });
+    toInkShape({ id, groupId, parentId, locked, ...props, seed: seedOf(id), rotation, opacity: requireNumber(r.opacity, 1) });
   if (!shape) {
-    warnings.add("Skipped " + str(r.type).slice(0, 32));
+    warnings.add("Skipped " + looseString(r.type).slice(0, 32));
     return [];
   }
   const center = boundsCenter(inkShapeBounds(shape)),
-    adjusted = rotatePoint(center, origin, rotation);
+    adjusted = rotatePoint(center, ORIGIN, rotation);
   return [translateShape(shape, x + adjusted.x - center.x, y + adjusted.y - center.y)];
 }
 
 function placeRecord(r: Loose, id: string, within: Transform) {
-  const local = rotatePoint(point(r), origin, within.rotation);
+  const local = rotatePoint(requirePoint(r), ORIGIN, within.rotation);
   return {
     ...within,
     id,
     x: within.x + local.x,
     y: within.y + local.y,
-    rotation: within.rotation + number(r.rotation, 0),
+    rotation: within.rotation + requireNumber(r.rotation, 0),
     locked: within.locked || r.isLocked === true,
   };
 }
@@ -417,16 +417,16 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
     if (depth > 128) throw Error("Frames or groups are nested too deeply");
     for (const r of (children.get(parent) ?? []).sort(byIndex)) {
       if (++seen > ids.size) throw Error("Invalid .tldr shape hierarchy");
-      const at = placeRecord(r, ids.get(str(r.id))!, within);
+      const at = placeRecord(r, ids.get(looseString(r.id))!, within);
       if (r.type === "frame") page.frames.push(readFrame(r, at, warnings));
       const inside = transformInside(r, at, within, warnings);
-      if (inside) visit(page, str(r.id), inside, depth + 1);
+      if (inside) visit(page, looseString(r.id), inside, depth + 1);
       else page.ink.push(...readShape(r, at, warnings));
     }
   }
   const result = pages.map((p) => {
     const page: Page = { ink: [], frames: [] };
-    visit(page, str(p.id), { ...origin, rotation: 0 }, 0);
+    visit(page, looseString(p.id), { ...ORIGIN, rotation: 0 }, 0);
     page.ink = bindArrows(page, ids, bindings, warnings);
     return page;
   });
@@ -435,7 +435,7 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
 }
 
 function bindingAnchor(props: Loose, target: SnapTarget, toward: Point): Point {
-  const anchor = point(props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
+  const anchor = requirePoint(props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
   const isPrecise = props.isPrecise !== false && (anchor.x !== 0.5 || anchor.y !== 0.5);
   if (isPrecise) return anchor;
   const b = target.bounds;
@@ -452,7 +452,7 @@ function bindArrows(
   const targets = new Map(snapTargets({ ...page, cards: [] }).map((t) => [t.id, t]));
   function bind(r: Loose | undefined, toward: Point) {
     if (!r || !isObj(r.props)) return;
-    const target = targets.get(ids.get(str(r.toId)) ?? "");
+    const target = targets.get(ids.get(looseString(r.toId)) ?? "");
     if (!target) {
       warnings.add("Some connectors were imported unbound");
       return;
@@ -479,7 +479,7 @@ export function importTldr(board: Board, json: string, prefix: string) {
   }
   if (!isObj(file) || file.tldrawFileFormatVersion !== 1 || !Array.isArray(file.records) || !isObj(file.schema))
     throw Error("Unsupported .tldr file format");
-  return importRecords(board, list(file.records), prefix);
+  return importRecords(board, looseObjects(file.records), prefix);
 }
 
 export function importRecords(board: Board, records: Loose[], prefix: string, center?: Point) {

@@ -2,7 +2,7 @@ import { portReach, type Outline, type Bounds, type Point } from "../../../src/d
 import type { ArrowBinding, Board, CanvasFrame, Card, InkShape } from "../types";
 import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
 import { moveEndpoint } from "./rigging";
-import { boundsCenter, isClosedShape, lineEndpoints, rotatePoint, inkShapeBounds } from "./riggingGeometry";
+import { boundsCenter, isClosedShape, lineEndpoints, rotatePoint, inkShapeBounds, sameBox, samePoint } from "./riggingGeometry";
 
 export const SNAP_RADIUS_PX = 28;
 
@@ -39,7 +39,7 @@ const ANCHOR_DIR: Readonly<Record<SnapAnchor, Point>> = {
 };
 
 export const targetKey = (kind: BindTargetKind, id: string): string => `${kind}:${id}`;
-const keyOf = (t: Pick<SnapTarget, "kind" | "id">): string => targetKey(t.kind, t.id);
+const targetKeyOf = (t: Pick<SnapTarget, "kind" | "id">): string => targetKey(t.kind, t.id);
 const bindingKey = (b: ArrowBinding): string => targetKey(b.targetKind, b.targetId);
 
 export function portPoint(t: SnapTarget, anchor: SnapAnchor): Point {
@@ -109,7 +109,7 @@ export function createSnapTargetIndex(targets: readonly SnapTarget[]): SnapTarge
   for (let i = 0; i < n; i++) {
     const t = targets[i]!;
     const b = t.bounds;
-    const key = keyOf(t);
+    const key = targetKeyOf(t);
     keys[i] = key;
     byKey.set(key, t);
     area[i] = b.w * b.h;
@@ -158,7 +158,7 @@ export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: nu
   let bestD = Infinity;
   let bestArea = Infinity;
   for (const t of targets) {
-    if (exclude !== null && keyOf(t) === exclude) continue;
+    if (exclude !== null && targetKeyOf(t) === exclude) continue;
     if (t.rotation === 0) {
       const reach = bestD < threshold ? bestD : threshold;
       const b = t.bounds;
@@ -194,7 +194,7 @@ export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): Sna
   return out;
 }
 
-export const targetMap = (targets: readonly SnapTarget[]): ReadonlyMap<string, SnapTarget> => new Map(targets.map((t) => [keyOf(t), t]));
+export const targetMap = (targets: readonly SnapTarget[]): ReadonlyMap<string, SnapTarget> => new Map(targets.map((t) => [targetKeyOf(t), t]));
 
 export const bindingFor = (hit: SnapHit): ArrowBinding => ({ targetKind: hit.target.kind, targetId: hit.target.id, anchor: hit.anchor });
 
@@ -244,8 +244,6 @@ function followEndLookup(binding: ArrowBinding | undefined, getTarget: BindingTa
   const t = binding ? getTarget(binding) : undefined;
   return t && binding ? { point: portPoint(t, binding.anchor), binding } : { point: current };
 }
-
-const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 
 const endIsSettled = (next: EndState, binding: ArrowBinding | undefined, at: Point): boolean =>
   next.binding === binding && samePoint(next.point, at);
@@ -360,8 +358,7 @@ export function resolveBindings(board: Board): Board {
   return ink === board.ink ? board : { ...board, ink };
 }
 
-const cardMoved = ({ frame: a }: Card, { frame: b }: Card): boolean =>
-  a !== b && (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h);
+const cardMoved = (before: Card, after: Card): boolean => before.frame !== after.frame && !sameBox(before.frame, after.frame);
 
 function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boolean {
   if (prev === next) return false;

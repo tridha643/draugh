@@ -59,7 +59,7 @@ function documentText(text: string, runs?: readonly RichTextRun[]) {
 }
 
 const fractionalIndexKey = (i: number) => "c" + i.toString(36).padStart(3, "0");
-const relative = (p: Point, base: Point) => ({ x: p.x - base.x, y: p.y - base.y });
+const relativeTo = (p: Point, base: Point) => ({ x: p.x - base.x, y: p.y - base.y });
 
 type Size = "s" | "m" | "l" | "xl";
 type InkOf<Kind extends InkShape["kind"]> = Extract<InkShape, { kind: Kind }>;
@@ -201,7 +201,7 @@ function writeLine(s: RoughShape, pen: Pen, richText: Loose, dash: string): Nati
   const points = Object.fromEntries(
     pts.map((pt, i) => {
       const key = fractionalIndexKey(i);
-      return [key, { id: key, index: key, ...relative(pt, bounds) }];
+      return [key, { id: key, index: key, ...relativeTo(pt, bounds) }];
     }),
   );
   const spline = route === "curved" && vertices ? "cubic" : "line";
@@ -217,7 +217,7 @@ function arrowBend(s: RoughShape): number {
 
 function writeArrow(s: RoughShape, { bounds, base, meta, warnings }: Pen, style: Loose): NativeShape {
   if (s.waypoints?.length) {
-    meta.draughWaypoints = s.waypoints.map((p) => relative(p, bounds));
+    meta.draughWaypoints = s.waypoints.map((p) => relativeTo(p, bounds));
     meta.draughSpline = s.spline;
     warnings.add("Intermediate arrow vertices are only visible in Draugh");
   }
@@ -226,8 +226,8 @@ function writeArrow(s: RoughShape, { bounds, base, meta, warnings }: Pen, style:
     props: {
       ...base,
       ...style,
-      start: relative({ x: s.x1, y: s.y1 }, bounds),
-      end: relative({ x: s.x2, y: s.y2 }, bounds),
+      start: relativeTo({ x: s.x1, y: s.y1 }, bounds),
+      end: relativeTo({ x: s.x2, y: s.y2 }, bounds),
       kind: s.routing === "elbow" ? "elbow" : "arc",
       bend: arrowBend(s),
       elbowMidPoint: 0.5,
@@ -351,7 +351,7 @@ export function exportTldr(board: Board) {
     const item = "kind" in s ? writeInk(s, warnings) : writeFrame(s);
     records.push({
       ...item,
-      ...relative(item, parent ?? { x: 0, y: 0 }),
+      ...relativeTo(item, parent ?? { x: 0, y: 0 }),
       id: ids.get(s.id),
       typeName: "shape",
       index: fractionalIndexKey(records.length),

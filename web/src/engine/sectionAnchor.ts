@@ -2,7 +2,8 @@ import type { CanvasFrame, Card, Frame, InkShape, SectionAnchor } from "../types
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { AnchorRect } from "./bridge";
 import { lineVertices, translateShape } from "./rigging";
-import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
+import { containsPoint } from "./interaction";
+import { boundsIntersect, isClosedShape, inkShapeBounds } from "./riggingGeometry";
 import { followInkBindings, isLineInk, snapTargets, targetMap } from "./snap";
 
 export interface WatchedAnchor {
@@ -88,27 +89,19 @@ export function watchListsByCard(ink: readonly InkShape[]): Map<string, WatchedA
   return lists;
 }
 
-function rectsOverlap(a: Bounds, b: Bounds): boolean {
-  return a.x + a.w >= b.x && a.x <= b.x + b.w && a.y + a.h >= b.y && a.y <= b.y + b.h;
-}
-
-function pointInFrame(p: Point, frame: Frame): boolean {
-  return p.x >= frame.x && p.x <= frame.x + frame.w && p.y >= frame.y && p.y <= frame.y + frame.h;
-}
-
 export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
   if (isLineInk(shape)) {
-    return lineVertices(shape).every((p) => pointInFrame(p, frame));
+    return lineVertices(shape).every((p) => containsPoint(frame, p));
   }
   const b = inkShapeBounds(shape);
-  return pointInFrame({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, frame);
+  return containsPoint(frame, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
 }
 
 function crossesCardBoundary(shape: InkShape, frame: Frame): boolean {
   if (!isLineInk(shape)) return false;
   const vertices = lineVertices(shape);
-  const startInside = pointInFrame(vertices[0]!, frame);
-  return vertices.some((p) => pointInFrame(p, frame) !== startInside);
+  const startInside = containsPoint(frame, vertices[0]!);
+  return vertices.some((p) => containsPoint(frame, p) !== startInside);
 }
 
 export function resolveAnchoredShape(
@@ -128,7 +121,7 @@ export function resolveAnchoredShape(
   const dy = Math.round((targetY - b.y) * 10) / 10;
   const shifted = dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
   const sb: Bounds = dx === 0 && dy === 0 ? b : { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
-  return { shape: shifted, dx, dy, visible: rectsOverlap(sb, frame) };
+  return { shape: shifted, dx, dy, visible: boundsIntersect(sb, frame) };
 }
 
 export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayout | undefined): InkShape | null {

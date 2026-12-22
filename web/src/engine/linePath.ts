@@ -1,9 +1,16 @@
 import type { Arrowhead } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { arrowHead } from "./bindings";
 
 const fmt = (n: number) => Math.round(n * 100) / 100;
 export const pathPoint = (p: Point) => `${fmt(p.x)} ${fmt(p.y)}`;
+
+export function arrowHead(tip: Point, from: Point, size = 8): string {
+  const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+  const spread = Math.PI / 7;
+  const a = { x: tip.x - size * Math.cos(angle - spread), y: tip.y - size * Math.sin(angle - spread) };
+  const b = { x: tip.x - size * Math.cos(angle + spread), y: tip.y - size * Math.sin(angle + spread) };
+  return `M ${pathPoint(a)} L ${pathPoint(tip)} L ${pathPoint(b)}`;
+}
 
 function handle(before: number, after: number): number {
   if (before * after <= 0) return 0;

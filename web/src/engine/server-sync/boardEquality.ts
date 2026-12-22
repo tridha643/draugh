@@ -24,6 +24,7 @@ import type {
   XPost,
 } from "../../types";
 import type { Bounds, Point } from "../../../../src/domain/geo";
+import { sameBox, samePoint } from "../riggingGeometry";
 
 export function sameList<T>(
   left: readonly T[] | undefined,
@@ -39,11 +40,6 @@ export function sameList<T>(
 }
 
 const sameValue = (left: string, right: string): boolean => left === right;
-
-const sameBox = (left: Bounds, right: Bounds): boolean =>
-  left.x === right.x && left.y === right.y && left.w === right.w && left.h === right.h;
-
-const samePoint = (left: Point, right: Point): boolean => left.x === right.x && left.y === right.y;
 
 export function sameFrame(left: Frame, right: Frame): boolean {
   return left === right || (sameBox(left, right) && left.heightMode === right.heightMode);

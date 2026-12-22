@@ -1,5 +1,7 @@
 import type { CanvasFrame, Card, Edge } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
+import { containsPoint } from "./interaction";
+import { boundsCenter } from "./riggingGeometry";
 
 export interface OrderedCard {
   readonly card: Card;
@@ -114,12 +116,7 @@ const DIR_VEC: Readonly<Record<NavDirection, { readonly x: number; readonly y: n
   up: { x: 0, y: -1 },
 };
 
-const boundsCenterOf = (b: Bounds) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
-
-const frameEnclosesCard = (frame: Bounds, card: Card): boolean => {
-  const c = boundsCenterOf(card.frame);
-  return c.x >= frame.x && c.x <= frame.x + frame.w && c.y >= frame.y && c.y <= frame.y + frame.h;
-};
+const frameEnclosesCard = (frame: Bounds, card: Card): boolean => containsPoint(frame, boundsCenter(card.frame));
 
 export type BoardNavStop =
   | { readonly kind: "card"; readonly id: string; readonly title: string; readonly bounds: Bounds }
@@ -190,14 +187,14 @@ function nearestStop(
   dir: NavDirection,
   { parent, children }: Pick<CardNeighborhood, "parent" | "children">,
 ): BoardNavStop | null {
-  const origin = boundsCenterOf(from.bounds);
+  const origin = boundsCenter(from.bounds);
   const vec = DIR_VEC[dir];
   const linkedCards = new Set([parent, ...children].map((linked) => linked?.card.id));
   let best: BoardNavStop | null = null;
   let bestScore = Infinity;
   for (const other of stops) {
     if (sameStop(other, from)) continue;
-    const c = boundsCenterOf(other.bounds);
+    const c = boundsCenter(other.bounds);
     const dx = c.x - origin.x;
     const dy = c.y - origin.y;
     const along = dx * vec.x + dy * vec.y;

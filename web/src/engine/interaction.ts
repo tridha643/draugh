@@ -6,7 +6,7 @@ import type { Bounds, Point } from "../../../src/domain/geo";
 import {
   translateShape,
 } from "./rigging";
-import { boundsCenter, hitTestInkSegment, isClosedShape, rotatePoint, rotatedShapeBounds, segmentToSegmentDistance, inkShapeBounds } from "./riggingGeometry";
+import { boundsCenter, fillStyleOf, hitTestInkSegment, isClosedShape, rotatePoint, rotatedShapeBounds, segmentToSegmentDistance, inkShapeBounds } from "./riggingGeometry";
 
 export const SNAP_THRESHOLD_PX = 6;
 export const FRAME_LABEL_H = 17;
@@ -54,8 +54,6 @@ export interface KeyLike {
   readonly ctrlKey: boolean;
   readonly shiftKey: boolean;
 }
-
-type RoughShape = Extract<InkShape, { x1: number }>;
 
 export function normalizeRect(start: Point, end: Point): Bounds {
   return {
@@ -203,10 +201,6 @@ export function diamondPoints(bounds: Bounds): [Point, Point, Point, Point] {
     { x: centerX, y: bounds.y + bounds.h },
     { x: bounds.x, y: centerY },
   ];
-}
-
-export function fillStyleOf(shape: RoughShape): FillStyle {
-  return shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none");
 }
 
 export function insideClosedShape(shape: InkShape, point: Point): boolean {

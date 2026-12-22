@@ -136,6 +136,11 @@ export function boundsIntersect(first: Bounds, second: Bounds): boolean {
   );
 }
 
+export const sameBox = (left: Bounds, right: Bounds): boolean =>
+  left.x === right.x && left.y === right.y && left.w === right.w && left.h === right.h;
+
+export const samePoint = (left: Point, right: Point): boolean => left.x === right.x && left.y === right.y;
+
 export function normalizeRadians(radians: number): number {
   const remainder = radians % TAU;
   return remainder < 0 ? remainder + TAU : remainder;
@@ -192,9 +197,13 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
   return { ...styled, ...growLabel({ ...updated, ...(fillStyle && { fillStyle }) }) };
 }
 
+export function fillStyleOf(shape: RigRoughShape): FillStyle {
+  return shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none");
+}
+
 export function isFilled(shape: RigShape): boolean {
   if (shape.kind === "stroke" || shape.kind === "text") return false;
-  return (shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none")) !== "none";
+  return fillStyleOf(shape) !== "none";
 }
 
 export function lineRouting(shape: RigRoughShape): LineRouting {
@@ -613,7 +622,7 @@ function crossProduct(
   return (ax - originX) * (by - originY) - (ay - originY) * (bx - originX);
 }
 
-function segmentDistance(point: Point, ax: number, ay: number, bx: number, by: number): number {
+export function segmentDistance(point: Point, ax: number, ay: number, bx: number, by: number): number {
   const vx = bx - ax;
   const vy = by - ay;
   const lengthSq = vx * vx + vy * vy;

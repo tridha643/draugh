@@ -4,6 +4,8 @@ import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame, MarkNoteData } from "../types";
 import type { Point } from "../../../src/domain/geo";
+import { arrowHead, pathPoint } from "./linePath";
+import { boundsCenter, samePoint, segmentDistance } from "./riggingGeometry";
 
 export type Side = "left" | "right" | "top" | "bottom";
 
@@ -18,10 +20,8 @@ const MIN_HANDLE = 16;
 const MAX_HANDLE = 160;
 const HANDLE_RATIO = 0.55;
 
-export const frameCenter = (f: Frame): Point => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
-
 export function anchorOnBoundary(frame: Frame, toward: Point): Point {
-  const c = frameCenter(frame);
+  const c = boundsCenter(frame);
   const dx = toward.x - c.x;
   const dy = toward.y - c.y;
   if (dx === 0 && dy === 0) return c;
@@ -32,7 +32,7 @@ export function anchorOnBoundary(frame: Frame, toward: Point): Point {
 }
 
 export function sideAnchor(frame: Frame, side: Side): Point {
-  const c = frameCenter(frame);
+  const c = boundsCenter(frame);
   switch (side) {
     case "left":
       return { x: frame.x, y: c.y };
@@ -46,8 +46,8 @@ export function sideAnchor(frame: Frame, side: Side): Point {
 }
 
 export function facingSides(from: Frame, to: Frame): readonly [Side, Side] {
-  const a = frameCenter(from);
-  const b = frameCenter(to);
+  const a = boundsCenter(from);
+  const b = boundsCenter(to);
   const gapX = Math.abs(b.x - a.x) - (from.w + to.w) / 2;
   const gapY = Math.abs(b.y - a.y) - (from.h + to.h) / 2;
   if (gapY > gapX) return b.y >= a.y ? ["bottom", "top"] : ["top", "bottom"];
@@ -61,8 +61,6 @@ export interface Connector {
   readonly c1: Point;
   readonly c2: Point;
 }
-
-const fmt = (n: number): string => (Math.round(n * 100) / 100).toString();
 
 function handleLength(start: Point, end: Point, side: Side): number {
   const gap = side === "top" || side === "bottom" ? Math.abs(end.y - start.y) : Math.abs(end.x - start.x);
@@ -78,16 +76,8 @@ export function lineagePath(from: Frame, to: Frame): Connector {
   const k = handleLength(start, end, sa);
   const c1 = { x: start.x + NORMALS[sa].x * k, y: start.y + NORMALS[sa].y * k };
   const c2 = { x: end.x + NORMALS[sb].x * k, y: end.y + NORMALS[sb].y * k };
-  const d = `M ${fmt(start.x)} ${fmt(start.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
+  const d = `M ${pathPoint(start)} C ${pathPoint(c1)}, ${pathPoint(c2)}, ${pathPoint(end)}`;
   return { d, start, end, c1, c2 };
-}
-
-export function arrowHead(tip: Point, from: Point, size = 8): string {
-  const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
-  const spread = Math.PI / 7;
-  const a = { x: tip.x - size * Math.cos(angle - spread), y: tip.y - size * Math.sin(angle - spread) };
-  const b = { x: tip.x - size * Math.cos(angle + spread), y: tip.y - size * Math.sin(angle + spread) };
-  return `M ${fmt(a.x)} ${fmt(a.y)} L ${fmt(tip.x)} ${fmt(tip.y)} L ${fmt(b.x)} ${fmt(b.y)}`;
 }
 
 export function noteAnchor(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">): Point {
@@ -115,9 +105,8 @@ export interface EdgeGeometry {
 const EDGE_SAMPLES = 24;
 
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 const sampleCurve = (at: (t: number) => Point): Point[] => Array.from({ length: EDGE_SAMPLES + 1 }, (_, i) => at(i / EDGE_SAMPLES));
-const pathThrough = (pts: readonly Point[]): string => pts.map((p, i) => `${i === 0 ? "M" : "L"} ${fmt(p.x)} ${fmt(p.y)}`).join(" ");
+const pathThrough = (pts: readonly Point[]): string => pts.map((p, i) => `${i === 0 ? "M" : "L"} ${pathPoint(p)}`).join(" ");
 
 const cubicAt = (c: Connector, t: number): Point => {
   const u = 1 - t;
@@ -138,8 +127,8 @@ function facingAnchors(from: Frame, to: Frame): { start: Point; end: Point; hori
 }
 
 function straightEdge(from: Frame, to: Frame): EdgeGeometry {
-  const start = anchorOnBoundary(from, frameCenter(to));
-  const end = anchorOnBoundary(to, frameCenter(from));
+  const start = anchorOnBoundary(from, boundsCenter(to));
+  const end = anchorOnBoundary(to, boundsCenter(from));
   return { d: pathThrough([start, end]), start, end, tangentFrom: start, mid: midpoint(start, end), samples: [start, end] };
 }
 
@@ -166,7 +155,7 @@ function bentEdgeCore(from: Frame, to: Frame, bend: Point): {
   const { start, end } = facingAnchors(from, to);
   const m = midpoint(start, end);
   const c = { x: m.x + 2 * bend.x, y: m.y + 2 * bend.y };
-  const d = `M ${fmt(start.x)} ${fmt(start.y)} Q ${fmt(c.x)} ${fmt(c.y)} ${fmt(end.x)} ${fmt(end.y)}`;
+  const d = `M ${pathPoint(start)} Q ${pathPoint(c)} ${pathPoint(end)}`;
   const tangentFrom = samePoint(c, end) ? start : c;
   return { d, start, end, tangentFrom, mid: { x: m.x + bend.x, y: m.y + bend.y }, control: c };
 }
@@ -206,11 +195,7 @@ export function polylineDistance(points: readonly Point[], p: Point): number {
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!;
     const b = points[i]!;
-    const vx = b.x - a.x;
-    const vy = b.y - a.y;
-    const len2 = vx * vx + vy * vy;
-    const k = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2));
-    best = Math.min(best, Math.hypot(p.x - (a.x + k * vx), p.y - (a.y + k * vy)));
+    best = Math.min(best, segmentDistance(p, a.x, a.y, b.x, b.y));
   }
   return best;
 }

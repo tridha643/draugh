@@ -1,5 +1,6 @@
 import type { InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
+import { boundsCenter } from "./riggingGeometry";
 
 export type NodeShape = "rect" | "round" | "diamond" | "ellipse";
 export type Direction = "TD" | "LR" | "RL" | "BT";
@@ -259,8 +260,6 @@ function boundaryReach(n: PlacedNode, ux: number, uy: number): number {
   return 1 / Math.max(1e-6, Math.max(ax, ay));
 }
 
-const center = (n: PlacedNode): Point => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 });
-
 export interface InkFactory {
   readonly id: () => string;
   readonly seed: () => number;
@@ -283,8 +282,8 @@ function facingPort(ux: number, uy: number): Port {
 }
 
 function edgeInk(e: DiagramEdge, a: PlacedNode, b: PlacedNode, shapeIds: ReadonlyMap<string, string>, f: InkFactory, scale: number): InkShape {
-  const ca = center(a);
-  const cb = center(b);
+  const ca = boundsCenter(a);
+  const cb = boundsCenter(b);
   const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1;
   const ux = (cb.x - ca.x) / len;
   const uy = (cb.y - ca.y) / len;
@@ -312,7 +311,7 @@ export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 
     const groupId = f.id();
     shapeIds.set(n.id, id);
     shapes.push({ id, groupId, seed: f.seed(), kind: NODE_INK[n.shape], x1: n.x, y1: n.y, x2: n.x + n.w, y2: n.y + n.h });
-    shapes.push({ ...textShape(f, n.label, center(n), size), groupId });
+    shapes.push({ ...textShape(f, n.label, boundsCenter(n), size), groupId });
   }
   for (const e of g.edges) {
     const a = byId.get(e.from);

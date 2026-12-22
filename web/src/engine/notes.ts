@@ -3,7 +3,8 @@ import type { Bounds, Point } from "../../../src/domain/geo";
 import { MARK_TONES, NOTE_BOX, NOTE_SIZE_BOUNDS, type MarkTone } from "../../../src/domain/board-values";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { pointInPolygon } from "./interaction";
-import { boundsIntersect, isLineShape, lineEndpoints, inkShapeBounds, type RigLineShape } from "./riggingGeometry";
+import { pathPoint } from "./linePath";
+import { boundsIntersect, EMPTY_BOUNDS, isLineShape, lineEndpoints, inkShapeBounds, type RigLineShape } from "./riggingGeometry";
 
 export const NOTE_W = NOTE_BOX.w;
 export const NOTE_GAP = 16;
@@ -11,8 +12,6 @@ export const NOTE_H = NOTE_BOX.h;
 const NUDGE_STEPS = 24;
 const LEADER_DROP = 14;
 const LEGACY_DX = 32;
-
-const fmt = (n: number): string => (Math.round(n * 100) / 100).toString();
 
 export const isTone = (v: unknown): v is MarkTone => MARK_TONES.includes(v as MarkTone);
 
@@ -128,8 +127,6 @@ export const markRef = (mark: Pick<Mark, "cardId" | "targetRef">): MarkTargetRef
 export type TargetLookup = (ref: MarkTargetRef) => Bounds | null;
 
 export type TargetBoard = Pick<Board, "cards" | "ink" | "frames" | "edges"> & { readonly primitives?: readonly AgentPrimitive[] };
-
-const EMPTY_BOUNDS: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 
 export const primitiveBounds = (p: Pick<AgentPrimitive, "x" | "y" | "w" | "h">): Bounds => ({
   x: Math.min(p.x, p.x + p.w),
@@ -392,22 +389,20 @@ export function noteOffsetAt(box: Bounds | null, p: Point): { dx: number; dy: nu
 export function leaderPath(box: Bounds, note: Pick<MarkNoteData, "dx" | "dy" | "w" | "h">): string {
   const { from, to } = noteLeader(box, note);
   const { w, h } = noteSizeOf(note);
-  if (to.x >= box.x + box.w) {
-    const end = { x: to.x, y: to.y + LEADER_DROP };
-    const mx = (from.x + end.x) / 2;
-    return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(mx)} ${fmt(from.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
-  }
+  if (to.x >= box.x + box.w) return sidewaysLeader(from, { x: to.x, y: to.y + LEADER_DROP });
   if (to.x + w <= box.x) {
-    const startY = clamp(to.y + LEADER_DROP, box.y, box.y + box.h);
-    const start = { x: box.x, y: startY };
-    const end = { x: to.x + w, y: to.y + LEADER_DROP };
-    const mx = (start.x + end.x) / 2;
-    return `M ${fmt(start.x)} ${fmt(start.y)} C ${fmt(mx)} ${fmt(start.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
+    const start = { x: box.x, y: clampBetween(to.y + LEADER_DROP, box.y, box.y + box.h) };
+    return sidewaysLeader(start, { x: to.x + w, y: to.y + LEADER_DROP });
   }
   const endY = to.y >= from.y ? to.y : to.y + h;
-  const end = { x: clamp(from.x, to.x + LEADER_DROP, to.x + w - LEADER_DROP), y: endY };
+  const end = { x: clampBetween(from.x, to.x + LEADER_DROP, to.x + w - LEADER_DROP), y: endY };
   const my = (from.y + end.y) / 2;
-  return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(from.x)} ${fmt(my)}, ${fmt(end.x)} ${fmt(my)}, ${fmt(end.x)} ${fmt(end.y)}`;
+  return `M ${pathPoint(from)} C ${pathPoint({ x: from.x, y: my })}, ${pathPoint({ x: end.x, y: my })}, ${pathPoint(end)}`;
+}
+
+function sidewaysLeader(start: Point, end: Point): string {
+  const mx = (start.x + end.x) / 2;
+  return `M ${pathPoint(start)} C ${pathPoint({ x: mx, y: start.y })}, ${pathPoint({ x: mx, y: end.y })}, ${pathPoint(end)}`;
 }
 
 export function arrowNoteSpot(arrow: RigLineShape, taken: readonly Bounds[], gap = 24): Point {
@@ -433,11 +428,11 @@ export interface NoteSize {
 
 export type NoteResizeEdge = "e" | "s" | "se";
 
-const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+const clampBetween = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 export const clampNoteSize = (size: NoteSize): NoteSize => ({
-  w: Math.round(clamp(size.w, NOTE_MIN.w, NOTE_MAX.w)),
-  h: Math.round(clamp(size.h, NOTE_MIN.h, NOTE_MAX.h)),
+  w: Math.round(clampBetween(size.w, NOTE_MIN.w, NOTE_MAX.w)),
+  h: Math.round(clampBetween(size.h, NOTE_MIN.h, NOTE_MAX.h)),
 });
 
 export function resizeNote(start: NoteSize, edge: NoteResizeEdge, delta: Point): NoteSize {

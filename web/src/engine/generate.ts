@@ -1,7 +1,8 @@
 import { geoPoints } from "./geo";
 import type { Board, Card, InkShape } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
-import { diamondPoints, fillStyleOf } from "./interaction";
+import { diamondPoints } from "./interaction";
+import { fillStyleOf } from "./riggingGeometry";
 import { boundsIntersect, selectionBounds, inkShapeBounds } from "./riggingGeometry";
 
 type RoughShape = Extract<InkShape, { x1: number }>;
