@@ -27,13 +27,16 @@ function exeLoginUrl() {
 function useLoginSession(enabled: boolean) {
   const [user, setUser] = useState<Identity | null>(null);
   const [error, setError] = useState("");
+  const [refused, setRefused] = useState(false);
   const current = useRef<string | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
+    let confirming = false;
     const stop = (message: string) => {
       if (!active) return;
       active = false;
+      setRefused(true);
       setError(message);
     };
     const check = async () => {
@@ -52,8 +55,15 @@ function useLoginSession(enabled: boolean) {
         if (active && !current.current) setError("Draugh couldn’t verify your connection. Reconnect and try again.");
       }
     };
-    const expired = () => stop("Check that you’re signed in with an allowed account, then reopen this link.");
-    window.addEventListener("draugh:unauthorized", expired);
+    // why: one refused request can be a blip, so the Board stays until the server says it no longer knows this person.
+    const confirmRefusal = async () => {
+      if (!active || confirming) return;
+      confirming = true;
+      const response = await fetch(`${apiBase()}/auth/me`, { cache: "no-store" }).catch(() => null);
+      confirming = false;
+      if (response?.status === 401) stop("Check that you’re signed in with an allowed account, then reopen this link.");
+    };
+    window.addEventListener("draugh:unauthorized", confirmRefusal);
     window.addEventListener("focus", check);
     const timer = window.setInterval(check, 60000);
     void check();
@@ -61,10 +71,10 @@ function useLoginSession(enabled: boolean) {
       active = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", check);
-      window.removeEventListener("draugh:unauthorized", expired);
+      window.removeEventListener("draugh:unauthorized", confirmRefusal);
     };
   }, [enabled]);
-  return { user, error };
+  return { user, error, refused };
 }
 
 function AccessRecovery({ error }: { error: string }) {
@@ -99,25 +109,24 @@ export function LoginGate({ children }: { children: ReactNode }) {
   const path = location.pathname.replace(/\/$/, "");
   const account = path === `${apiBase()}/login` || path === `${apiBase()}/approve`;
   const enabled = account || !!document.querySelector('meta[name="draugh-login"]');
-  const { user, error } = useLoginSession(enabled);
+  const { user, error, refused } = useLoginSession(enabled);
   if (!enabled) return children;
+  if (refused) return <AccessRecovery error={error} />;
+  if (!account) return <Session.Provider value={user}>{children}</Session.Provider>;
   if (error || !user) return <AccessRecovery error={error} />;
   const params = new URLSearchParams(location.search);
   const oauth = params.get("oauth");
-  if (account) {
-    return (
-      <main className="account-page">
-        <Suspense fallback={loading}>
-          {oauth ? (
-            <OAuthReview request={oauth} user={user} />
-          ) : (
-            <AccountPanel user={user} code={params.get("code") ?? undefined} />
-          )}
-        </Suspense>
-      </main>
-    );
-  }
-  return <Session.Provider value={user}>{children}</Session.Provider>;
+  return (
+    <main className="account-page">
+      <Suspense fallback={loading}>
+        {oauth ? (
+          <OAuthReview request={oauth} user={user} />
+        ) : (
+          <AccountPanel user={user} code={params.get("code") ?? undefined} />
+        )}
+      </Suspense>
+    </main>
+  );
 }
 
 export function AccountButton() {
