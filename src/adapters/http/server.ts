@@ -311,6 +311,8 @@ interface AuthedCtx extends RequestCtx {
 
 type OpenRoute = Extract<ApiRoute, { readonly auth: "tailnet" }>;
 type AuthedRoute = Exclude<ApiRoute, OpenRoute>;
+type OpenRouteHandlers = Partial<Record<OpenRoute["key"], (ctx: RequestCtx) => Promise<void>>>;
+type AuthedRouteHandlers = Partial<Record<AuthedRoute["key"], (ctx: AuthedCtx) => Promise<void>>>;
 
 type Route =
   | (Pick<OpenRoute, "method" | "template" | "auth"> & {
@@ -322,9 +324,7 @@ type Route =
       readonly run: (ctx: AuthedCtx) => Promise<void>;
     });
 
-// ── responses ───────────────────────────────────────────────────────────────
-
-type Headers = Readonly<Record<string, string>>;
+type ResponseHeaders = Readonly<Record<string, string>>;
 
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 const NDJSON_CONTENT_TYPE = "application/x-ndjson; charset=utf-8";
@@ -340,19 +340,19 @@ const DEFAULT_SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
-} as const satisfies Headers;
+} as const satisfies ResponseHeaders;
 
-const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const satisfies Headers;
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const satisfies ResponseHeaders;
 
 const byteLengthOf = (body: string | Uint8Array): number =>
   body instanceof Uint8Array ? body.byteLength : Buffer.byteLength(body);
 
-const sendBody = (
+const sendResponseBody = (
   res: ServerResponse,
   status: number,
   contentType: string,
   body: string | Uint8Array,
-  headers?: Headers,
+  headers?: ResponseHeaders,
 ): void => {
   const length = byteLengthOf(body);
   res.writeHead(
@@ -364,11 +364,11 @@ const sendBody = (
   res.end(body);
 };
 
-const sendJson = (res: ServerResponse, status: number, payload: unknown, headers?: Headers): void =>
-  sendBody(res, status, JSON_CONTENT_TYPE, JSON.stringify(payload), headers);
+const sendJson = (res: ServerResponse, status: number, payload: unknown, headers?: ResponseHeaders): void =>
+  sendResponseBody(res, status, JSON_CONTENT_TYPE, JSON.stringify(payload), headers);
 
-const sendJsonRaw = (res: ServerResponse, status: number, body: string | Uint8Array, headers?: Headers): void =>
-  sendBody(res, status, JSON_CONTENT_TYPE, body, headers);
+const sendJsonRaw = (res: ServerResponse, status: number, body: string | Uint8Array, headers?: ResponseHeaders): void =>
+  sendResponseBody(res, status, JSON_CONTENT_TYPE, body, headers);
 
 const sendNdjson = (res: ServerResponse, items: ReadonlyArray<unknown>): void => {
   res.writeHead(200, { ...DEFAULT_SECURITY_HEADERS, "Content-Type": NDJSON_CONTENT_TYPE });
@@ -390,7 +390,7 @@ const wantsNdjson = ({ url, req }: Pick<RequestCtx, "url" | "req">): boolean => 
   return accept !== null && accept.toLowerCase().includes("application/x-ndjson");
 };
 
-const fieldMask = (url: ParsedUrl, allowed: ReadonlySet<string>): ReadonlyArray<string> | null => {
+const queryFieldMask = (url: ParsedUrl, allowed: ReadonlySet<string>): ReadonlyArray<string> | null => {
   if (url.rawQuery === "") return null;
   const raw = url.searchParams().get("fields");
   if (raw === null) return null;
@@ -401,13 +401,13 @@ const fieldMask = (url: ParsedUrl, allowed: ReadonlySet<string>): ReadonlyArray<
   return parsed.fields;
 };
 
-const projectOne = <T extends WeakKey>(item: T, fields: ReadonlyArray<string>) =>
+const projectFields = <T extends WeakKey>(item: T, fields: ReadonlyArray<string>) =>
   pickEntries(Object.entries(item), fields);
 
-const projectList = <T extends WeakKey>(
+const projectListFields = <T extends WeakKey>(
   items: ReadonlyArray<T>,
   fields: ReadonlyArray<string> | null,
-): ReadonlyArray<unknown> => (fields === null ? items : items.map((item) => projectOne(item, fields)));
+): ReadonlyArray<unknown> => (fields === null ? items : items.map((item) => projectFields(item, fields)));
 
 const MAX_BATCH_CARD_IDS = 50;
 
@@ -434,9 +434,9 @@ const parseBatchCardIds = (url: ParsedUrl): ReadonlyArray<CardId> => {
   return ids;
 };
 
-const sendPng = (res: ServerResponse, png: Uint8Array): void => sendBody(res, 200, "image/png", png);
+const sendPng = (res: ServerResponse, png: Uint8Array): void => sendResponseBody(res, 200, "image/png", png);
 
-const errorHeaders = (err: DeskError): Headers | undefined => {
+const errorResponseHeaders = (err: DeskError): ResponseHeaders | undefined => {
   switch (err._tag) {
     case "UnavailableError":
       return { "Retry-After": String(err.retryAfterSeconds) };
@@ -447,7 +447,7 @@ const errorHeaders = (err: DeskError): Headers | undefined => {
   }
 };
 
-const sendFailure = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
+const sendErrorResponse = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
   if (res.headersSent) {
     res.destroy();
     return;
@@ -457,12 +457,10 @@ const sendFailure = (res: ServerResponse, err: unknown, noStore: boolean, resour
   const extra =
     resource && deskError._tag === "UnauthorizedError"
       ? { "WWW-Authenticate": oauthChallenge(resource) }
-      : errorHeaders(deskError);
+      : errorResponseHeaders(deskError);
   const headers = noStore ? { ...NO_STORE_HEADERS, ...extra } : extra;
   sendJson(res, httpStatusForError(envelope.error.code), envelope, headers);
 };
-
-// ── request parsing ─────────────────────────────────────────────────────────
 
 const tooLarge = (req: IncomingMessage, maxBytes: number): PayloadTooLargeError => {
   req.resume();
@@ -473,7 +471,7 @@ const toBuffer = (chunk: unknown): Buffer => (Buffer.isBuffer(chunk) ? chunk : B
 
 const EMPTY_BYTES = Buffer.alloc(0);
 
-const readBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> => {
+const readBodyBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> => {
   if (Number(req.headers["content-length"] ?? 0) > maxBytes) return Promise.reject(tooLarge(req, maxBytes));
   return new Promise((resolveBody, rejectBody) => {
     let first: Buffer | null = null;
@@ -503,16 +501,16 @@ const readBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buf
   });
 };
 
-const readBody = async (req: IncomingMessage): Promise<string> => (await readBytes(req)).toString("utf8");
+const readBodyText = async (req: IncomingMessage): Promise<string> => (await readBodyBytes(req)).toString("utf8");
 
-const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
+const jsonRecordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) && !Array.isArray(value) ? value : {};
 
 const readJsonRecord = async (req: IncomingMessage): Promise<Readonly<Record<string, unknown>>> => {
-  const text = await readBody(req);
+  const text = await readBodyText(req);
   if (text.trim() === "") return {};
   try {
-    return asRecord(JSON.parse(text));
+    return jsonRecordOf(JSON.parse(text));
   } catch {
     throw new BadRequestError({ message: "request body is not valid JSON", issues: [] });
   }
@@ -523,7 +521,7 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 const pathOf = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined): string =>
   (path ?? []).map((seg) => String(Predicate.isObject(seg) ? seg.key : seg)).join(".");
 
-const decodeOrThrow = <A>(schema: Schema.Decoder<A>, input: unknown, what: string): A => {
+const decodeRequestInput = <A>(schema: Schema.Decoder<A>, input: unknown, what: string): A => {
   const decoded = Schema.decodeUnknownResult(schema)(input, { errors: "all" });
   if (Result.isSuccess(decoded)) return decoded.success;
   const issues: Array<ValidationIssue> = formatIssues(decoded.failure.issue).issues.map((issue) => ({
@@ -533,19 +531,19 @@ const decodeOrThrow = <A>(schema: Schema.Decoder<A>, input: unknown, what: strin
   throw new BadRequestError({ message: `${what} failed validation`, issues });
 };
 
-const readDecoded = async <A>(ctx: RequestCtx, schema: Schema.Decoder<A>): Promise<A> =>
-  decodeOrThrow(schema, await readJsonRecord(ctx.req), `${ctx.req.method ?? "GET"} ${ctx.url.pathname} body`);
+const readJsonBody = async <A>(ctx: RequestCtx, schema: Schema.Decoder<A>): Promise<A> =>
+  decodeRequestInput(schema, await readJsonRecord(ctx.req), `${ctx.req.method ?? "GET"} ${ctx.url.pathname} body`);
 
 /** The common handler shape: decode the JSON body, call the API with it, answer with the result as JSON. */
-const jsonRoute =
+const jsonBodyRoute =
   <Ctx extends RequestCtx, A, B>(
     status: number,
     schema: Schema.Decoder<A>,
     call: (req: A, ctx: Ctx) => Promise<B>,
-    headers?: Headers,
+    headers?: ResponseHeaders,
   ) =>
   async (ctx: Ctx): Promise<void> =>
-    sendJson(ctx.res, status, await call(await readDecoded(ctx, schema), ctx), headers);
+    sendJson(ctx.res, status, await call(await readJsonBody(ctx, schema), ctx), headers);
 
 const headerValue = (req: IncomingMessage, name: string): string | null => {
   const raw = req.headers[name];
@@ -553,7 +551,7 @@ const headerValue = (req: IncomingMessage, name: string): string | null => {
   return value === undefined || value.trim() === "" ? null : value.trim();
 };
 
-const decodeParam = (raw: string | undefined): string => {
+const decodePathParam = (raw: string | undefined): string => {
   if (raw === undefined || raw === "") return "";
   if (!raw.includes("%")) return raw;
   try {
@@ -564,14 +562,14 @@ const decodeParam = (raw: string | undefined): string => {
 };
 
 const cardIdParam = (ctx: RequestCtx): CardId => {
-  const id = parseCardId(decodeParam(ctx.params["id"]));
+  const id = parseCardId(decodePathParam(ctx.params["id"]));
   if (id === null)
     throw new BadRequestError({ message: "invalid card id", issues: [{ path: "id", message: "expected a card id" }] });
   return id;
 };
 
 const markIdParam = (ctx: RequestCtx): MarkId => {
-  const id = parseMarkId(decodeParam(ctx.params["id"]));
+  const id = parseMarkId(decodePathParam(ctx.params["id"]));
   if (id === null)
     throw new BadRequestError({ message: "invalid mark id", issues: [{ path: "id", message: "expected m<number>" }] });
   return id;
@@ -597,7 +595,7 @@ const queryRecord = (url: ParsedUrl, keys: ReadonlyArray<string>) => {
   );
 };
 
-const flag = (url: ParsedUrl, key: string): boolean => {
+const queryFlag = (url: ParsedUrl, key: string): boolean => {
   if (url.rawQuery === "") return false;
   const value = url.searchParams().get(key);
   return value === "1" || value === "true";
@@ -607,8 +605,6 @@ const nonNegativeInt = (raw: string | null): number => {
   const n = Number(raw ?? 0);
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 };
-
-// ── auth ────────────────────────────────────────────────────────────────────
 
 const BEARER_RE = /^Bearer\s+(\S+)\s*$/i;
 const WHITESPACE_RE = /\s/;
@@ -678,7 +674,7 @@ const hookCaller = (ctx: CallerCtx): Promise<Caller | null> =>
   ctx.opts.authenticate === undefined ? Promise.resolve(null) : ctx.opts.authenticate(ctx.req);
 
 /** Hook, then bearer, then WhoIs / cookie; an anonymous `publicRead` GET falls back to `PUBLIC_READER`. */
-const authenticate = async (ctx: CallerCtx, method: string, template: string): Promise<Caller> => {
+const authenticateCaller = async (ctx: CallerCtx, method: string, template: string): Promise<Caller> => {
   const hooked = await hookCaller(ctx);
   if (hooked !== null) return hooked;
   const token = bearerToken(ctx.req);
@@ -689,7 +685,7 @@ const authenticate = async (ctx: CallerCtx, method: string, template: string): P
   throw new UnauthorizedError({ message: "missing bearer token; request access via /mcp/enroll" });
 };
 
-const authorize = (auth: AuthedRoute["auth"], caller: Caller): void => {
+const authorizeCaller = (auth: AuthedRoute["auth"], caller: Caller): void => {
   if (auth === "authenticated") return;
   if (auth === "human") {
     if (caller.kind !== "human")
@@ -698,8 +694,6 @@ const authorize = (auth: AuthedRoute["auth"], caller: Caller): void => {
   }
   if (!hasScope(caller.scopes, auth)) throw new ForbiddenError({ message: `this token lacks the '${auth}' scope` });
 };
-
-// ── route handlers ──────────────────────────────────────────────────────────
 
 const health = async ({ res, handlers, gate }: RequestCtx): Promise<void> =>
   sendJson(res, 200, { ...(await handlers.health()), heldConnections: gate.count() });
@@ -718,15 +712,15 @@ const requestOrigin = (req: IncomingMessage, trustProxy = false): string => {
 const agentDoc =
   (contentType: string, text: string) =>
   async ({ req, res, opts }: RequestCtx): Promise<void> =>
-    sendBody(res, 200, contentType, withOrigin(text, requestOrigin(req, opts.trustProxy)));
+    sendResponseBody(res, 200, contentType, withOrigin(text, requestOrigin(req, opts.trustProxy)));
 
 const guide = async ({ req, res, handlers, opts }: RequestCtx): Promise<void> => {
   const { markdown } = await handlers.designGuide();
-  sendBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req, opts.trustProxy)));
+  sendResponseBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req, opts.trustProxy)));
 };
 
 /** Collecting an approval replaces the identity's previous token, so its open connections end here. */
-const collectGrant = async (ctx: BaseCtx, ...args: Parameters<AuthHandlers["pollEnrollment"]>) => {
+const collectAgentGrant = async (ctx: BaseCtx, ...args: Parameters<AuthHandlers["pollEnrollment"]>) => {
   const reply = await ctx.opts.auth.pollEnrollment(...args);
   if (reply.status === "approved") ctx.agents.close(reply.instance);
   return reply;
@@ -741,7 +735,7 @@ const mcpEnrollment = async (ctx: RequestCtx): Promise<void> => {
       const abandoned = new AbortController();
       ctx.res.once("close", () => abandoned.abort());
       try {
-        return await collectGrant(ctx, id, wait, abandoned.signal);
+        return await collectAgentGrant(ctx, id, wait, abandoned.signal);
       } finally {
         release();
       }
@@ -833,13 +827,13 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   const query =
     url.rawQuery === ""
       ? EMPTY_BOARD_QUERY
-      : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
-  const fields = fieldMask(url, BOARD_FIELDS);
+      : decodeRequestInput(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
+  const fields = queryFieldMask(url, BOARD_FIELDS);
   const view = await handlers.snapshot(query, caller);
   const readonly = !caller.scopes.has("write");
   if (fields !== null || query.since !== undefined) {
     const payload = webBoard(view, opts, boardId, readonly);
-    return sendPartialBoard(ctx, fields === null ? payload : projectOne(payload, fields));
+    return sendPartialBoard(ctx, fields === null ? payload : projectFields(payload, fields));
   }
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
   const headers = {
@@ -894,24 +888,24 @@ const cardMarkdownBuf = (detail: CardDetailView, liveUrl: string): Buffer => {
 
 const getCards = async (ctx: AuthedCtx): Promise<void> => {
   const ids = parseBatchCardIds(ctx.url);
-  const fields = fieldMask(ctx.url, CARD_DETAIL_FIELDS);
+  const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
   const ndjson = wantsNdjson(ctx);
-  const opts = flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
+  const opts = queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const batch = await ctx.handlers.getCards(ids, opts, ctx.caller);
-  const items = projectList(batch.items, fields);
+  const items = projectListFields(batch.items, fields);
   if (ndjson) return sendNdjson(ctx.res, items);
   sendJson(ctx.res, 200, { items, missing: batch.missing });
 };
 
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  if (ctx.url.rawQuery !== "" && flag(ctx.url, "png"))
+  if (ctx.url.rawQuery !== "" && queryFlag(ctx.url, "png"))
     return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id), `card ${id} has no PNG`));
-  const fields = fieldMask(ctx.url, CARD_DETAIL_FIELDS);
-  const opts = ctx.url.rawQuery !== "" && flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
+  const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
+  const opts = ctx.url.rawQuery !== "" && queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
   const headers = { "X-Desk-Base-Version": detail.baseVersion };
-  if (fields !== null) return sendJson(ctx.res, 200, projectOne(detail, fields), headers);
+  if (fields !== null) return sendJson(ctx.res, 200, projectFields(detail, fields), headers);
   sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), headers);
 };
 
@@ -920,7 +914,7 @@ const getCardMarkdown = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const detail = orNotFound(await ctx.handlers.getCard(id, RAW_CARD_OPTS, ctx.caller), `card ${id} not found`);
   const liveUrl = `${ctx.opts.sandboxOrigin}/s/${id}${boardQuery(ctx.boardId)}`;
-  sendBody(ctx.res, 200, "text/markdown; charset=utf-8", cardMarkdownBuf(detail, liveUrl));
+  sendResponseBody(ctx.res, 200, "text/markdown; charset=utf-8", cardMarkdownBuf(detail, liveUrl));
 };
 
 const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
@@ -940,7 +934,7 @@ const idempotencyFields = (req: IncomingMessage) => {
 const putCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const merged = {
-    ...asRecord(await readJsonRecord(ctx.req)),
+    ...jsonRecordOf(await readJsonRecord(ctx.req)),
     ...preconditionFields(ctx.req),
     ...idempotencyFields(ctx.req),
   };
@@ -950,13 +944,13 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
       issues: [{ path: "baseVersion", message: "missing precondition" }],
     });
   }
-  const req = decodeOrThrow(PutCardRequest, merged, "card write");
+  const req = decodeRequestInput(PutCardRequest, merged, "card write");
   sendJson(ctx.res, 200, await ctx.handlers.putCard(id, req, ctx.caller, withCardDiagnostics));
 };
 
 const patchFrame = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  const req = decodeOrThrow(PatchFrameRequest, await readJsonRecord(ctx.req), "frame patch");
+  const req = decodeRequestInput(PatchFrameRequest, await readJsonRecord(ctx.req), "frame patch");
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.patchCardFrame(id, req, ctx.caller), `card ${id} not found`));
 };
 
@@ -965,7 +959,7 @@ const deleteCard = async (ctx: AuthedCtx): Promise<void> =>
 
 const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  const query = decodeOrThrow(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
+  const query = decodeRequestInput(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
   if (wantsNdjson(ctx)) {
     const revisions = orNotFound(await ctx.handlers.cardHistory(id, query), `card ${id} not found`);
     return sendNdjson(ctx.res, revisions);
@@ -981,29 +975,29 @@ const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const withIdempotencyHeader = async (ctx: AuthedCtx): Promise<Readonly<Record<string, unknown>>> => ({
-  ...asRecord(await readJsonRecord(ctx.req)),
+  ...jsonRecordOf(await readJsonRecord(ctx.req)),
   ...idempotencyFields(ctx.req),
 });
 
 const revertCard = async (ctx: AuthedCtx): Promise<void> => {
-  const req = decodeOrThrow(RevertCardRequest, await withIdempotencyHeader(ctx), "revert");
+  const req = decodeRequestInput(RevertCardRequest, await withIdempotencyHeader(ctx), "revert");
   sendJson(ctx.res, 200, await ctx.handlers.revertCard(req, ctx.caller));
 };
 
 const forkCard = async (ctx: AuthedCtx): Promise<void> => {
   const body = { ...(await withIdempotencyHeader(ctx)), sourceId: cardIdParam(ctx) };
-  sendJson(ctx.res, 200, await ctx.handlers.forkCard(decodeOrThrow(ForkCardRequest, body, "fork"), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.forkCard(decodeRequestInput(ForkCardRequest, body, "fork"), ctx.caller));
 };
 
 const edgeRoute =
   (action: "connect" | "disconnect") =>
   async (ctx: AuthedCtx): Promise<void> => {
-    const req = decodeOrThrow(ConnectCardsRequest, { ...(await readJsonRecord(ctx.req)), action }, "edge");
+    const req = decodeRequestInput(ConnectCardsRequest, { ...(await readJsonRecord(ctx.req)), action }, "edge");
     sendJson(ctx.res, 200, await ctx.handlers.connectCards(req, ctx.caller));
   };
 
 const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
+  const query = decodeRequestInput(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
   if (wantsNdjson(ctx)) return sendNdjson(ctx.res, await ctx.handlers.boardHistory(query, ctx.caller));
   const { head } = await ctx.handlers.snapshot(EMPTY_BOARD_QUERY, ctx.caller);
   const key = `${ctx.boardId}:${String(head)}:${String(query.limit)}`;
@@ -1015,17 +1009,17 @@ const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const readTrace = async (ctx: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(ReadTraceQuery, queryRecord(ctx.url, ["limit", "cursor"]), "trace query");
-  const fields = fieldMask(ctx.url, TRACE_STEP_FIELDS);
+  const query = decodeRequestInput(ReadTraceQuery, queryRecord(ctx.url, ["limit", "cursor"]), "trace query");
+  const fields = queryFieldMask(ctx.url, TRACE_STEP_FIELDS);
   const ndjson = wantsNdjson(ctx);
   const view = await ctx.handlers.readTrace(query, ctx.caller);
-  if (ndjson) return sendNdjson(ctx.res, projectList(view.steps, fields));
-  if (fields !== null) return sendJson(ctx.res, 200, { ...view, steps: projectList(view.steps, fields) });
+  if (ndjson) return sendNdjson(ctx.res, projectListFields(view.steps, fields));
+  if (fields !== null) return sendJson(ctx.res, 200, { ...view, steps: projectListFields(view.steps, fields) });
   sendJsonRaw(ctx.res, 200, traceBuf(view));
 };
 
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
-  const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
+  const req = decodeRequestInput(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
 };
 
@@ -1053,21 +1047,21 @@ const listMarks = async (ctx: AuthedCtx): Promise<void> => {
   const { url, res, handlers, caller } = ctx;
   const wait = url.rawQuery === "" ? null : url.searchParams().get("wait");
   if (wait !== null) return waitForFeedback(ctx, wait);
-  const query = decodeOrThrow(
+  const query = decodeRequestInput(
     ListMarksQuery,
     queryRecord(url, ["status", "cardId", "since", "limit", "authorKind", "cursor"]),
     "marks query",
   );
-  const fields = fieldMask(url, MARK_SUMMARY_FIELDS);
+  const fields = queryFieldMask(url, MARK_SUMMARY_FIELDS);
   const ndjson = wantsNdjson(ctx);
   const page = await handlers.listMarks(query, caller);
-  if (ndjson) return sendNdjson(res, projectList(page.items, fields));
-  if (fields !== null) return sendJson(res, 200, { ...page, items: projectList(page.items, fields) });
+  if (ndjson) return sendNdjson(res, projectListFields(page.items, fields));
+  if (fields !== null) return sendJson(res, 200, { ...page, items: projectListFields(page.items, fields) });
   sendJsonRaw(res, 200, marksBuf(page));
 };
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
-  const req = decodeOrThrow(CreateMarkRequest, await withIdempotencyHeader(ctx), "mark");
+  const req = decodeRequestInput(CreateMarkRequest, await withIdempotencyHeader(ctx), "mark");
   sendJson(ctx.res, 201, await ctx.handlers.createMark(req, ctx.caller));
 };
 
@@ -1104,13 +1098,13 @@ const markCrop = async (ctx: AuthedCtx): Promise<void> => {
 
 const replyMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
-  const req = await readDecoded(ctx, AckMarkRequest);
+  const req = await readJsonBody(ctx, AckMarkRequest);
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.ackMark(id, req, ctx.caller), `mark ${id} not found`));
 };
 
 const updateMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
-  const req = await readDecoded(ctx, UpdateMarkRequest);
+  const req = await readJsonBody(ctx, UpdateMarkRequest);
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.updateMark(id, req, ctx.caller), `mark ${id} not found`));
 };
 
@@ -1119,7 +1113,9 @@ const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
 };
 
-const setPalette = jsonRoute(200, SetPaletteRequest, (req, ctx: AuthedCtx) => ctx.handlers.setPalette(req, ctx.caller));
+const setPalette = jsonBodyRoute(200, SetPaletteRequest, (req, ctx: AuthedCtx) =>
+  ctx.handlers.setPalette(req, ctx.caller),
+);
 
 const AnnotationParams = Schema.Struct({
   ...ReadAnnotationsQuery.fields,
@@ -1130,19 +1126,19 @@ const AnnotationParams = Schema.Struct({
 const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const record = {
     ...queryRecord(url, ["cardId", "ids", "bounds", "limit"]),
-    ...(flag(url, "includeResolved") ? { includeResolved: true } : {}),
+    ...(queryFlag(url, "includeResolved") ? { includeResolved: true } : {}),
   };
   sendJsonRaw(
     res,
     200,
     annotationsBuf(
-      await handlers.readAnnotations(decodeOrThrow(AnnotationParams, record, "annotations query"), caller),
+      await handlers.readAnnotations(decodeRequestInput(AnnotationParams, record, "annotations query"), caller),
     ),
   );
 };
 
 const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
-  const id = decodeParam(ctx.params["id"]);
+  const id = decodePathParam(ctx.params["id"]);
   const out = await ctx.handlers.deleteWebhook(id, ctx.caller);
   if (!out.deleted) throw new NotFoundError({ message: `webhook ${id} not found` });
   sendJson(ctx.res, 200, out);
@@ -1165,32 +1161,30 @@ const revokeAgent = (req: typeof RevokeRequest.Type, { opts, agents, caller }: A
     return opts.workspace.dropWebhooks(req.instance);
   });
 
-// ── workspace ───────────────────────────────────────────────────────────────
-
 const projectIdParam = (ctx: RequestCtx): ProjectId => {
-  const raw = decodeParam(ctx.params["id"]);
+  const raw = decodePathParam(ctx.params["id"]);
   return orNotFound(parseProjectId(raw), `project ${raw} not found`);
 };
 
 const boardIdParam = (ctx: RequestCtx): BoardId => {
-  const raw = decodeParam(ctx.params["id"]);
+  const raw = decodePathParam(ctx.params["id"]);
   return orNotFound(parseBoardId(raw), `board ${raw} not found`);
 };
 
 const workspace = async (ctx: AuthedCtx): Promise<void> => {
-  const fields = fieldMask(ctx.url, WORKSPACE_FIELDS);
+  const fields = queryFieldMask(ctx.url, WORKSPACE_FIELDS);
   const view = await ctx.opts.workspace.view(ctx.caller);
-  if (fields !== null) return sendJson(ctx.res, 200, projectOne(view, fields));
+  if (fields !== null) return sendJson(ctx.res, 200, projectFields(view, fields));
   sendJsonRaw(ctx.res, 200, workspaceBuf(view));
 };
 
 const feed = async (ctx: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(FeedQuery, queryRecord(ctx.url, ["limit", "cursor"]), "feed query");
-  const fields = fieldMask(ctx.url, FEED_ITEM_FIELDS);
+  const query = decodeRequestInput(FeedQuery, queryRecord(ctx.url, ["limit", "cursor"]), "feed query");
+  const fields = queryFieldMask(ctx.url, FEED_ITEM_FIELDS);
   const ndjson = wantsNdjson(ctx);
   const view = await ctx.opts.workspace.feed(query, ctx.caller);
-  if (ndjson) return sendNdjson(ctx.res, projectList(view.items, fields));
-  if (fields !== null) return sendJson(ctx.res, 200, { ...view, items: projectList(view.items, fields) });
+  if (ndjson) return sendNdjson(ctx.res, projectListFields(view.items, fields));
+  if (fields !== null) return sendJson(ctx.res, 200, { ...view, items: projectListFields(view.items, fields) });
   sendJsonRaw(ctx.res, 200, feedBuf(view));
 };
 
@@ -1199,8 +1193,6 @@ const deleteProject = async (ctx: AuthedCtx): Promise<void> =>
 
 const deleteBoard = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.opts.workspace.deleteBoard(boardIdParam(ctx), ctx.caller));
-
-// ── SSE ─────────────────────────────────────────────────────────────────────
 
 const sseFrameCache = new WeakMap<DeskEvent, Buffer>();
 const wsFrameCache = new WeakMap<DeskEvent, Buffer>();
@@ -1302,9 +1294,7 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
   }
 };
 
-// ── WebSocket ───────────────────────────────────────────────────────────────
-
-const WS_TEMPLATE = "/v1/ws";
+const LIVE_SOCKET_PATH = "/v1/ws";
 
 /** Everything an upgrade needs: the raw socket replaces `ServerResponse`. */
 interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate" | "agents"> {
@@ -1337,14 +1327,14 @@ const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Ca
 /** `GET /v1/ws` upgrade: the `/v1/stream` auth, board scope, and hold-slot rules over RFC 6455 frames. */
 const openLiveSocket = async (ctx: UpgradeCtx): Promise<void> => {
   rejectForeignClient(ctx);
-  if (ctx.url.pathname !== WS_TEMPLATE || !isWebSocketUpgrade(ctx.req))
+  if (ctx.url.pathname !== LIVE_SOCKET_PATH || !isWebSocketUpgrade(ctx.req))
     throw new NotFoundError({ message: `route not found: upgrade ${ctx.url.pathname}` });
   const key = headerValue(ctx.req, "sec-websocket-key");
   if (key === null) throw new BadRequestError({ message: "missing Sec-WebSocket-Key", issues: [] });
   rejectCrossOriginStream(ctx.req, ctx.opts.allowedOrigins, "cross-origin WebSocket upgrades are not accepted");
-  const caller = await authenticate(ctx, "GET", WS_TEMPLATE);
+  const caller = await authenticateCaller(ctx, "GET", LIVE_SOCKET_PATH);
   if (caller.kind === "agent") ctx.agents.add(caller.instance, ctx.socket);
-  authorize("read", caller);
+  authorizeCaller("read", caller);
   const { handlers } = await boardScope(ctx);
   if (ctx.socket.destroyed) return;
   const release = ctx.gate.acquire();
@@ -1360,12 +1350,12 @@ const rejectSocket = (socket: Duplex, err: unknown): void => {
   const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled upgrade error", cause: err });
   const envelope = toApiErrorEnvelope(deskError);
   const status = httpStatusForError(envelope.error.code);
-  socket.end(rejectResponse(status, JSON.stringify(envelope), errorHeaders(deskError)));
+  socket.end(rejectResponse(status, JSON.stringify(envelope), errorResponseHeaders(deskError)));
 };
 
-// ── MCP, assets, static UI ──────────────────────────────────────────────────
-
-const mcp = async (ctx: Pick<AuthedCtx, "req" | "res" | "opts" | "gate" | "boardId" | "caller">): Promise<void> => {
+const answerMcpRequest = async (
+  ctx: Pick<AuthedCtx, "req" | "res" | "opts" | "gate" | "boardId" | "caller">,
+): Promise<void> => {
   const abandoned = new AbortController();
   ctx.res.once("close", () => abandoned.abort());
   if (ctx.caller.apiOnly) throw new ForbiddenError({ message: "This token is for the HTTP API only" });
@@ -1378,27 +1368,27 @@ const mcp = async (ctx: Pick<AuthedCtx, "req" | "res" | "opts" | "gate" | "board
       signal: abandoned.signal,
     });
   const run = withMcpBoard(handle, ctx.boardId);
-  const response = await run(await readBody(ctx.req));
+  const response = await run(await readBodyText(ctx.req));
   if (response !== null) return sendJsonRaw(ctx.res, 200, response);
   ctx.res.writeHead(202, DEFAULT_SECURITY_HEADERS);
   ctx.res.end();
 };
 
-const mcpNoStream = async ({ res }: Pick<RequestCtx, "res">): Promise<void> =>
+const refuseMcpStream = async ({ res }: Pick<RequestCtx, "res">): Promise<void> =>
   sendJsonRaw(res, 405, MCP_NO_STREAM_BUF, { Allow: "POST" });
 
 const remoteCaller = async (ctx: CallerCtx, token: string) => {
   const caller = await bearerCaller(ctx, token, ctx.req.url === "/mcp");
   if (caller.kind !== "agent" || !caller.remoteMcp)
     throw new ForbiddenError({ message: "This grant does not allow remote access" });
-  authorize("read", caller);
+  authorizeCaller("read", caller);
   if ([...caller.scopes].some((s) => !REMOTE_SCOPES.has(s)))
     throw new ForbiddenError({ message: "Only read, write and edit scopes are accepted here" });
   return caller;
 };
 
 /** The remote listener never serves the UI or authenticates a cookie, proxy header or URL key. */
-const REMOTE_API = new Set([
+const REMOTE_API_ROUTES = new Set([
   "GET /auth/me",
   "GET /v1/board",
   "GET /v1/workspace",
@@ -1413,19 +1403,19 @@ const remoteApi = async (ctx: BaseCtx, token: string): Promise<void> => {
   if (query.has("key") || query.has("png")) throw new NotFoundError({ message: "route not found" });
   const method = ctx.req.method ?? "GET";
   const found = matchRoute(method, ctx.url.pathname);
-  if (!found || found.route.auth === "tailnet" || !REMOTE_API.has(method + " " + found.route.template))
+  if (!found || found.route.auth === "tailnet" || !REMOTE_API_ROUTES.has(method + " " + found.route.template))
     throw new NotFoundError({ message: "route not found" });
   const caller = await remoteCaller(ctx, token);
   ctx.agents.add(caller.instance, ctx.res);
-  authorize(found.route.auth, caller);
+  authorizeCaller(found.route.auth, caller);
   const scope = await boardScope(ctx);
   if (found.route.template === "/v1/board")
     return sendJson(ctx.res, 200, await scope.handlers.snapshot({}, caller), NO_STORE_HEADERS);
   return found.route.run({ ...ctx, ...scope, caller, params: found.params });
 };
 
-const sendOAuth = async (res: ServerResponse, reply: Response) => {
-  sendBody(res, reply.status, JSON_CONTENT_TYPE, await reply.text(), {
+const sendOAuthReply = async (res: ServerResponse, reply: Response) => {
+  sendResponseBody(res, reply.status, JSON_CONTENT_TYPE, await reply.text(), {
     ...NO_STORE_HEADERS,
     ...Object.fromEntries(reply.headers),
     "Referrer-Policy": "no-referrer",
@@ -1438,20 +1428,20 @@ const oauthEndpoint = async (ctx: BaseCtx) => {
   const { req, res } = ctx;
   const url = new URL(req.url ?? "/", config.resource);
   if (!oauthPaths.has(url.pathname) || url.origin !== new URL(config.resource).origin) return false;
-  const body = req.method === "POST" ? (await readBytes(req, 16384)).toString("utf8") : "";
+  const body = req.method === "POST" ? (await readBodyBytes(req, 16384)).toString("utf8") : "";
   const reply = await publicOAuth(
     config,
-    { pollEnrollment: (id) => collectGrant(ctx, id) },
+    { pollEnrollment: (id) => collectAgentGrant(ctx, id) },
     req.method ?? "GET",
     url,
     mimeEssence(headerValue(req, "content-type") ?? ""),
     body,
   );
-  await sendOAuth(res, reply);
+  await sendOAuthReply(res, reply);
   return true;
 };
 
-const remoteAgent = async (ctx: BaseCtx): Promise<void> => {
+const answerRemoteAgent = async (ctx: BaseCtx): Promise<void> => {
   const { req, res } = ctx;
   const origin = headerValue(req, "origin");
   if (origin !== null && origin + "/mcp" !== ctx.opts.mcpUrl)
@@ -1460,10 +1450,10 @@ const remoteAgent = async (ctx: BaseCtx): Promise<void> => {
   const token = bearerToken(req) ?? "";
   if (req.url?.startsWith("/agent/")) return remoteApi(ctx, token);
   if (req.url !== "/mcp") throw new NotFoundError({ message: "route not found" });
-  if (req.method !== "POST") return mcpNoStream(ctx);
+  if (req.method !== "POST") return refuseMcpStream(ctx);
   const caller = await remoteCaller(ctx, token);
   ctx.agents.add(caller.instance, res);
-  return mcp({ ...ctx, caller, boardId: DEFAULT_BOARD_ID });
+  return answerMcpRequest({ ...ctx, caller, boardId: DEFAULT_BOARD_ID });
 };
 
 const MIME_BY_EXT = new Map([
@@ -1491,7 +1481,7 @@ const MIME_BY_EXT = new Map([
   [".pdf", "application/pdf"],
 ]);
 
-const mimeOf = (name: string): string => MIME_BY_EXT.get(extname(name).toLowerCase()) ?? "application/octet-stream";
+const mimeTypeOf = (name: string): string => MIME_BY_EXT.get(extname(name).toLowerCase()) ?? "application/octet-stream";
 
 const MAX_STATIC_CACHE_ENTRIES = 64;
 
@@ -1514,7 +1504,7 @@ const putStaticCache = (
 };
 
 /** `index.html` learns its public prefix, and that cards share its origin when `sandbox` is mounted there. */
-const indexRewriter =
+const createIndexRewriter =
   (basePath: string, sharedOrigin: boolean, login: boolean) =>
   (html: string): string => {
     const page = login ? html.replace("</head>", '<meta name="draugh-login" content="required"></head>') : html;
@@ -1542,7 +1532,7 @@ const readStaticEntry = async (
     mtimeMs: info.mtimeMs,
     size: info.size,
     etag: `W/"${served.length}-${Math.trunc(info.mtimeMs)}"`,
-    mime: mimeOf(name),
+    mime: mimeTypeOf(name),
     compressible: isCompressibleExt(extname(name)),
     immutable,
     encoded: {},
@@ -1590,7 +1580,7 @@ const sendStreamed = async (
   status: number,
   contentType: string,
   contentLength: number,
-  headers: Headers,
+  headers: ResponseHeaders,
   source: NodeJS.ReadableStream,
 ): Promise<void> => {
   res.writeHead(status, {
@@ -1604,9 +1594,9 @@ const sendStreamed = async (
 
 /** Raster images and web videos render inline with byte-range scrubbing; everything else downloads as attachment. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
-  const name = decodeParam(ctx.params["id"]);
+  const name = decodePathParam(ctx.params["id"]);
   const entry = orNotFound(await ctx.opts.workspace.openAsset(name), `asset ${name} not found`);
-  const mime = mimeOf(name);
+  const mime = mimeTypeOf(name);
   const baseHeaders = {
     "Accept-Ranges": "bytes",
     "Cache-Control": IMMUTABLE_PRIVATE_CACHE,
@@ -1626,7 +1616,7 @@ const asset = async (ctx: AuthedCtx): Promise<void> => {
   }
   const range = parseByteRange(rangeHeader, entry.size);
   if (range === null) {
-    sendBody(ctx.res, 416, "text/plain; charset=utf-8", "", {
+    sendResponseBody(ctx.res, 416, "text/plain; charset=utf-8", "", {
       ...baseHeaders,
       "Content-Range": `bytes */${entry.size}`,
     });
@@ -1674,7 +1664,7 @@ const permalink = async (ctx: AuthedCtx): Promise<void> => {
     boardQuery: boardQuery(ctx.boardId),
     renderToken: sign?.({ boardId: ctx.boardId, cardId: id }),
   });
-  sendBody(ctx.res, 200, "text/html; charset=utf-8", html, {
+  sendResponseBody(ctx.res, 200, "text/html; charset=utf-8", html, {
     "Content-Security-Policy": permalinkCsp(sandboxOrigin),
     "Referrer-Policy": "no-referrer",
   });
@@ -1698,8 +1688,8 @@ const staticHeaders = (entry: StaticCacheEntry, encoding: ContentEncoding | null
 const assetUpload = async (req: IncomingMessage): Promise<AssetUpload> => {
   const contentType = mimeEssence(headerValue(req, "content-type") ?? "");
   if (contentType !== "application/json")
-    return { contentType, bytes: await readBytes(req, assetBodyLimit(contentType)) };
-  const body = await readBytes(req, ASSET_ENVELOPE_BODY_LIMIT);
+    return { contentType, bytes: await readBodyBytes(req, assetBodyLimit(contentType)) };
+  const body = await readBodyBytes(req, ASSET_ENVELOPE_BODY_LIMIT);
   return envelopeUpload(body) ?? { contentType, bytes: body };
 };
 
@@ -1707,7 +1697,7 @@ const assetUpload = async (req: IncomingMessage): Promise<AssetUpload> => {
 const uploadAsset = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 201, await ctx.opts.workspace.uploadAsset(await assetUpload(ctx.req), ctx.caller));
 
-const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
+const serveStaticFile = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
   const { pathname } = ctx.url;
   const name = /^\/(?:(?:login|approve)\/?)?$/.test(pathname) ? "index.html" : pathname.slice(1);
@@ -1723,25 +1713,34 @@ const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   }
   const encoding = found.compressible ? preferredEncoding(headerValue(ctx.req, "accept-encoding")) : null;
   const body = encoding === null ? found.bytes : await compressCached(found.bytes, encoding, found.encoded);
-  sendBody(ctx.res, 200, found.mime, body, staticHeaders(found, encoding));
+  sendResponseBody(ctx.res, 200, found.mime, body, staticHeaders(found, encoding));
 };
-
-// ── routing ─────────────────────────────────────────────────────────────────
 
 const pathPattern = (template: string): RegExp =>
   new RegExp(`^${template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`);
 
-const OPEN_HANDLERS = {
+const openServiceInfoRoutes = {
   "GET /health": health,
   "GET /llms.txt": agentDoc("text/plain; charset=utf-8", LLMS_TXT_CONTENT),
   "GET /setup": agentDoc(MARKDOWN_CONTENT_TYPE, AGENT_SETUP_MARKDOWN),
   "GET /guide": guide,
-  "GET /mcp": mcpNoStream,
-  "POST /mcp/enroll": mcpEnrollment,
-} satisfies Record<OpenRoute["key"], (ctx: RequestCtx) => Promise<void>>;
+} satisfies OpenRouteHandlers;
 
-const AUTHED_HANDLERS = {
-  "POST /mcp": mcp,
+const serviceInfoRoutes = {
+  "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
+  "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
+} satisfies AuthedRouteHandlers;
+
+const openMcpRoutes = {
+  "GET /mcp": refuseMcpStream,
+  "POST /mcp/enroll": mcpEnrollment,
+} satisfies OpenRouteHandlers;
+
+const mcpRoutes = {
+  "POST /mcp": answerMcpRequest,
+} satisfies AuthedRouteHandlers;
+
+const authRoutes = {
   "GET /auth/me": async (ctx) =>
     sendJson(
       ctx.res,
@@ -1756,7 +1755,7 @@ const AUTHED_HANDLERS = {
     ),
   "GET /auth/pending": async (ctx) =>
     sendJson(ctx.res, 200, { pending: await ctx.opts.auth.pending() }, NO_STORE_HEADERS),
-  "POST /auth/deny": jsonRoute(
+  "POST /auth/deny": jsonBodyRoute(
     200,
     Schema.Struct({ userCode: Schema.String }),
     async (req, ctx) => ({ denied: await ctx.opts.auth.deny(req.userCode) }),
@@ -1767,16 +1766,16 @@ const AUTHED_HANDLERS = {
     if (mimeEssence(headerValue(ctx.req, "content-type") ?? "") !== "application/json")
       throw new ForbiddenError({ message: "Expected JSON" });
     const response = await reviewOAuth(ctx.opts.oauth, ctx.opts.auth, ctx.caller, await readJsonRecord(ctx.req));
-    await sendOAuth(ctx.res, response);
+    await sendOAuthReply(ctx.res, response);
   },
-  "POST /auth/approve": jsonRoute(
+  "POST /auth/approve": jsonBodyRoute(
     200,
     ApproveRequest,
     (req, ctx) => ctx.opts.auth.approve(req, ctx.caller),
     NO_STORE_HEADERS,
   ),
-  "POST /auth/revoke": jsonRoute(200, RevokeRequest, revokeAgent, NO_STORE_HEADERS),
-  "POST /auth/grants": jsonRoute(
+  "POST /auth/revoke": jsonBodyRoute(200, RevokeRequest, revokeAgent, NO_STORE_HEADERS),
+  "POST /auth/grants": jsonBodyRoute(
     201,
     IssueGrantRequest,
     async (req, ctx) => {
@@ -1788,38 +1787,56 @@ const AUTHED_HANDLERS = {
     NO_STORE_HEADERS,
   ),
   "GET /auth/grants": grants,
-  "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
-  "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
-  "POST /v1/test-card": async (ctx) => sendJson(ctx.res, 200, await ctx.handlers.sendTestCard(ctx.caller)),
-  "GET /v1/board": board,
+} satisfies AuthedRouteHandlers;
+
+const workspaceRoutes = {
   "GET /v1/workspace": workspace,
   "GET /v1/feed": feed,
-  "POST /v1/projects": jsonRoute(201, CreateProjectRequest, (req, ctx) =>
+  "POST /v1/projects": jsonBodyRoute(201, CreateProjectRequest, (req, ctx) =>
     ctx.opts.workspace.createProject(req, ctx.caller),
   ),
-  "PATCH /v1/projects/:id": jsonRoute(200, UpdateProjectRequest, (req, ctx) =>
+  "PATCH /v1/projects/:id": jsonBodyRoute(200, UpdateProjectRequest, (req, ctx) =>
     ctx.opts.workspace.updateProject(projectIdParam(ctx), req, ctx.caller),
   ),
   "DELETE /v1/projects/:id": deleteProject,
-  "POST /v1/boards": jsonRoute(201, CreateBoardRequest, (req, ctx) => ctx.opts.workspace.createBoard(req, ctx.caller)),
-  "PATCH /v1/boards/:id": jsonRoute(200, UpdateBoardRequest, (req, ctx) =>
+  "POST /v1/boards": jsonBodyRoute(201, CreateBoardRequest, (req, ctx) =>
+    ctx.opts.workspace.createBoard(req, ctx.caller),
+  ),
+  "PATCH /v1/boards/:id": jsonBodyRoute(200, UpdateBoardRequest, (req, ctx) =>
     ctx.opts.workspace.updateBoard(boardIdParam(ctx), req, ctx.caller),
   ),
   "DELETE /v1/boards/:id": deleteBoard,
+} satisfies AuthedRouteHandlers;
+
+const boardRoutes = {
+  "GET /v1/board": board,
   "PUT /v1/palette": setPalette,
   "PUT /v1/board/palette": setPalette,
-  "PUT /v1/board/canvas": jsonRoute(200, SetCanvasRequest, (req, ctx) => ctx.handlers.setCanvas(req, ctx.caller)),
-  "PATCH /v1/board/canvas": jsonRoute(200, MutateCanvasRequest, (req, ctx) =>
-    ctx.handlers.mutateCanvas(req, ctx.caller),
-  ),
-  "POST /v1/canvas/annotate": jsonRoute(200, AnnotateRequest, (req, ctx) => ctx.handlers.annotate(req, ctx.caller)),
-  "GET /v1/annotations": annotations,
   "GET /v1/board/history": boardHistory,
-  "POST /v1/board/restore": jsonRoute(200, RestoreBoardRequest, (req, ctx) =>
+  "POST /v1/board/restore": jsonBodyRoute(200, RestoreBoardRequest, (req, ctx) =>
     ctx.handlers.restoreBoard(req, ctx.caller),
   ),
-  "GET /v1/trace": readTrace,
-  "POST /v1/trace": jsonRoute(200, SyncTraceRequest, (req, ctx) => ctx.handlers.syncTrace(req, ctx.caller)),
+} satisfies AuthedRouteHandlers;
+
+const canvasRoutes = {
+  "PUT /v1/board/canvas": jsonBodyRoute(200, SetCanvasRequest, (req, ctx) => ctx.handlers.setCanvas(req, ctx.caller)),
+  "PATCH /v1/board/canvas": jsonBodyRoute(200, MutateCanvasRequest, (req, ctx) =>
+    ctx.handlers.mutateCanvas(req, ctx.caller),
+  ),
+  "POST /v1/canvas/annotate": jsonBodyRoute(200, AnnotateRequest, (req, ctx) => ctx.handlers.annotate(req, ctx.caller)),
+  "GET /v1/annotations": annotations,
+  "POST /v1/edges": edgeRoute("connect"),
+  "DELETE /v1/edges": edgeRoute("disconnect"),
+  "POST /v1/canvas/primitives": jsonBodyRoute(200, CanvasDrawRequest, (req, ctx) =>
+    ctx.handlers.drawCanvas(req, ctx.caller),
+  ),
+  "POST /v1/viewport/focus": jsonBodyRoute(200, FocusViewportRequest, (req, ctx) =>
+    ctx.handlers.focusViewport(req, ctx.caller),
+  ),
+} satisfies AuthedRouteHandlers;
+
+const cardRoutes = {
+  "POST /v1/test-card": async (ctx) => sendJson(ctx.res, 200, await ctx.handlers.sendTestCard(ctx.caller)),
   "GET /v1/cards": getCards,
   "GET /v1/cards/:id": getCard,
   "PUT /v1/cards/:id": putCard,
@@ -1829,37 +1846,66 @@ const AUTHED_HANDLERS = {
   "GET /v1/cards/:id/markdown": getCardMarkdown,
   "POST /v1/cards/revert": revertCard,
   "POST /v1/cards/:id/fork": forkCard,
-  "POST /v1/edges": edgeRoute("connect"),
-  "DELETE /v1/edges": edgeRoute("disconnect"),
-  "POST /v1/canvas/primitives": jsonRoute(200, CanvasDrawRequest, (req, ctx) =>
-    ctx.handlers.drawCanvas(req, ctx.caller),
-  ),
-  "POST /v1/viewport/focus": jsonRoute(200, FocusViewportRequest, (req, ctx) =>
-    ctx.handlers.focusViewport(req, ctx.caller),
-  ),
   "POST /v1/ingest/x": ingestX,
+  "GET /p/:id": permalink,
+} satisfies AuthedRouteHandlers;
+
+const markRoutes = {
   "GET /v1/marks": listMarks,
   "POST /v1/marks": createMark,
   "PATCH /v1/marks/:id": updateMark,
   "GET /v1/marks/:id/crop.png": markCrop,
   "POST /v1/marks/:id/reply": replyMark,
   "POST /v1/marks/:id/resolve": resolveMark,
-  "POST /v1/feedback/submit": jsonRoute(200, SubmitFeedbackRequest, (req, ctx) =>
+} satisfies AuthedRouteHandlers;
+
+const feedbackRoutes = {
+  "POST /v1/feedback/submit": jsonBodyRoute(200, SubmitFeedbackRequest, (req, ctx) =>
     ctx.handlers.submitFeedback(
-      decodeOrThrow(SubmitFeedbackRequest, { ...req, ...idempotencyFields(ctx.req) }, "submit feedback"),
+      decodeRequestInput(SubmitFeedbackRequest, { ...req, ...idempotencyFields(ctx.req) }, "submit feedback"),
       ctx.caller,
     ),
   ),
   "GET /v1/feedback/status": feedbackStatus,
+} satisfies AuthedRouteHandlers;
+
+const traceRoutes = {
+  "GET /v1/trace": readTrace,
+  "POST /v1/trace": jsonBodyRoute(200, SyncTraceRequest, (req, ctx) => ctx.handlers.syncTrace(req, ctx.caller)),
+} satisfies AuthedRouteHandlers;
+
+const eventRoutes = {
   "GET /v1/stream": stream,
-  "POST /v1/webhooks": jsonRoute(201, RegisterWebhookRequest, (req, ctx) =>
+  "POST /v1/webhooks": jsonBodyRoute(201, RegisterWebhookRequest, (req, ctx) =>
     ctx.handlers.registerWebhook(req, ctx.caller),
   ),
   "DELETE /v1/webhooks/:id": deleteWebhook,
+} satisfies AuthedRouteHandlers;
+
+const assetRoutes = {
   "POST /v1/assets": uploadAsset,
   "GET /a/:id": asset,
-  "GET /p/:id": permalink,
-} satisfies Record<AuthedRoute["key"], (ctx: AuthedCtx) => Promise<void>>;
+} satisfies AuthedRouteHandlers;
+
+const OPEN_HANDLERS = {
+  ...openServiceInfoRoutes,
+  ...openMcpRoutes,
+} satisfies Required<OpenRouteHandlers>;
+
+const AUTHED_HANDLERS = {
+  ...serviceInfoRoutes,
+  ...mcpRoutes,
+  ...authRoutes,
+  ...workspaceRoutes,
+  ...boardRoutes,
+  ...canvasRoutes,
+  ...cardRoutes,
+  ...markRoutes,
+  ...feedbackRoutes,
+  ...traceRoutes,
+  ...eventRoutes,
+  ...assetRoutes,
+} satisfies Required<AuthedRouteHandlers>;
 
 const bindRoute = (spec: ApiRoute): Route =>
   spec.auth === "tailnet"
@@ -1868,7 +1914,7 @@ const bindRoute = (spec: ApiRoute): Route =>
 
 const ROUTES: ReadonlyArray<Route> = API_ROUTES.map(bindRoute);
 
-const EMPTY_PARAMS: Readonly<Record<string, string>> = {};
+const EMPTY_ROUTE_PARAMS: Readonly<Record<string, string>> = {};
 const STATIC_ROUTES = new Map<string, Map<string, Route>>();
 const DYNAMIC_ROUTES = new Map<string, Array<Route>>();
 
@@ -1892,12 +1938,12 @@ for (const route of ROUTES) {
 
 const matchRoute = (method: string, pathname: string) => {
   const exact = STATIC_ROUTES.get(method)?.get(pathname);
-  if (exact !== undefined) return { route: exact, params: EMPTY_PARAMS };
+  if (exact !== undefined) return { route: exact, params: EMPTY_ROUTE_PARAMS };
   const dynamic = DYNAMIC_ROUTES.get(method);
   if (dynamic === undefined) return null;
   for (const route of dynamic) {
     const match = route.path.exec(pathname);
-    if (match !== null) return { route, params: match.groups ?? EMPTY_PARAMS };
+    if (match !== null) return { route, params: match.groups ?? EMPTY_ROUTE_PARAMS };
   }
   return null;
 };
@@ -1945,13 +1991,13 @@ const dispatch = async (base: BaseCtx): Promise<void> => {
   if (await keyBootstrap(base, method)) return;
   const found = matchRoute(method, base.url.pathname);
   const main = { handlers: base.opts.workspace.main, boardId: DEFAULT_BOARD_ID };
-  if (found === null) return serveStatic({ ...base, ...main, params: EMPTY_PARAMS }, method);
+  if (found === null) return serveStaticFile({ ...base, ...main, params: EMPTY_ROUTE_PARAMS }, method);
   const ctx: RequestCtx = { ...base, ...main, params: found.params };
   const { route } = found;
   if (route.auth === "tailnet") return route.run(ctx);
-  const caller = await authenticate(ctx, method, route.template);
+  const caller = await authenticateCaller(ctx, method, route.template);
   if (caller.kind === "agent") ctx.agents.add(caller.instance, ctx.res);
-  authorize(route.auth, caller);
+  authorizeCaller(route.auth, caller);
   return route.run({ ...ctx, ...(await boardScope(ctx)), caller });
 };
 
@@ -2024,7 +2070,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,
-    rewriteIndex: indexRewriter(basePath, opts.sandbox !== undefined, Boolean(opts.proxyLogin)),
+    rewriteIndex: createIndexRewriter(basePath, opts.sandbox !== undefined, Boolean(opts.proxyLogin)),
   };
   const server = createServer((req, res) => {
     const url = routedUrl(req, basePath);
@@ -2033,7 +2079,9 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
       return;
     }
     const noStore = url.pathname.startsWith("/auth/") || url.pathname === "/mcp/enroll";
-    dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
+    dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) =>
+      sendErrorResponse(res, err, noStore),
+    );
   });
   const track = trackLiveSockets(server);
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
@@ -2045,8 +2093,8 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
   const endpoint = opts.mcpUrl
     ? createServer((req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        remoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") }).catch((err: unknown) =>
-          sendFailure(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined),
+        answerRemoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") }).catch(
+          (err: unknown) => sendErrorResponse(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined),
         );
       })
     : undefined;
