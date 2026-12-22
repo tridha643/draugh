@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLiveZoom } from "../engine/liveZoom";
-import type { RigShape } from "../engine/rigging";
+import type { RigShape } from "../engine/riggingGeometry";
 import { RiggingBox } from "./RiggingBox";
 import { SelectionOverlay } from "./WorldOverlays";
 

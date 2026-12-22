@@ -1,10 +1,10 @@
 import { isItemLocked } from "../engine/structure";
 import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
 import { edgeGeometry } from "../engine/bindings";
-import { unionBounds, zoomLabel } from "../engine/camera";
+import { unionBoundsOrNull, zoomLabel } from "../engine/camera";
 import type { OrderedCard } from "../engine/cardOrder";
 import { isBoardEmpty } from "../engine/chrome";
-import { FRAME_LABEL_H, frameContents } from "../engine/interaction";
+import { FRAME_LABEL_H, itemsInFrame } from "../engine/interaction";
 import {
   findNote,
   notePosition,
@@ -13,9 +13,8 @@ import {
   sharedNoteTone,
   type TargetLookup,
 } from "../engine/notes";
-import { selectionBounds } from "../engine/rigging";
+import { selectionBounds } from "../engine/riggingGeometry";
 import {
-  CARD_CHROME_PX,
   EDGE_TOOLBAR_GAP_PX,
   IMAGE_ACCEPT,
   shortcutLabel,
@@ -25,6 +24,7 @@ import {
   type Drawer,
   type TextDraft,
 } from "../hooks/canvasHelpers";
+import { CARD_CHROME_PX } from "../engine/sizing";
 import type { BoardChromeController } from "../hooks/useBoardChrome";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasGesturesController } from "../hooks/useCanvasGestures";
@@ -151,7 +151,7 @@ export function BoardHud({
   const references = useMemo(() => {
     if (dialog !== "moodboard" && dialog !== "ask") return [];
     const frame = board.frames.find((f) => f.id === sel.selectedFrame);
-    const ids = frame ? new Set(frameContents(board, frame).cards) : sel.selection;
+    const ids = frame ? new Set(itemsInFrame(board, frame).cards) : sel.selection;
     return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
   }, [board, dialog, sel.selectedFrame, sel.selection]);
   const unsubmittedCount = notes.unsubmittedMarks.length;
@@ -536,7 +536,7 @@ function noteToolbar(input: ActiveToolbarInput, editingMark: Mark | undefined): 
 function notesToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, camera, viewport, tool, interacting, selection: sel, notes, targets } = input;
   if (tool !== "select" || !onlyNotesSelected(sel) || sel.selectedNotes.size <= 1) return null;
-  const notesBounds = unionBounds(
+  const notesBounds = unionBoundsOrNull(
     openNoteBoxes(board.marks, targets).flatMap((note) =>
       sel.selectedNotes.has(note.key) ? [note.box] : [],
     ),

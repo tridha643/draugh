@@ -1,4 +1,4 @@
-import { shapeBounds } from "./rigging";
+import { inkShapeBounds } from "./riggingGeometry";
 import type { Card, Edge, InkShape, Mark } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 
@@ -22,14 +22,14 @@ function shapeCardIds(shape: InkShape, cards: readonly Card[], byShape: Readonly
         const host = byShape.get(binding.targetId);
         if (host?.cardId) ids.add(host.cardId);
         else if (host) {
-          const box = shapeBounds(host);
+          const box = inkShapeBounds(host);
           for (const card of cards) if (overlaps(box, card.frame)) ids.add(card.id);
         }
       }
     }
   }
   if (ids.size === 0) {
-    const box = shapeBounds(shape);
+    const box = inkShapeBounds(shape);
     for (const card of cards) if (overlaps(box, card.frame)) ids.add(card.id);
   }
   return [...ids];

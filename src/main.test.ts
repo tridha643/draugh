@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { request, Server } from "node:http";
 import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,7 +17,7 @@ import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board.ts";
-import { parseCliArgs, shellQuote, start } from "./main.ts";
+import { parseCliArgs, shellQuote, startCli } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
 
@@ -37,10 +38,10 @@ const makeCli = (extraEnv: Record<string, string> = {}) => {
     DESK_X_PROFILE_DIR: "",
     ...extraEnv,
   };
-  const run = async (argv: ReadonlyArray<string>, overrides: Parameters<typeof start>[1] = {}): Promise<Run> => {
+  const run = async (argv: ReadonlyArray<string>, overrides: Parameters<typeof startCli>[1] = {}): Promise<Run> => {
     const out: Array<string> = [];
     const err: Array<string> = [];
-    const code = await start(argv, {
+    const code = await startCli(argv, {
       env,
       home: root,
       log: (line) => out.push(line),
@@ -117,7 +118,12 @@ describe("main parseCliArgs", () => {
   });
 });
 
-describe("main start", () => {
+describe("main startCli", () => {
+  it("runs the command line when executed as a program", () => {
+    const usage = execFileSync(process.execPath, [join(import.meta.dirname, "main.ts"), "help"], { encoding: "utf8" });
+    expect(usage).toContain("Usage: draugh <command>");
+  });
+
   it("prints usage for help (exit 0) and for unknown commands (exit 1)", async () => {
     const cli = makeCli();
     const help = await cli.run([]);

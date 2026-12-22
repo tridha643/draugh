@@ -446,7 +446,6 @@ export const CardRecord = Schema.Struct({
 });
 export type CardRecord = typeof CardRecord.Type;
 
-export { FILL_STYLES };
 /** Canvas text typefaces; absent means `excalidraw` (the hand-drawn Excalifont). */
 const OptionalFlag = Schema.optionalKey(Schema.Boolean);
 const RichTextRun = Schema.Struct({

@@ -97,10 +97,10 @@ const getCards = async (ctx: AuthedCtx): Promise<void> => {
 
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  if (ctx.url.rawQuery !== "" && queryFlag(ctx.url, "png"))
+  if (queryFlag(ctx.url, "png"))
     return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id), `card ${id} has no PNG`));
   const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
-  const opts = ctx.url.rawQuery !== "" && queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
+  const opts = queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
   const headers = { "X-Desk-Base-Version": detail.baseVersion };
   if (fields !== null) return sendJson(ctx.res, 200, projectFields(detail, fields), headers);

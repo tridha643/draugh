@@ -1,23 +1,10 @@
 import { forwardRef, memo, useImperativeHandle, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
 import type { LiveZoom } from "../engine/liveZoom";
 import {
-  CORNER_HANDLES,
   cursorForRigHandle,
-  EDGE_HANDLES,
-  isLineShape,
-  isWaypoint,
-  lineEndpoints,
-  lineMidpoint,
   worldWaypoints,
-  normalizeDegrees,
-  rigFrame,
-  rigHandlePoint,
-  selectionBounds,
-  type BoxHandle,
-  type RigHandle,
-  type RigItem,
-  type RigShape,
 } from "../engine/rigging";
+import { CORNER_HANDLES, EDGE_HANDLES, isLineShape, isWaypoint, lineEndpoints, lineMidpoint, normalizeDegrees, rigFrame, rigHandlePoint, selectionBounds, type BoxHandle, type RigHandle, type RigItem, type RigShape } from "../engine/riggingGeometry";
 
 const HANDLE_PX = 8;
 const GRABBER_PX = 9;

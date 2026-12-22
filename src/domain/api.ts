@@ -1,4 +1,4 @@
-import { ARROWHEADS, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
+import { ARROWHEADS, GEO_KINDS, STROKE_STYLES, FILL_STYLES } from "./geo.ts";
 import { Schema } from "effect";
 import {
   AckStatus,
@@ -16,7 +16,6 @@ import {
   CardKind,
   CardMeta,
   Edge,
-  FILL_STYLES,
   Frame,
   HeightMode,
   HexColor,
@@ -64,8 +63,6 @@ import type {
   MarkSummaryView,
   SubmitFeedbackView,
 } from "./views.ts";
-
-export { DESK_EVENT_TYPES };
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));

@@ -1,7 +1,7 @@
 import type { RigReadout, RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import { edgeGeometry, edgePaths, noteAnchor } from "../engine/bindings";
-import { type Camera, unionBounds } from "../engine/camera";
+import { type Camera, unionBoundsOrNull } from "../engine/camera";
 import type { DomJournal } from "../engine/gesture";
 import { bringToFront, createSnapIndex, stackRanks, type Guide } from "../engine/interaction";
 import {
@@ -13,16 +13,13 @@ import {
   type DragCarry,
 } from "../engine/notes";
 import {
-  isClosedShape,
   moveEndpoint,
   editWaypoint,
-  isWaypoint,
   resizeSelection,
-  rotatedShapeBounds,
   rotateSelection,
-  shapeBounds,
   translateShape,
 } from "../engine/rigging";
+import { isClosedShape, isWaypoint, rotatedShapeBounds, inkShapeBounds } from "../engine/riggingGeometry";
 import { resolveBoardInk, type CardAnchorLayout } from "../engine/sectionAnchor";
 import { lockResizedHeights } from "../engine/sizing";
 import {
@@ -245,7 +242,7 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
     ...movingInk.map((shape) => rotatedShapeBounds(shape)),
   ];
   const targetFrames = snapTargetFrames(base, visualInk, cardIds, inkIds);
-  const movingBounds = unionBounds(movingFrames);
+  const movingBounds = unionBoundsOrNull(movingFrames);
   if (!movingBounds) return null;
 
   const cardBindings = bindMovingCards(world, journal, base, cardIds);
@@ -315,7 +312,7 @@ export function previewFollow(
     if (!note.mark.note) continue;
     const shape = previewById.get(note.shapeId);
     if (!shape) continue;
-    const box = shapeBounds(shape);
+    const box = inkShapeBounds(shape);
     const anchor = noteAnchor(box, note.mark.note);
     if (note.el) {
       journal.style(note.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
@@ -494,7 +491,7 @@ export function computeRigFollowers(
       overrides.set(targetKey("shape", shape.id), {
         kind: "shape",
         id: shape.id,
-        bounds: shapeBounds(shape),
+        bounds: inkShapeBounds(shape),
         rotation: shape.rotation ?? 0,
         outline: shape.kind,
       });
@@ -502,7 +499,7 @@ export function computeRigFollowers(
       overrides.set(targetKey("shape", shape.id), {
         kind: "shape",
         id: shape.id,
-        bounds: shapeBounds(shape),
+        bounds: inkShapeBounds(shape),
         rotation: shape.rotation ?? 0,
         outline: "rect",
       });
@@ -529,7 +526,7 @@ export function flushRigPinnedNotes(
       box = movedCardFrames.get(note.ref.id) ?? null;
     } else if (note.ref.kind === "shape") {
       const shape = shapeById.get(note.ref.id);
-      if (shape) box = shapeBounds(shape);
+      if (shape) box = inkShapeBounds(shape);
     } else if (note.ref.kind === "edge") {
       const edgeBinding = dom.edgeBindings.find((binding) => binding.edge.id === note.ref.id);
       if (edgeBinding) {

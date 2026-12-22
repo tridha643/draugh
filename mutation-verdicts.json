@@ -37,17 +37,17 @@
       "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
     },
     {
-      "review_key": "c1e91403ae8f09e7",
+      "review_key": "b1aed13a0c26813f",
       "verdict": "equivalent",
       "note": "rejectSocket: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
     },
     {
-      "review_key": "806fa64ddaf565cd",
+      "review_key": "92be003748152352",
       "verdict": "equivalent",
       "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
     {
-      "review_key": "8bfb205114ec74ff",
+      "review_key": "88bb933ac9f39e1c",
       "verdict": "equivalent",
       "note": "trackLiveSockets: removing the close listener only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
@@ -192,77 +192,77 @@
       "note": "Performance cache bound in server CARD_HISTORY_CACHE_LIMITS: shrinking maxBytes skips caching and falls through to handlers.cardHistory, returning identical JSON."
     },
     {
-      "review_key": "413fa3cab4e62dc5",
+      "review_key": "dac0381d13292699",
       "verdict": "equivalent",
       "note": "Performance cache in server cardHistory: omitting caches.cardHistory.set falls through to handlers.cardHistory and returns the exact same JSON body and headers."
     },
     {
-      "review_key": "1639f1ef659ffbfd",
+      "review_key": "7eff4fb4ef614613",
       "verdict": "equivalent",
       "note": "Performance fast-path in server wantsNdjson: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('format') is still null."
     },
     {
-      "review_key": "3530f16ca54e1fae",
+      "review_key": "330bfcf69bce8220",
       "verdict": "equivalent",
       "note": "Performance fast-path in server wantsNdjson: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'format' param)."
     },
     {
-      "review_key": "4832753c108d9032",
+      "review_key": "791dc6bbe3e8c812",
       "verdict": "equivalent",
       "note": "Performance fast-path in server fieldMask: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('fields') is still null."
     },
     {
-      "review_key": "dedb28affea8817c",
+      "review_key": "7dc9694d93dd9b7d",
       "verdict": "equivalent",
       "note": "Performance fast-path in server fieldMask: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'fields' param)."
     },
     {
-      "review_key": "1d0fa446a2ba0dee",
+      "review_key": "09cc9d2567019c1d",
       "verdict": "equivalent",
       "note": "Performance fast-path in server listMarks: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('wait') is still null."
     },
     {
-      "review_key": "d7541a9750a3207b",
+      "review_key": "2805c69bc6f49727",
       "verdict": "equivalent",
       "note": "Performance fast-path in server listMarks: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'wait' param)."
     },
     {
-      "review_key": "2d21591539445bdf",
+      "review_key": "474da168bf2dc007",
       "verdict": "equivalent",
       "note": "Performance cache in server memoJsonBuf: omitting cache.set re-serializes Buffer.from(JSON.stringify(value), 'utf8') with identical bytes."
     },
     {
-      "review_key": "bda415d1b244f64f",
+      "review_key": "832b2abd651fa797",
       "verdict": "equivalent",
       "note": "Performance cache in server cardMarkdownBuf: omitting cardMarkdownCache.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
     },
     {
-      "review_key": "f0ad6d3a5750c84d",
+      "review_key": "5986985364809a0e",
       "verdict": "equivalent",
       "note": "Performance cache bound in server cardMarkdownBuf: byUrl.size starts at 0 and increments by 1 up to MAX_MARKDOWN_URLS, so < and != are equivalent (and caching does not alter HTTP output)."
     },
     {
-      "review_key": "f549c743e569f1dd",
+      "review_key": "9b306890fe4a684a",
       "verdict": "equivalent",
       "note": "Performance cache bound in server cardMarkdownBuf: allowing 9 vs 8 cached URLs per CardDetailView changes only cache capacity, never HTTP response bytes."
     },
     {
-      "review_key": "50e5cce4a7ed9c89",
+      "review_key": "9861c9bbbc397e86",
       "verdict": "equivalent",
       "note": "Performance cache in server cardMarkdownBuf: omitting byUrl.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
     },
     {
-      "review_key": "2579bb2ae9515fb9",
+      "review_key": "8b39c9c43fe280c2",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server readTrace: when fields is null, projectList(view.steps, null) returns view.steps unchanged, so sendJson serializes the exact same JSON as traceBuf(view)."
     },
     {
-      "review_key": "61572ca502c10202",
+      "review_key": "ecb38df9e9330965",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server listMarks: when fields is null, projectList(page.items, null) returns page.items unchanged, so sendJson serializes the exact same JSON as marksBuf(page)."
     },
     {
-      "review_key": "99665c3a6b9f7857",
+      "review_key": "56fd2c825c6e5253",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server feed: when fields is null, projectList(view.items, null) returns view.items unchanged, so sendJson serializes the exact same JSON as feedBuf(view)."
     },
@@ -412,42 +412,42 @@
       "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests behaves identically."
     },
     {
-      "review_key": "ec495dde9b6df730",
+      "review_key": "462c100d216a7c4f",
       "verdict": "equivalent",
       "note": "Claim schema restricts waitSeconds to integers in [0, 60] with default 0, so wait is always non-negative and wait > 0 agrees with wait != 0."
     },
     {
-      "review_key": "85a4f34d2eef1cb1",
+      "review_key": "540a71a2725e1e4a",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "69313a624171944e",
+      "review_key": "0873530b99ac6dd4",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.url as a string; the ?? '/' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "3ec7d156de397b8d",
+      "review_key": "faade722ee9a2723",
       "verdict": "equivalent",
       "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests in oauthEndpoint behaves identically."
     },
     {
-      "review_key": "9ffdbec10ffe9eea",
+      "review_key": "857c262dfbb5b09e",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in oauthEndpoint is unreachable on HTTP requests."
     },
     {
-      "review_key": "d46578aa358bafee",
+      "review_key": "2243c5c767e42734",
       "verdict": "equivalent",
       "note": "publicOAuth only matches contentType against 'application/json' and 'application/x-www-form-urlencoded', so mimeEssence('') and mimeEssence('fallow') behave identically."
     },
     {
-      "review_key": "195aa59fb0250ee5",
+      "review_key": "699e77baf430d0f3",
       "verdict": "equivalent",
       "note": "Neither '' nor 'fallow' is a valid minted bearer token, so bearerToken(req) ?? '' and ?? 'fallow' both fail verifyBearer and return 401."
     },
     {
-      "review_key": "b6af65ad6028c717",
+      "review_key": "d6d81c1c0d988ec9",
       "verdict": "equivalent",
       "note": "POST /auth/oauth checks mimeEssence(...) !== 'application/json', so defaulting a missing Content-Type to '' or 'fallow' both throw the same 403 ForbiddenError."
     },

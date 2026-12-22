@@ -1,5 +1,6 @@
 import { bringToFront } from "./interaction";
-import { boundsIntersect, nudgeSelection, rotatedShapeBounds, selectionBounds } from "./rigging";
+import { nudgeSelection } from "./rigging";
+import { boundsIntersect, rotatedShapeBounds, selectionBounds } from "./riggingGeometry";
 import { resolveBoardInk, type CardAnchorLayout } from "./sectionAnchor";
 import { isLineInk, resolveBindings } from "./snap";
 import { editableInk, boundsEnclose, boundsIntersection, isItemLocked, parentState } from "./structure";

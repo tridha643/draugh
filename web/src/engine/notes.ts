@@ -3,7 +3,7 @@ import type { Bounds, Point } from "../../../src/domain/geo";
 import { MARK_TONES, NOTE_BOX, NOTE_SIZE_BOUNDS, type MarkTone } from "../../../src/domain/board-values";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { pointInPolygon } from "./interaction";
-import { boundsIntersect, isLineShape, lineEndpoints, shapeBounds, type RigLineShape } from "./rigging";
+import { boundsIntersect, isLineShape, lineEndpoints, inkShapeBounds, type RigLineShape } from "./riggingGeometry";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = NOTE_BOX.w;
@@ -211,7 +211,7 @@ export function targetLookup(board: TargetBoard): TargetLookup {
     primitive: boundsById(board.primitives ?? [], primitiveBounds),
     // Leader lines start at the arrowhead or the edge midpoint.
     shape: boundsById(board.ink, (s) =>
-      isLineShape(s) && s.kind === "arrow" ? { ...EMPTY_BOUNDS, ...lineEndpoints(s).end } : shapeBounds(s),
+      isLineShape(s) && s.kind === "arrow" ? { ...EMPTY_BOUNDS, ...lineEndpoints(s).end } : inkShapeBounds(s),
     ),
     edge: boundsById(board.edges, (e) => {
       const from = card(e.from);

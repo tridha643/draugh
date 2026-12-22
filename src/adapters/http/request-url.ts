@@ -12,7 +12,7 @@ const URL_BASE = "http://desk.invalid";
 const trimTrailingSlashes = (pathname: string): string => {
   let end = pathname.length;
   while (end > 1 && pathname.charCodeAt(end - 1) === 47) end -= 1;
-  return end === pathname.length ? pathname : pathname.slice(0, end);
+  return pathname.slice(0, end);
 };
 
 const makeParsedUrl = (pathname: string, rawQuery: string): ParsedUrl => {
@@ -34,7 +34,7 @@ const requestUrl = (req: IncomingMessage): ParsedUrl => {
     return q === -1 ? makeParsedUrl(raw, "") : makeParsedUrl(raw.slice(0, q), raw.slice(q + 1));
   }
   const url = URL.parse(raw, URL_BASE) ?? new URL(URL_BASE);
-  return makeParsedUrl(url.pathname, url.search.startsWith("?") ? url.search.slice(1) : "");
+  return makeParsedUrl(url.pathname, url.search.slice(1));
 };
 
 /** The request URL with the public `basePath` prefix removed, so routes match below a mount point. */

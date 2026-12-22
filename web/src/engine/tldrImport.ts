@@ -9,9 +9,10 @@ import {
 import { SNAP_ANCHORS } from "../../../src/domain/board-values";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk, seedOf } from "./agentCanvas";
-import { unionBounds } from "./camera";
+import { unionBoundsOrNull } from "./camera";
 import { isObj, type Loose } from "./loose";
-import { boundsCenter, rotatedShapeBounds, rotatePoint, shapeBounds, translateShape } from "./rigging";
+import { translateShape } from "./rigging";
+import { boundsCenter, rotatedShapeBounds, rotatePoint, inkShapeBounds } from "./riggingGeometry";
 import { isLineInk, lineEnd, snapTargets } from "./snap";
 import { TLDRAW_COLORS } from "./tldrawColors";
 import { isFiniteNumber, optionalString, readString, toArray } from "./server-sync/wireFields";
@@ -212,7 +213,7 @@ function readTextShape(native: Native): Loose {
   return { ...style, kind: "text", text, x: 0, y: size, size, autoSize: native.p.autoSize };
 }
 
-const STROKE_STYLES = new Map<unknown, string>([["draw", "sketchy"], ["solid", "smooth"]]);
+const STROKE_STYLE_BY_DASH = new Map<unknown, string>([["draw", "sketchy"], ["solid", "smooth"]]);
 
 function readRough(native: Native): Loose {
   const { p, meta } = native;
@@ -222,7 +223,7 @@ function readRough(native: Native): Loose {
     ...style,
     label: text || undefined,
     strokeWidth: native.strokeWidth,
-    strokeStyle: flows ? "flow" : (STROKE_STYLES.get(p.dash) ?? p.dash),
+    strokeStyle: flows ? "flow" : (STROKE_STYLE_BY_DASH.get(p.dash) ?? p.dash),
     fillStyle: p.fill,
   };
 }
@@ -380,7 +381,7 @@ function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<strin
     return null;
   }
   // tldraw rotates around the record's origin. Draugh rotates around the bounds center.
-  const center = boundsCenter(shapeBounds(shape)),
+  const center = boundsCenter(inkShapeBounds(shape)),
     adjusted = rotatePoint(center, origin, rotation);
   return translateShape(shape, x + adjusted.x - center.x, y + adjusted.y - center.y);
 }
@@ -479,7 +480,7 @@ export function importRecords(board: Board, records: Loose[], prefix: string, ce
   if ([...existingIds].some((id) => id?.startsWith(prefix + "-"))) throw Error("Import ID conflict. Please retry.");
   const pages = readPages(records, prefix, warnings);
   const prim = board.primitives ?? [];
-  const current = center ? null : unionBounds([
+  const current = center ? null : unionBoundsOrNull([
     ...board.cards.map((c) => c.frame),
     ...board.frames,
     ...primitiveFrames(prim),
@@ -491,7 +492,7 @@ export function importRecords(board: Board, records: Loose[], prefix: string, ce
   const placed: Bounds[] = [];
   let right = current ? current.x + current.w : undefined;
   for (const page of pages) {
-    const bounds = unionBounds([...page.frames, ...page.ink.map(rotatedShapeBounds)]);
+    const bounds = unionBoundsOrNull([...page.frames, ...page.ink.map(rotatedShapeBounds)]);
     if (!bounds) continue;
     const dx = center ? center.x - bounds.w / 2 - bounds.x : right === undefined ? 0 : right + 96 - bounds.x;
     const dy = (center ? center.y - bounds.h / 2 : current?.y ?? placed[0]?.y ?? bounds.y) - bounds.y;
@@ -500,7 +501,7 @@ export function importRecords(board: Board, records: Loose[], prefix: string, ce
     placed.push({ ...bounds, x: bounds.x + dx, y: bounds.y + dy });
     right = bounds.x + dx + bounds.w;
   }
-  const bounds = unionBounds(placed);
+  const bounds = unionBoundsOrNull(placed);
   if (!bounds) throw Error("No supported shapes in this file. " + [...warnings].join(". "));
   if (![bounds.x, bounds.y, bounds.w, bounds.h].every(Number.isFinite)) throw Error("Invalid canvas bounds");
   if (

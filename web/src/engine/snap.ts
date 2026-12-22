@@ -1,7 +1,8 @@
 import { portReach, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
 import type { ArrowBinding, Board, CanvasFrame, Card, InkShape } from "../types";
 import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
-import { boundsCenter, isClosedShape, lineEndpoints, moveEndpoint, rotatePoint, shapeBounds } from "./rigging";
+import { moveEndpoint } from "./rigging";
+import { boundsCenter, isClosedShape, lineEndpoints, rotatePoint, inkShapeBounds } from "./riggingGeometry";
 
 /** Magnetic reach around a target's outline, in screen px (divide by zoom for world units). */
 export const SNAP_RADIUS_PX = 28;
@@ -190,9 +191,9 @@ export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): Sna
   const out: SnapTarget[] = board.cards.map((c) => ({ kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" }));
   for (const f of board.frames) out.push({ kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" });
   for (const s of board.ink) {
-    if (isClosedShape(s)) out.push({ kind: "shape", id: s.id, bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
+    if (isClosedShape(s)) out.push({ kind: "shape", id: s.id, bounds: inkShapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
     else if (s.kind === "text" && s.text.trim().length > 0) {
-      out.push({ kind: "shape", id: s.id, bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: "rect" });
+      out.push({ kind: "shape", id: s.id, bounds: inkShapeBounds(s), rotation: s.rotation ?? 0, outline: "rect" });
     }
   }
   return out;
@@ -332,7 +333,7 @@ function followInk(ink: readonly InkShape[], getTarget: BindingTargetGetter, ski
 }
 
 /** Ink with every bound endpoint glued to its target's port; `skip` ids stay as they are. Same array when nothing moves. */
-export function followBindings(ink: readonly InkShape[], targets: ReadonlyMap<string, SnapTarget>, skip?: ReadonlySet<string>): readonly InkShape[] {
+export function followInkBindings(ink: readonly InkShape[], targets: ReadonlyMap<string, SnapTarget>, skip?: ReadonlySet<string>): readonly InkShape[] {
   return followInk(ink, (binding) => targets.get(bindingKey(binding)), skip);
 }
 
@@ -380,7 +381,7 @@ function lazyTargetGetter(board: Pick<Board, "cards" | "frames" | "ink">): Bindi
     return {
       kind: "shape",
       id: s.id,
-      bounds: shapeBounds(s),
+      bounds: inkShapeBounds(s),
       rotation: s.rotation ?? 0,
       outline: isClosedShape(s) ? s.kind : "rect",
     };

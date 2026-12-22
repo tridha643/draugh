@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState, type PointerEvent, type
 import { cardRawUrl } from "../engine/server-sync/deskClient";
 import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
-import { formatDuration, parseTraceContent, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";
+import { formatDuration, parseTraceFile, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";
 import type { Card } from "../types";
 import { Icon, IconButton } from "../components/icons";
 
@@ -20,12 +20,12 @@ function useTraceContent(card: Card): TraceContent | null | undefined {
       const res = await fetch(url, { signal });
       const detail = res.ok ? await res.json() : null;
       if (signal.aborted || typeof detail?.content !== "string") return null;
-      const parsed = parseTraceContent(detail.content);
+      const parsed = parseTraceFile(detail.content);
       if (parsed.steps.length > 0 || !parsed.assetUrl?.startsWith("/a/")) return parsed;
       setLoaded({ key, trace: parsed });
       const file = await fetch(assetHref(parsed.assetUrl), { signal }).catch(() => null);
       if (!file?.ok) return parsed;
-      return { ...parsed, steps: parseTraceContent(await file.text()).steps };
+      return { ...parsed, steps: parseTraceFile(await file.text()).steps };
     };
     void load().catch(() => null).then((trace) => {
       if (!signal.aborted) setLoaded({ key, trace });

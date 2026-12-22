@@ -30,6 +30,7 @@ export default {
   jsPlugins: [
     ...preset.jsPlugins,
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
+    { name: "conventions", specifier: "./tools/oxlint/conventions/index.ts" },
     { name: "landmines-testing", specifier: "@interfere/landmines/testing" },
   ],
   rules: {
@@ -42,6 +43,8 @@ export default {
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-widen-then-assert": "error",
+    "conventions/no-re-export": "error",
+    "conventions/searchable-export-name": "error",
     "typescript/no-restricted-types": ["error", { types: { "{}": shapeless, object: shapeless, Object: shapeless } }],
     "landmines-testing/no-fixed-sleep": "error",
     "landmines-testing/no-flake-masking": "error",
@@ -82,6 +85,10 @@ export default {
         "no-restricted-imports": "off",
         "no-restricted-properties": "off",
       },
+    },
+    {
+      files: ["test/**"],
+      rules: { "conventions/searchable-export-name": "off" },
     },
   ],
 };

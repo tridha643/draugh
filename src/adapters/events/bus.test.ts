@@ -11,13 +11,8 @@ import { CardId, InstanceId, MarkId } from "../../domain/board.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import type { EventBusShape } from "../../ports/events.ts";
 import { recordingFetch, webhookReg } from "../../../test/fakes.ts";
-import {
-  isAllowedWebhookUrl,
-  makeEventBus,
-  signStandardWebhook,
-  signWebhookBody,
-  type EventBusOptions,
-} from "./bus.ts";
+import { makeEventBus, signStandardWebhook, signWebhookBody, type EventBusOptions } from "./bus.ts";
+import { isAllowedWebhookUrl } from "../../domain/webhooks.ts";
 
 const iid = Schema.decodeSync(InstanceId);
 const agent = iid("codex@vps-1");

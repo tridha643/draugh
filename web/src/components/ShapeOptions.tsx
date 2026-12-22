@@ -1,8 +1,8 @@
 import { useRef } from "react";
 import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS } from "../../../src/domain/geo";
-import { isClosedShape, isLineShape, type RigShape, type RigStylePatch } from "../engine/rigging";
+import { isClosedShape, isLineShape, type RigShape, type RigStylePatch } from "../engine/riggingGeometry";
 import { TLDRAW_COLORS } from "../engine/tldrawColors";
-import { TEXT_FONT_FAMILIES } from "../types";
+import { TEXT_FONT_FAMILIES } from "../../../src/domain/text-fonts";
 
 import { richTextMarks, toggleFormat, editRuns } from "../engine/richText";
 

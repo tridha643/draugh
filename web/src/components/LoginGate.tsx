@@ -1,6 +1,6 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
-import { auth, type Identity } from "./accountApi";
+import { authRequest, type Identity } from "./accountApi";
 import "./account.css";
 
 // The gate loads with every Board. The panels load only when someone opens Account.
@@ -40,7 +40,7 @@ function useLoginSession(enabled: boolean) {
     const check = async () => {
       if (!active) return;
       try {
-        const next: Identity = await auth("me");
+        const next: Identity = await authRequest("me");
         if (!active) return;
         if (current.current && current.current !== next.instance) {
           stop("Your account changed. Reload to continue with the new account.");

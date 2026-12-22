@@ -15,16 +15,10 @@ import {
 } from "../engine/interaction";
 import { noteKey, noteOffsetAt, notesInLasso, targetLookup } from "../engine/notes";
 import {
-  clampTextSize,
-  boundsIntersect,
-  isLineShape,
-  isWaypoint,
   editWaypoint,
   nudgeSelection,
-  setLineRouting,
-  shapeBounds,
-  type RigHandle,
 } from "../engine/rigging";
+import { clampTextSize, boundsIntersect, isLineShape, isWaypoint, setLineRouting, inkShapeBounds, type RigHandle } from "../engine/riggingGeometry";
 import {
   buildDocumentAnchor,
   reconcileMovedAnchors,
@@ -55,7 +49,7 @@ export function commitFinishedShape(ctx: GestureContext, shape: InkShape): void 
   activeInk?.setDraft(null);
   if (!isShapeBigEnough(shape, camera.z)) return;
   const present = state.present();
-  const bounds = shapeBounds(shape);
+  const bounds = inkShapeBounds(shape);
   const hitCard = cardAt(present.cards, {
     x: bounds.x + bounds.w / 2,
     y: bounds.y + bounds.h / 2,

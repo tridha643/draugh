@@ -18,7 +18,7 @@ import {
   rotatedShapeBounds,
   rotatePoint,
   selectionBounds,
-  shapeBounds,
+  inkShapeBounds,
   snapAngle,
   unionInto,
   type BoxHandle,
@@ -30,8 +30,6 @@ import {
   type RigShape,
   type RigTextShape,
 } from "./riggingGeometry";
-
-export * from "./riggingGeometry";
 
 export interface RigModifiers {
   readonly shiftKey?: boolean;
@@ -269,7 +267,7 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
 
   const loneShape =
     selectedCards.length === 0 && selectedShapes.length === 1 ? selectedShapes[0] : undefined;
-  const center = loneShape ? boundsCenter(shapeBounds(loneShape)) : boundsCenter(bounds);
+  const center = loneShape ? boundsCenter(inkShapeBounds(loneShape)) : boundsCenter(bounds);
   const sweep =
     Math.atan2(pointer.y - center.y, pointer.x - center.x) -
     Math.atan2(startPointer.y - center.y, startPointer.x - center.x);
@@ -291,7 +289,7 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
   };
   const nextShapes = shapes.map((shape) => {
     if (!selectedInkIds.has(shape.id)) return shape;
-    const offset = orbitDelta(shapeBounds(shape));
+    const offset = orbitDelta(inkShapeBounds(shape));
     return {
       ...translateShape(shape, offset.x, offset.y),
       rotation: normalizeRadians((shape.rotation ?? 0) + delta),
@@ -326,7 +324,7 @@ export function moveEndpoint<S extends RigLineShape>(
   const rotation = shape.rotation ?? 0;
   const curve =
     shape.curve && rotation !== 0
-      ? rotatePoint(shape.curve, boundsCenter(shapeBounds(shape)), rotation)
+      ? rotatePoint(shape.curve, boundsCenter(inkShapeBounds(shape)), rotation)
       : shape.curve;
   if (handle === "mid") {
     return {
@@ -362,7 +360,7 @@ export function worldWaypoints(shape: RigLineShape): readonly Point[] {
   const points = shape.waypoints ?? [];
   const rotation = shape.rotation;
   if (!rotation || !points.length) return points;
-  const center = boundsCenter(shapeBounds(shape));
+  const center = boundsCenter(inkShapeBounds(shape));
   return points.map((p) => rotatePoint(p, center, rotation));
 }
 
@@ -431,7 +429,7 @@ export function duplicateInkShapes<S extends RigShape>(
   shapes: readonly S[],
   selectedInkIds: ReadonlySet<string>,
   offset = 16,
-  createId: () => string = freshId,
+  createId: () => string = freshInkId,
   createSeed: () => number = freshSeed,
 ): { readonly shapes: readonly S[]; readonly newIds: string[] } {
   const copies: S[] = [];
@@ -728,7 +726,7 @@ function snapEndpointAngle(fixedEnd: Point, pointer: Point): Point {
   };
 }
 
-function freshId(): string {
+function freshInkId(): string {
   return `ink-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`;
 }
 

@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import rough from "roughjs";
-import { hitTestInkShape, nudgeSelection, shapeBounds, translateShape } from "../engine/rigging";
+import { nudgeSelection, translateShape } from "../engine/rigging";
+import { hitTestInkShape, inkShapeBounds } from "../engine/riggingGeometry";
 import { resolveBindings } from "../engine/snap";
 import type { Board, InkShape } from "../types";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView, inkRotateTransform, ROUGH_STYLE, strokePath } from "./InkLayer";
@@ -112,8 +113,8 @@ describe("InkShapeView local-coordinate translation", () => {
     );
 
     // Hit testing and bounds still operate in world coordinates.
-    const bounds0 = shapeBounds(stroke);
-    const bounds1 = shapeBounds(moved);
+    const bounds0 = inkShapeBounds(stroke);
+    const bounds1 = inkShapeBounds(moved);
     expect(bounds1).toEqual({ x: bounds0.x + 40, y: bounds0.y - 25, w: bounds0.w, h: bounds0.h });
     expect(hitTestInkShape(moved, { x: bounds1.x + bounds1.w / 2, y: bounds1.y + bounds1.h / 2 }, 4)).toBe(true);
     expect(hitTestInkShape(moved, { x: bounds0.x, y: bounds0.y }, 2)).toBe(false);

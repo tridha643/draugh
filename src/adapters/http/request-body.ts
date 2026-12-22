@@ -20,13 +20,10 @@ export const readBodyBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): 
     let first: Buffer | null = null;
     let rest: Array<Buffer> | null = null;
     let size = 0;
-    let overflowed = false;
     const onData = (chunk: unknown): void => {
-      if (overflowed) return;
       const buf = toBuffer(chunk);
       size += buf.byteLength;
       if (size > maxBytes) {
-        overflowed = true;
         req.off("data", onData);
         rejectBody(tooLarge(req, maxBytes));
         return;
@@ -37,10 +34,7 @@ export const readBodyBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): 
     };
     req.on("data", onData);
     req.once("error", rejectBody);
-    req.once("end", () => {
-      if (overflowed) return;
-      resolveBody(rest === null ? (first ?? EMPTY_BYTES) : Buffer.concat(rest, size));
-    });
+    req.once("end", () => resolveBody(rest === null ? (first ?? EMPTY_BYTES) : Buffer.concat(rest)));
   });
 };
 

@@ -13,7 +13,6 @@ import {
   API_ROUTES,
   DEFAULT_DRAUGH_ORIGIN,
   DESIGN_GUIDE_MARKDOWN,
-  DESK_EVENT_TYPES,
   DeskEvent,
   EnrollRequest,
   IngestXRequest,
@@ -40,6 +39,7 @@ import {
   isEphemeralEvent,
   openApiDocument,
 } from "./api.ts";
+import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import { isCommitSha } from "./identifiers.ts";
 import { baseVersionOf } from "./board.ts";
 import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
