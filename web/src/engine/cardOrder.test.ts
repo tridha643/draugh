@@ -5,7 +5,6 @@ import {
   cardNeighborhood,
   excalidrawLayerFrames,
   filterCardIds,
-  findDirectionalCard,
   findDirectionalStop,
   orderBoardStops,
   orderCards,
@@ -103,12 +102,12 @@ describe("cardOrder", () => {
     ];
     const edges = [edge("c1", "c2"), edge("c2", "c3"), edge("c2", "c4")];
 
-    expect(findDirectionalCard(cards, edges, null, "right")?.id).toBe("c1");
-    expect(findDirectionalCard(cards, edges, "c1", "right")?.id).toBe("c2");
-    expect(findDirectionalCard(cards, edges, "c2", "right")?.id).toBe("c3");
-    expect(findDirectionalCard(cards, edges, "c2", "down")?.id).toBe("c4");
-    expect(findDirectionalCard(cards, edges, "c4", "up")?.id).toBe("c2");
-    expect(findDirectionalCard(cards, edges, "c2", "left")?.id).toBe("c1");
+    expect(findDirectionalStop(cards, edges, [], null, "right")?.id).toBe("c1");
+    expect(findDirectionalStop(cards, edges, [], { kind: "card", id: "c1" }, "right")?.id).toBe("c2");
+    expect(findDirectionalStop(cards, edges, [], { kind: "card", id: "c2" }, "right")?.id).toBe("c3");
+    expect(findDirectionalStop(cards, edges, [], { kind: "card", id: "c2" }, "down")?.id).toBe("c4");
+    expect(findDirectionalStop(cards, edges, [], { kind: "card", id: "c4" }, "up")?.id).toBe("c2");
+    expect(findDirectionalStop(cards, edges, [], { kind: "card", id: "c2" }, "left")?.id).toBe("c1");
   });
 
   it("computes branchCardIds and token-matches filterCardIds", () => {

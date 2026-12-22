@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialBoardId, patchBoard, projectGroups, searchWithBoard, settledBoards, sidebarOpenDefault, toWorkspace, type Workspace } from "./workspace";
+import { patchBoard, projectGroups, settledBoards, sidebarOpenDefault, toWorkspace, type Workspace } from "./workspace";
 
 const board = (id: string, projectId: string, settled = false) => ({ id, projectId, name: id, settled, cardCount: 1, openMarks: 0 });
 
@@ -65,17 +65,6 @@ describe("workspace", () => {
     expect(patchBoard(ws, "retry-flow", { settled: true }).boards.map((b) => b.settled)).toEqual([false, true, true]);
   });
 
-  it("opens ?board= first, then the stored board, then main", () => {
-    expect(initialBoardId("?board=retry-flow", "old")).toBe("retry-flow");
-    expect(initialBoardId("?palette=peach", "old")).toBe("old");
-    expect(initialBoardId("", null)).toBe("main");
-  });
-
-  it("writes the board into the url, keeping other params and dropping it for main", () => {
-    expect(searchWithBoard("?palette=peach", "retry-flow")).toBe("?palette=peach&board=retry-flow");
-    expect(searchWithBoard("?board=retry-flow&palette=peach", "main")).toBe("?palette=peach");
-    expect(searchWithBoard("?board=retry-flow", "main")).toBe("");
-  });
 
   it("opens the sidebar on wide viewports unless the viewer chose otherwise", () => {
     expect(sidebarOpenDefault(null, 1280)).toBe(true);

@@ -270,21 +270,6 @@ export function findDirectionalStop(
   return activeIdx >= 0 ? orderedStop(stops, activeIdx, dir, tree) : edgeStop;
 }
 
-/**
- * Spatial + tree-aware directional card stepping for WASD and Arrow keys.
- * Picks the best-aligned card in `dir`, giving direct tree neighbors (parent/child) a gentle priority boost.
- * If no card lies spatially in `left`/`right`, falls back cleanly to tree pre-order `prev`/`next`.
- */
-export function findDirectionalCard(
-  cards: readonly Card[],
-  edges: readonly Edge[],
-  activeId: string | null,
-  dir: NavDirection,
-): Card | null {
-  const hit = findDirectionalStop(cards, edges, [], activeId ? { kind: "card", id: activeId } : null, dir);
-  return hit?.kind === "card" ? (cards.find((c) => c.id === hit.id) ?? null) : null;
-}
-
 /** Active card plus its direct tree parent and children, used for focus dimming. */
 export function branchCardIds(cards: readonly Card[], edges: readonly Edge[], activeId: string | null): ReadonlySet<string> | null {
   if (!activeId) return null;

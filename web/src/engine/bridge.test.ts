@@ -9,7 +9,6 @@ import {
   frameExpectedOrigin,
   isForwardedShortcut,
   isOpaqueSandboxFrame,
-  isOwnFrameSource,
   isPromptMuted,
   isSafeHref,
   isSafeMediaUrl,
@@ -194,7 +193,6 @@ describe("engaged-card gesture forwarding", () => {
     expect(findSourceFrame(source, [a, b])).toBe(b);
     expect(findSourceFrame(null, [a, b])).toBeNull();
     expect(findSourceFrame({} as MessageEventSource, [a, b])).toBeNull();
-    expect([isOwnFrameSource(source, [a, b]), isOwnFrameSource(null, [a])]).toEqual([true, false]);
   });
 
   it("verifies both event.source and event.origin against the configured sandbox origin and rejects spoofed origins", () => {

@@ -105,11 +105,6 @@ export function noteAnchor(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
   return { x: frame.x + frame.w + note.dx, y: frame.y + note.dy };
 }
 
-/** Offset that pins a note dropped at world point `p` to the card's top-right corner. */
-export function noteOffset(frame: Frame, p: Point): { dx: number; dy: number } {
-  return { dx: p.x - (frame.x + frame.w), dy: p.y - frame.y };
-}
-
 /** Leader from the card edge nearest the note to the note's left edge. */
 export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">): { from: Point; to: Point } {
   const to = noteAnchor(frame, note);

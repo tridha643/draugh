@@ -282,9 +282,6 @@ export function isTrustedBridgeOrigin(origin: string, expectedSandboxOrigin: str
   return opaqueSandbox && origin === "null";
 }
 
-/** True when `source` is the window of an iframe on this page (a live card or a Deep Dive stage). */
-export const isOwnFrameSource = (source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean => findSourceFrame(source, frames) !== null;
-
 /** The iframe among `frames` whose window posted a message, or null. */
 export function findSourceFrame(source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): HTMLIFrameElement | null {
   if (source === null) return null;

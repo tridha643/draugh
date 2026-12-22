@@ -91,20 +91,6 @@ export const patchBoard = (ws: Workspace, id: string, patch: Partial<BoardSummar
   boards: ws.boards.map((b) => (b.id === id ? { ...b, ...patch } : b)),
 });
 
-/** `?board=` wins, then the last board this browser had open, then `main`. */
-export function initialBoardId(search: string, stored: string | null): string {
-  return new URLSearchParams(search).get("board") || stored || DEFAULT_BOARD_ID;
-}
-
-/** The location search with `board` set (dropped for `main`) and every other parameter kept. */
-export function searchWithBoard(search: string, board: string): string {
-  const params = new URLSearchParams(search);
-  if (board === DEFAULT_BOARD_ID) params.delete("board");
-  else params.set("board", board);
-  const next = params.toString();
-  return next ? `?${next}` : "";
-}
-
 /** One card from `GET /v1/feed`: the newest cards across every active board. */
 export interface FeedItem {
   readonly boardId: string;
