@@ -40,7 +40,6 @@ export const cardStateOf = Effect.fn(function* (
   shown?: MarkRecord["view"],
 ) {
   const none: Pick<MarkRecord, "cardRev" | "view"> = {};
-  if (cardId === null) return none;
   const { cards } = board ?? (yield* readBoardMeta(yield* BoardStore));
   const card = cards.find((item) => item.id === cardId);
   return card === undefined ? none : yield* shownState(card, element?.view, shown);

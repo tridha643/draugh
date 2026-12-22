@@ -294,7 +294,7 @@ describe("control/instances after creation", () => {
   });
 
   it("refuses a view that its component never showed", async () => {
-    const { mark, revise, target, fail, card } = await seeded();
+    const { mark, revise, target, fail } = await seeded();
     await revise(component({}, [controls[0]!]));
     const at = (rev: number, props: Record<string, string | number>, more = {}) => ({
       rev: 1,
@@ -312,18 +312,21 @@ describe("control/instances after creation", () => {
     await refuse(at(2, { radius: 8 }));
     await refuse(at(1, { radius: 99 }));
     await refuse(at(3, { tone: "danger" }));
-    await refuse(at(2, { tone: "danger" }, { component: { id: String((await card("button"))?.id) + "-x", rev: 2 } }));
+    await refuse(at(2, { tone: "danger" }, { component: { id: "button-x", rev: 2 } }));
+    await refuse(at(2, { tone: "danger" }, { rev: 2, component: { id: "button-x", rev: 2 } }));
     expect((await mark({ view: at(2, { tone: "danger" }) })).view).toMatchObject({ component: { rev: 2 } });
   });
 
   it("accepts a view of a source revision that history does not list", async () => {
     const { git, run, revise, target } = await seeded();
     await revise(component({ radius: 2 }));
-    const view = { rev: 1, props: { tone: "danger", radius: 8 }, component: { id: cid("button"), rev: 1 } };
-    const note = createMark({ text: "hm", target, anchor: { x: 1, y: 1 }, view }, humanCaller);
-    for (const history of [[], null]) {
-      const store = { ...git.shape, history: () => Effect.succeed(history) };
-      expect((await run(Effect.provideService(note, BoardStore, store))).view).toEqual(view);
+    for (const rev of [1, 2]) {
+      const view = { rev: 1, props: { tone: "danger", radius: 8 }, component: { id: cid("button"), rev } };
+      const note = createMark({ text: "hm", target, anchor: { x: 1, y: 1 }, view }, humanCaller);
+      for (const history of [[], null]) {
+        const store = { ...git.shape, history: () => Effect.succeed(history) };
+        expect((await run(Effect.provideService(note, BoardStore, store))).view).toEqual(view);
+      }
     }
   });
 
