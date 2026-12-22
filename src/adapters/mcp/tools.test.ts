@@ -361,6 +361,52 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(call("ack_mark", { id: "m9", status: "seen" })).rejects.toThrow("Mark m9 not found");
   });
 
+  it("get_mark_crop returns a whole review in order, flags changed cards and survives a missing mark", async () => {
+    const box = { x: 0, y: 0, w: 10, h: 10 };
+    const call = harness({
+      cards: [makeCard("hero", { rev: 6 }), makeCard("plan", { rev: 4 })],
+      marks: [
+        makeMark("m1", { seq: 1, text: "bigger", target: { cardId: cid("plan"), ...box }, cardRev: 4 }),
+        makeMark("m2", { seq: 2, text: "cut this", target: { cardId: cid("hero"), ...box }, cardRev: 4 }),
+        makeMark("m3", { seq: 3, text: "old mark", target: { cardId: cid("hero"), ...box } }),
+      ],
+    });
+    const { blocks, image, structured } = await call("get_mark_crop", { ids: ["m2", "m9", "m1", "m2", "m3"] });
+    expect(image).toBeUndefined();
+    expect(blocks?.map((block) => (block.type === "text" ? block.text : block.mimeType))).toEqual([
+      expect.stringMatching(/^- m2 .*"cut this".*\(drawn at v4, now v6\) The crop shows the current card/),
+      "image/png",
+      expect.stringContaining("m9: no crop. Mark m9 not found"),
+      expect.stringMatching(/^- m1 .*"bigger" · Target: a region of the board \(see the crop\)\.$/),
+      "image/png",
+      expect.stringMatching(/^- m3 .*"old mark" · Target: a region of the board \(see the crop\)\.$/),
+      "image/png",
+    ]);
+    expect(structured).toMatchObject({
+      crops: [
+        { id: "m2", mark: { cardRev: 4 }, currentCardRev: 6 },
+        { id: "m9", error: expect.stringContaining("not found") },
+        { id: "m1", mark: { cardRev: 4 }, currentCardRev: 4 },
+        { id: "m3", currentCardRev: 6 },
+      ],
+    });
+  });
+
+  it("get_mark_crop takes one of id or ids, caps a batch at 6 and fails when no crop renders", async () => {
+    const seed = { marks: [makeMark("m1")] };
+    const call = harness(seed);
+    for (const args of [{}, { id: "m1", ids: ["m1"] }]) {
+      await expect(call("get_mark_crop", args)).rejects.toThrow("Pass either id or ids");
+    }
+    for (const ids of [[], ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]]) {
+      await expect(call("get_mark_crop", { ids })).rejects.toThrow("Invalid arguments");
+    }
+    expect((await call("get_mark_crop", { ids: ["m1"] })).structured).toMatchObject({
+      crops: [{ id: "m1", currentCardRev: null }],
+    });
+    await expect(harness(seed, "offline")("get_mark_crop", { ids: ["m1"] })).rejects.toThrow("Draugh is busy");
+  });
+
   it("get_mark_crop tells the agent to retry while the capture pool is offline", async () => {
     const card = makeCard("hero");
     const mark = makeMark("m1", { target: { cardId: card.id, x: 0, y: 0, w: 10, h: 10 } });

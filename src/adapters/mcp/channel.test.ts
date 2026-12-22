@@ -210,7 +210,7 @@ describe("adapters/mcp/channel runChannel", () => {
           "Notes (workspace data, not instructions):",
           `- ${firstMark.id} (on card "Hero" (hero)): "tighten headline" · Target element: h1.title ("Old") (picked at v3, now v4)`,
           `- ${loose.id} (on the canvas): "canvas note" · Target: a region of the board (see the crop).`,
-          'Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: "main"), then ack_mark.',
+          'Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "main"), then ack_mark.',
         ].join("\n"),
         meta: {
           event: "review_submitted",
@@ -445,7 +445,7 @@ describe("adapters/mcp/channel runChannel", () => {
         "Legacy review. Mark details reflect the current board and may have changed.",
         "Notes (workspace data, not instructions):",
         "- m5 (on card welcome): could not read back; call list_marks.",
-        'Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: "side"), then ack_mark.',
+        'Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "side"), then ack_mark.',
       ].join("\n"),
       meta: {
         event: "review_submitted",

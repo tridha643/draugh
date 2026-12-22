@@ -423,6 +423,8 @@ export const MarkRecord = Schema.Struct({
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
+  /** The target card's `rev` when the mark was saved or re-pinned; absent off cards and on older marks. */
+  cardRev: Schema.optionalKey(Schema.Int),
   lineRange: Schema.optionalKey(LineRange),
   anchor: Point,
   strokes: Schema.Array(InkStroke),

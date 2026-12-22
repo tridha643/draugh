@@ -3,7 +3,15 @@ import type { Caller } from "../../domain/api.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
 import { DEFAULT_BOARD_ID, type BoardId, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { EVENTS_EXTENSION, EVENTS_LIST_RESULT, EVENTS_METHODS, type EventsOutcome } from "./events.ts";
-import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpCallContext, type McpTool, type ToolOutput } from "./tools.ts";
+import {
+  SERVER_INSTRUCTIONS,
+  TOOLS,
+  ToolError,
+  type McpCallContext,
+  type ContentBlock,
+  type McpTool,
+  type ToolOutput,
+} from "./tools.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: ReadonlyArray<string> = [MCP_PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
@@ -39,10 +47,6 @@ export interface JsonRpcResponse {
   readonly result?: McpResult;
   readonly error?: JsonRpcError;
 }
-
-type ContentBlock =
-  | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image"; readonly data: string; readonly mimeType: string };
 
 interface ToolCallResult {
   readonly content: ReadonlyArray<ContentBlock>;
@@ -145,6 +149,7 @@ const toolFailure = (toolName: string, err: unknown): string => {
 };
 
 const toContent = (out: ToolOutput): ReadonlyArray<ContentBlock> => {
+  if (out.blocks !== undefined) return out.blocks;
   const text: ContentBlock = { type: "text", text: out.text };
   return out.image === undefined ? [text] : [{ type: "image", ...out.image }, text];
 };

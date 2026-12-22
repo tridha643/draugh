@@ -796,7 +796,7 @@
   {
     "name": "get_mark_crop",
     "title": "Get mark crop",
-    "description": "Inspect a mark as a PNG with the current target and strokes. The metadata may be null for marks beyond the scan limit. Use the submitted review for the original text.",
+    "description": "Inspect marks as PNGs with the current target and strokes. Pass ids to fetch a whole review in one call before editing any card: each note is followed by its crop, and a note says when its card changed since the mark was drawn. Pass id for one mark. The metadata may be null for marks beyond the scan limit. Use the submitted review for the original text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -815,11 +815,28 @@
           "examples": [
             "m12"
           ]
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^m[1-9]\\d{0,11}$",
+            "description": "Mark id from list_marks or userFeedback[], without the leading '#'.",
+            "examples": [
+              "m12"
+            ]
+          },
+          "description": "Up to 6 mark ids from one board, instead of id.",
+          "allOf": [
+            {
+              "minItems": 1
+            },
+            {
+              "maxItems": 6
+            }
+          ]
         }
       },
-      "required": [
-        "id"
-      ],
       "additionalProperties": false
     },
     "annotations": {

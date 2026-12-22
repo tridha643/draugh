@@ -564,6 +564,7 @@ export const DeskEvent = Schema.Struct({
         snippet: Schema.NullOr(Schema.String),
         ref: Schema.optionalKey(MarkTargetRef),
         view: Schema.optionalKey(PickedView),
+        cardRev: Schema.optionalKey(Schema.Int),
       }),
     ),
   ),
@@ -1421,7 +1422,8 @@ Use unique \`data-draugh-target\` IDs to pin reviews.
 ## The feedback loop
 
 Check \`userFeedback[]\` on writes (once per caller), \`list_marks\` for open human marks or
-\`wait_for_feedback\` to wait. Inspect \`get_mark_crop\` and \`read_annotations\` before acting.
+\`wait_for_feedback\` to wait. Check \`get_mark_crop\` with all \`ids\` and
+\`read_annotations\` before editing.
 
 - Question: answer in the thread. Leave the card intact.
 - Correction: revise in place with the current \`baseVersion\`. Check the title and preserve layout.

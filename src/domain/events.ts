@@ -72,6 +72,8 @@ const VIEW_SCHEMA = {
   properties: { rev: { type: "integer" }, props: { type: "object" } },
 } as const;
 
+const CARD_REV_SCHEMA = { type: "integer", description: "The card's version when the mark was drawn." } as const;
+
 const PAYLOAD_SCHEMA = {
   type: "object",
   required: ["boardId", "seq", "type", "instance", "authorKind", "cardId", "markId", "summary"],
@@ -97,6 +99,7 @@ const PAYLOAD_SCHEMA = {
         snippet: NULLABLE_STRING,
         ref: REF_SCHEMA,
         view: VIEW_SCHEMA,
+        cardRev: CARD_REV_SCHEMA,
       },
     },
     markSource: { const: "current", description: "Legacy review enriched from current marks." },
@@ -115,6 +118,7 @@ const PAYLOAD_SCHEMA = {
           snippet: NULLABLE_STRING,
           ref: REF_SCHEMA,
           view: VIEW_SCHEMA,
+          cardRev: CARD_REV_SCHEMA,
         },
       },
     },
@@ -159,6 +163,7 @@ export interface MarkDigest {
   readonly snippet: string | null;
   readonly ref?: MarkTargetRef;
   readonly view?: typeof PickedView.Type;
+  readonly cardRev?: number;
 }
 
 export interface ReviewMarkDigest extends MarkDigest {
@@ -171,6 +176,7 @@ interface MarkFields {
   readonly text: string;
   readonly status: string;
   readonly author: string;
+  readonly cardRev?: number;
   readonly target: {
     readonly ref?: MarkTargetRef;
     readonly element?: {
@@ -190,6 +196,7 @@ export const markDigest = (mark: MarkFields): MarkDigest => ({
   snippet: mark.target.element?.textSnippet ?? null,
   ...(mark.target.ref ? { ref: mark.target.ref } : {}),
   ...(mark.target.element?.view ? { view: mark.target.element.view } : {}),
+  ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
 });
 
 export interface CardDigest {
@@ -274,16 +281,21 @@ interface ChannelInput {
 /** Escapes XML-special characters (`&`, `<`, `>`, `"`, `'`) to prevent `<channel>` tag/attribute breakout. */
 export const escapeChannelXml = (value: string): string => escapeHtml(value);
 
+/** True when a card is no longer at the version a mark was drawn on; unknown versions never count. */
+export const changedSince = (drawnRev: number | undefined, cardRev: number | undefined): boolean =>
+  drawnRev !== undefined && cardRev !== undefined && drawnRev !== cardRev;
+
 const targetLine = (mark: MarkDigest, cardRev: number | undefined): string => {
+  const drawn = changedSince(mark.cardRev, cardRev) ? ` (drawn at v${mark.cardRev}, now v${cardRev})` : "";
   if (mark.selector === null) {
     return mark.ref
-      ? `Target: ${mark.ref.kind} ${escapeChannelXml(mark.ref.id)}`
-      : "Target: a region of the board (see the crop).";
+      ? `Target: ${mark.ref.kind} ${escapeChannelXml(mark.ref.id)}${drawn}`
+      : `Target: a region of the board (see the crop).${drawn}`;
   }
   const snippet = mark.snippet ? ` ("${escapeChannelXml(mark.snippet)}")` : "";
   const target = `Target element: ${escapeChannelXml(mark.selector)}${snippet}`;
-  if (!mark.view) return target;
-  const now = cardRev !== undefined && cardRev !== mark.view.rev ? `, now v${cardRev}` : "";
+  if (!mark.view) return target + drawn;
+  const now = changedSince(mark.view.rev, cardRev) ? `, now v${cardRev}` : "";
   return `${target} (picked at v${mark.view.rev}${now})`;
 };
 
@@ -293,7 +305,8 @@ const itemPlace = ({ cardId, cardTitle }: ChannelMarkItem): string => {
   return cardTitle === null ? `on card ${safeId}` : `on card "${escapeChannelXml(cardTitle)}" (${safeId})`;
 };
 
-const formatMarkItem = (item: ChannelMarkItem): string => {
+/** One mark as a line of agent-facing text: where it is, its note, its target, and any newer card version. */
+export const formatMarkItem = (item: ChannelMarkItem): string => {
   const safeId = escapeChannelXml(item.id);
   if (item.mark === null) return `- ${safeId} (${itemPlace(item)}): could not read back; call list_marks.`;
   return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark, item.cardRev)}`;
@@ -320,7 +333,7 @@ export const channelNotice = ({ event, boardId, marks, current }: ChannelInput):
     ...noteLines,
     ...(current ? ["Legacy review. Mark details reflect the current board and may have changed."] : []),
     ...itemLines,
-    `Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: ${JSON.stringify(safeBoard)}), then ack_mark.`,
+    `Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: ${JSON.stringify(safeBoard)}), then ack_mark.`,
   ].join("\n");
   const meta = {
     event: "review_submitted",

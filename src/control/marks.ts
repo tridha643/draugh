@@ -239,6 +239,14 @@ const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateReques
   return anchor;
 });
 
+/** The target card's version: the one an element was picked at, else the current one. */
+const cardRevOf = Effect.fn(function* ({ cardId, element }: MarkTarget, board?: BoardSummary) {
+  if (cardId === null) return undefined;
+  if (element?.view !== undefined) return element.view.rev;
+  const { cards } = board ?? (yield* readBoardMeta(yield* BoardStore));
+  return cards.find((card) => card.id === cardId)?.rev;
+});
+
 const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
 
 /** Applies `change` to the latest mark and publishes `type` when it changed something; `null` when the mark is unknown. */
@@ -265,6 +273,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   const anchor = yield* resolveAnchor(target, req, board);
   const store = yield* BoardStore;
   const createdAt = yield* nowIso;
+  const cardRev = yield* cardRevOf(target, board);
   const saved = yield* commitAndPublish(
     store.createMark,
     [
@@ -274,6 +283,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
         authorKind: caller.kind,
         status: "open",
         target,
+        ...(cardRev === undefined ? {} : { cardRev }),
         anchor,
         strokes: req.strokes ?? [],
         shapes: req.shapes ?? [],
@@ -301,6 +311,16 @@ const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): Mar
   return size == null ? base : { ...base, noteSize: size };
 };
 
+/** Note edits resend the target with a fresh box, so only another card or element counts as a new pin. */
+const isRepin = (from: MarkTarget, to: MarkTarget): boolean =>
+  from.cardId !== to.cardId ||
+  from.element?.selector !== to.element?.selector ||
+  from.element?.view?.rev !== to.element?.view?.rev;
+
+/** `mark` stamped with its target card's version, or with none off a card. */
+const withCardRev = ({ cardRev: _cardRev, ...mark }: MarkRecord, cardRev: number | undefined): MarkRecord =>
+  cardRev === undefined ? mark : { ...mark, cardRev };
+
 /** Humans edit and resolve any mark; an agent only the sticky notes it wrote itself. */
 const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect.Effect<void, ForbiddenError> =>
   caller.kind === "human" || (markAuthorKind(mark) === "agent" && mark.author === caller.instance)
@@ -320,7 +340,11 @@ export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "edit");
   if (req.target !== undefined) yield* requireTargetRef(req.target);
-  return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
+  if (req.target === undefined || !isRepin(mark.target, req.target)) {
+    return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
+  }
+  const cardRev = yield* cardRevOf(req.target);
+  return yield* changeMark(id, (latest) => withCardRev(mergeMarkUpdate(latest, req), cardRev), "mark.updated", caller);
 });
 
 type AckRequest = typeof AckMarkRequest.Type;
