@@ -79,6 +79,9 @@ import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
 type GestureOf = { readonly [K in Gesture["kind"]]: Extract<Gesture, { kind: K }> };
+type GestureFrames = {
+  readonly [K in Gesture["kind"]]: (gesture: GestureOf[K], move: PendingMove) => void;
+};
 type GestureFinishers = {
   readonly [K in Gesture["kind"]]: (
     gesture: GestureOf[K],
@@ -141,6 +144,12 @@ export interface CanvasGesturesController {
     event: ReactPointerEvent<HTMLDivElement>,
   ) => void;
   readonly onTextDone: (raw: string | null) => void;
+}
+
+function draggedCards(gesture: Gesture | null): ReadonlySet<string> {
+  if (gesture?.kind === "move") return gesture.ids;
+  if (gesture?.kind === "rig") return gesture.cardIds;
+  return new Set();
 }
 
 const keepFreehandInk = (): void => {};
@@ -287,9 +296,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
       if (gesture) root.dataset.gesture = gesture.kind;
       else delete root.dataset.gesture;
     }
-    if (gesture?.kind === "move") state.draggingRef.current = gesture.ids;
-    else if (gesture?.kind === "rig") state.draggingRef.current = gesture.cardIds;
-    else state.draggingRef.current = new Set();
+    state.draggingRef.current = draggedCards(gesture);
   };
 
   const markDragging = (): void => {
@@ -474,35 +481,39 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     else startToolGesture(event, world, screen);
   };
 
-  const updateIdleHover = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if ((tool === "arrow" || tool === "line") && !spaceHeld) {
-      const world = screenToWorld(cameraRef.current, localPoint(event));
-      const hit = hoverTargetIndex
-        ? findSnapIndexed(world, hoverTargetIndex, SNAP_RADIUS_PX / cameraRef.current.z)
+  const showIdleSnap = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const world = screenToWorld(cameraRef.current, localPoint(event));
+    const hit = hoverTargetIndex
+      ? findSnapIndexed(world, hoverTargetIndex, SNAP_RADIUS_PX / cameraRef.current.z)
+      : null;
+    showSnap(hit ? [hit] : NO_HITS);
+  };
+
+  const trackHoverCard = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const hitCardId =
+      event.target instanceof Element
+        ? (event.target.closest<HTMLElement>(".card[data-card-id]")?.dataset.cardId ?? null)
         : null;
-      showSnap(hit ? [hit] : NO_HITS);
-    }
-    if ((tool === "select" || tool === "hand") && !diveId && !searchOpen) {
-      const hitCardId =
-        event.target instanceof Element
-          ? (event.target.closest<HTMLElement>(".card[data-card-id]")?.dataset.cardId ?? null)
-          : null;
-      if (hitCardId === hoverPendingRef.current) return;
-      hoverPendingRef.current = hitCardId;
-      if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
-      if (hitCardId === null) {
+    if (hitCardId === hoverPendingRef.current) return;
+    hoverPendingRef.current = hitCardId;
+    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    if (hitCardId === null) {
+      hoverTimerRef.current = null;
+      setHoverCardId(null);
+    } else {
+      hoverTimerRef.current = setTimeout(() => {
         hoverTimerRef.current = null;
-        setHoverCardId(null);
-      } else {
-        hoverTimerRef.current = setTimeout(() => {
-          hoverTimerRef.current = null;
-          setHoverCardId(hitCardId);
-        }, HOVER_INTENT_MS);
-      }
+        setHoverCardId(hitCardId);
+      }, HOVER_INTENT_MS);
     }
   };
 
-  const trackHold = (gesture: Extract<Gesture, { kind: "draw" }>, screen: Point): void => {
+  const updateIdleHover = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if ((tool === "arrow" || tool === "line") && !spaceHeld) showIdleSnap(event);
+    if ((tool === "select" || tool === "hand") && !diveId && !searchOpen) trackHoverCard(event);
+  };
+
+  const trackHold = (gesture: GestureOf["draw"], screen: Point): void => {
     const rest = penRest(restRef.current, screen, gesture.points.length);
     if (rest === restRef.current) return;
     cancelHold();
@@ -523,49 +534,40 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     }, 500);
   };
 
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const gesture = gestureRef.current;
-    if (!gesture) return updateIdleHover(event);
-    if (gesture.kind === "move" && shortcutRef.current) {
-      const over = overShortcut(event);
-      if (over !== (shortcutRef.current.dataset.over === "true")) {
-        journal.attr(shortcutRef.current, "data-over", String(over));
-      }
+  const trackShortcutHover = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!shortcutRef.current) return;
+    const over = overShortcut(event);
+    if (over !== (shortcutRef.current.dataset.over === "true")) {
+      journal.attr(shortcutRef.current, "data-over", String(over));
     }
-    const screen = localPoint(event);
-    if (event.pointerType === "touch" && touchesRef.current.has(event.pointerId)) {
-      touchesRef.current.set(event.pointerId, screen);
-    }
-    if (gesture.kind === "pinch") {
-      const [idA, idB] = gesture.ids;
-      const pointA = touchesRef.current.get(idA);
-      const pointB = touchesRef.current.get(idB);
-      if (!pointA || !pointB) return;
-      cameraRef.current = pinchCamera(gesture.start, gesture.from, [pointA, pointB]);
-      panFrame.schedule();
-      return;
-    }
-    if (gesture.kind === "pan") {
-      cameraRef.current = panBy(
-        cameraRef.current,
-        screen.x - gesture.last.x,
-        screen.y - gesture.last.y,
-      );
-      panFrame.schedule();
-      gesture.last = screen;
-      const vx = trackVelocity(gesture.xs, { t: event.timeStamp, x: screen.x });
-      const vy = trackVelocity(gesture.ys, { t: event.timeStamp, x: screen.y });
-      gesture.xs = vx.samples;
-      gesture.ys = vy.samples;
-      gesture.velocity = { x: vx.velocity, y: vy.velocity };
-      gesture.at = event.timeStamp;
-      return;
-    }
-    if (gesture.kind === "laser") {
-      laserRef.current?.push(screen.x, screen.y);
-      return;
-    }
-    const world = screenToWorld(cameraRef.current, screen);
+  };
+
+  const movePinch = (gesture: GestureOf["pinch"]): void => {
+    const [idA, idB] = gesture.ids;
+    const pointA = touchesRef.current.get(idA);
+    const pointB = touchesRef.current.get(idB);
+    if (!pointA || !pointB) return;
+    cameraRef.current = pinchCamera(gesture.start, gesture.from, [pointA, pointB]);
+    panFrame.schedule();
+  };
+
+  const movePan = (gesture: GestureOf["pan"], event: ReactPointerEvent<HTMLDivElement>, screen: Point): void => {
+    cameraRef.current = panBy(
+      cameraRef.current,
+      screen.x - gesture.last.x,
+      screen.y - gesture.last.y,
+    );
+    panFrame.schedule();
+    gesture.last = screen;
+    const vx = trackVelocity(gesture.xs, { t: event.timeStamp, x: screen.x });
+    const vy = trackVelocity(gesture.ys, { t: event.timeStamp, x: screen.y });
+    gesture.xs = vx.samples;
+    gesture.ys = vy.samples;
+    gesture.velocity = { x: vx.velocity, y: vy.velocity };
+    gesture.at = event.timeStamp;
+  };
+
+  const recordPoint = (gesture: Gesture, event: ReactPointerEvent<HTMLDivElement>, world: Point, screen: Point): void => {
     if (gesture.kind === "draw" && gesture.drawKind === "stroke") {
       gesture.points.push([world.x, world.y, event.pointerType === "pen" ? event.pressure : 0.5]);
       if (!gesture.highlighter && !gesture.recognize) trackHold(gesture, screen);
@@ -574,59 +576,65 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     } else if (gesture.kind === "erase") {
       gesture.trail.push(world);
     }
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const gesture = gestureRef.current;
+    if (!gesture) return updateIdleHover(event);
+    if (gesture.kind === "move") trackShortcutHover(event);
+    const screen = localPoint(event);
+    if (event.pointerType === "touch" && touchesRef.current.has(event.pointerId)) {
+      touchesRef.current.set(event.pointerId, screen);
+    }
+    if (gesture.kind === "pinch") return movePinch(gesture);
+    if (gesture.kind === "pan") return movePan(gesture, event, screen);
+    if (gesture.kind === "laser") {
+      laserRef.current?.push(screen.x, screen.y);
+      return;
+    }
+    const world = screenToWorld(cameraRef.current, screen);
+    recordPoint(gesture, event, world, screen);
     pendingMoveRef.current = { world, altKey: event.altKey, shiftKey: event.shiftKey };
     gestureFrame.schedule();
   };
+
+  const gestureFrames: GestureFrames = {
+    pan: () => {},
+    pinch: () => {},
+    laser: () => {},
+    "note-move": (gesture, { world, altKey }) =>
+      applyNoteMoveFrame(
+        gesture,
+        world,
+        altKey,
+        cameraRef.current,
+        journal,
+        selectionOverlayRef.current,
+        markDragging,
+      ),
+    "note-resize": (gesture, { world }) => applyNoteResizeFrame(gesture, world, journal),
+    "edge-bend": (gesture, { world }) => applyEdgeBend(gestureContext(), gesture, world),
+    move: (gesture, { world, altKey }) => applyMoveFrame(gestureContext(), gesture, world, altKey),
+    "frame-move": (gesture, { world }) => applyFrameMove(gestureContext(), gesture, world),
+    "frame-draw": (gesture, { world }) =>
+      selectionOverlayRef.current?.setFramePreview(normalizeRect(gesture.origin, world)),
+    lasso: (gesture) => selectionOverlayRef.current?.setLasso(gesture.points),
+    rig: (gesture, move) => applyRigFrame(gestureContext(), gesture, move.world, move),
+    marquee: (gesture, { world }) => applyMarqueeFrame(gestureContext(), gesture, world),
+    draw: (gesture, { world }) => applyDrawFrame(gestureContext(), gesture, world),
+    erase: (gesture) => applyEraseFrame(gestureContext(), gesture),
+  };
+  const applyGestureFrame = <K extends Gesture["kind"]>(
+    kind: K,
+    gesture: GestureOf[K],
+    move: PendingMove,
+  ): void => gestureFrames[kind](gesture, move);
 
   const flushGestureMove = (): void => {
     const gesture = gestureRef.current;
     const move = pendingMoveRef.current;
     pendingMoveRef.current = null;
-    if (!gesture || !move) return;
-    const world = move.world;
-    switch (gesture.kind) {
-      case "note-move":
-        applyNoteMoveFrame(
-          gesture,
-          world,
-          move.altKey,
-          cameraRef.current,
-          journal,
-          selectionOverlayRef.current,
-          markDragging,
-        );
-        return;
-      case "note-resize":
-        applyNoteResizeFrame(gesture, world, journal);
-        return;
-      case "edge-bend":
-        applyEdgeBend(gestureContext(), gesture, world);
-        return;
-      case "move":
-        applyMoveFrame(gestureContext(), gesture, world, move.altKey);
-        return;
-      case "frame-move":
-        applyFrameMove(gestureContext(), gesture, world);
-        return;
-      case "frame-draw":
-        selectionOverlayRef.current?.setFramePreview(normalizeRect(gesture.origin, world));
-        return;
-      case "lasso":
-        selectionOverlayRef.current?.setLasso(gesture.points);
-        return;
-      case "rig":
-        applyRigFrame(gestureContext(), gesture, world, move);
-        return;
-      case "marquee":
-        applyMarqueeFrame(gestureContext(), gesture, world);
-        return;
-      case "draw":
-        applyDrawFrame(gestureContext(), gesture, world);
-        return;
-      case "erase":
-        applyEraseFrame(gestureContext(), gesture);
-        return;
-    }
+    if (gesture && move) applyGestureFrame(gesture.kind, gesture, move);
   };
   flushMoveRef.current = flushGestureMove;
 

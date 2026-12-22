@@ -322,20 +322,6 @@
         "count": 1
       }
     },
-    "src/hooks/useCanvasGestures.ts": {
-      "complexity_high": {
-        "count": 3
-      },
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 3
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/hooks/useNoteActions.ts": {
       "complexity_moderate": {
         "count": 2
@@ -838,38 +824,6 @@
       }
     },
     "src/hooks/useBoardChrome.ts\u0000runCommand": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000beginGesture": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000flushGestureMove": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000onPointerMove": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000updateIdleHover": {
       "complexity_high": {
         "count": 1
       },
