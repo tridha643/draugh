@@ -222,8 +222,6 @@ export function targetLookup(board: TargetBoard): TargetLookup {
   return (ref) => targets[ref.kind](ref.id);
 }
 
-export const targetBoundsOf = (board: TargetBoard, ref: MarkTargetRef): Bounds | null => targetLookup(board)(ref);
-
 /** Bounds of the object a note pins to, or `null` for a free-floating note or a vanished target. */
 export function noteTargetBounds(mark: Pick<Mark, "cardId" | "targetRef">, targets: TargetLookup): Bounds | null {
   const ref = markRef(mark);

@@ -1,6 +1,6 @@
 /**
  * Models one new sticky note from typing to the server (`persistNote`, `syncNote` and `onReconnect` in
- * `web/src/useBoardState.ts`, `postNote` and `updateNote` in `web/src/engine/deskClient.ts`). Saving waits on the
+ * `web/src/useBoardState.ts`, `postNote` and `updateNote` in `web/src/engine/server-sync/deskClient.ts`). Saving waits on the
  * network, so a create is sent, then lands, then is answered or loses its reply. PATCHes queue per note, so one
  * runs at a time. Each retry sends the note's local id as `Idempotency-Key`, so the server answers it with the mark
  * it already made, whose text may be older. The text is a version number.

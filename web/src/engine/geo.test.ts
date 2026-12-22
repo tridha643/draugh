@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { GEO_KINDS } from "../../../src/domain/geo";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView } from "../primitives/InkLayer";
 import { primitiveToInk } from "./agentCanvas";
-import { toInkShape, toPrimitive } from "./wireDecode";
+import { toInkShape, toPrimitive } from "./server-sync/wireDecode";
 import { regionMark } from "./generate";
 import { insideClosedShape, hitTestShape } from "./interaction";
 import { portPoint, snapTargets } from "./snap";

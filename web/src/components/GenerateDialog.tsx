@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { Icon } from "./icons";
-import { cardPngUrl } from "../engine/deskClient";
+import { cardPngUrl } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 import { MAX_MARK_TEXT } from "../../../src/domain/limits";
 import { normalizeEmbedUrl, selectionMark, type RegionMark } from "../engine/generate";

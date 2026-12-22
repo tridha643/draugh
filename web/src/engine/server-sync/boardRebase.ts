@@ -1,10 +1,10 @@
 import { sameCanvasFrame, sameCard, sameCardMeta, sameFrame, sameInkShape, sameMark, sameNoteData, sameTargetRef } from "./boardEquality";
 import { changedIncomingEdges, reuseBoard, type Canvas } from "./boardMerge";
-import { isObj } from "./loose";
-import { detachOrphanNotes } from "./notes";
-import { resolveBindingsFrom } from "./snap";
-import { CARD_EVENTS, FRAME_EVENTS, type DeskEvent } from "./wireDecode";
-import type { Board, Card, Edge, Mark } from "../types";
+import { isObj } from "../loose";
+import { detachOrphanNotes } from "../notes";
+import { resolveBindingsFrom } from "../snap";
+import { CARD_EVENTS, FRAME_EVENTS, type DeskEvent } from "./deskEvents";
+import type { Board, Card, Edge, Mark } from "../../types";
 
 function lostIds(before: readonly { id: string }[], after: readonly { id: string }[]): boolean {
   if (before === after || before.length === 0) return false;

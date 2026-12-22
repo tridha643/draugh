@@ -8,7 +8,7 @@
  * Left out: snapping, bindings, and network order, because the PATCH lands in the same step. Resize, erase, edge bend,
  * frame moves and Tidy tree also finish on the current Board. Canvas and notes follow the cards.
  */
-import { commitHistory, createHistory, type History, rebaseHistory } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, rebaseHistory } from "../web/src/engine/boardHistory.reference.ts";
 import { changedFrames, moveCards } from "../web/src/engine/interaction.ts";
 import type { Board, Card } from "../web/src/types.ts";
 

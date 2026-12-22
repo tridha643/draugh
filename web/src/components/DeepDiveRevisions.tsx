@@ -1,6 +1,6 @@
 /** Deep Dive's revision history: picking a version, comparing one with the latest, and offering a revert. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
-import { sandboxUrl, type DeskClient, type Revision } from "../engine/deskClient";
+import { sandboxUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
 import { isCommitSha } from "../../../src/domain/identifiers";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";

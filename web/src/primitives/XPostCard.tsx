@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
-import { cardRawUrl } from "../engine/deskClient";
-import { toXPost } from "../engine/xPostDecode";
+import { cardRawUrl } from "../engine/server-sync/deskClient";
+import { parseXPostContent } from "../engine/server-sync/cardContent";
 import { isSafeHref, isSafeMediaUrl } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";
@@ -19,7 +19,7 @@ export function useXPost(card: Card): XPost | null | undefined {
     const load = async () => {
       const res = await fetch(url, { signal: controller.signal });
       const detail = res.ok ? await res.json() : null;
-      return detail?.content ? toXPost(JSON.parse(detail.content)) : null;
+      return detail?.content ? parseXPostContent(detail.content) : null;
     };
     void load().catch(() => null).then((post) => {
       if (!controller.signal.aborted) setLoaded({ key, post: post ?? null });

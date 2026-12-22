@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resetEngine, setEngine } from "../host";
+import { resetEngine, setEngine } from "../../host";
 import { DeskClient, linkStatus } from "./deskClient";
-import { type DeskEvent } from "./wireDecode";
+import { type DeskEvent } from "./deskEvents";
 
 class FakeSocket {
   static opened: FakeSocket[] = [];
@@ -12,6 +12,15 @@ class FakeSocket {
   closed = false;
   constructor(readonly url: string) {
     FakeSocket.opened.push(this);
+  }
+  open(): void {
+    this.onopen?.();
+  }
+  receive(data: string): void {
+    this.onmessage?.({ data });
+  }
+  drop(): void {
+    this.onclose?.();
   }
   close(): void {
     this.closed = true;
@@ -31,6 +40,16 @@ class FakeEventSource {
   }
   addEventListener(type: string): void {
     this.listeners.add(type);
+  }
+  open(): void {
+    this.onopen?.();
+  }
+  receive(type: string, data: string, lastEventId: string): void {
+    this.onmessage?.({ type, data, lastEventId });
+  }
+  fail(readyState = this.readyState): void {
+    this.readyState = readyState;
+    this.onerror?.();
   }
   close(): void {
     this.readyState = FakeEventSource.CLOSED;
@@ -60,24 +79,24 @@ describe("DeskClient live transport over /v1/ws", () => {
       onReconnect,
       "ws",
     );
-    const first = FakeSocket.opened[0];
-    expect(first?.url).toBe("wss://desk.example/u/tri/v1/ws?since=3&board=side");
-    first?.onopen?.();
-    first?.onmessage?.({ data: JSON.stringify({ seq: 7, type: "card.written", cardId: "a" }) });
-    first?.onmessage?.({ data: "not json" });
+    const first = FakeSocket.opened[0]!;
+    expect(first.url).toBe("wss://desk.example/u/tri/v1/ws?since=3&board=side");
+    first.open();
+    first.receive(JSON.stringify({ seq: 7, type: "card.written", cardId: "a" }));
+    first.receive("not json");
     expect(events).toEqual([{ seq: 7, type: "card.written", data: { seq: 7, type: "card.written", cardId: "a" } }]);
     expect(statuses).toEqual(["connecting", "live"]);
 
-    first?.onclose?.();
+    first.drop();
     vi.advanceTimersByTime(1000);
-    const second = FakeSocket.opened[1];
-    expect(second?.url).toBe("wss://desk.example/u/tri/v1/ws?since=7&board=side");
-    second?.onopen?.();
+    const second = FakeSocket.opened[1]!;
+    expect(second.url).toBe("wss://desk.example/u/tri/v1/ws?since=7&board=side");
+    second.open();
     expect(onReconnect).toHaveBeenCalled();
 
     stop();
-    expect(second?.closed).toBe(true);
-    second?.onclose?.();
+    expect(second.closed).toBe(true);
+    second.drop();
     vi.advanceTimersByTime(10_000);
     expect(FakeSocket.opened).toHaveLength(2);
   });
@@ -122,41 +141,38 @@ describe("DeskClient live transport over /v1/stream", () => {
     expect(first.url).toBe("https://desk.example/v1/stream?since=3&board=side");
     expect(first.listeners.has("card.written")).toBe(true);
     expect(first.listeners.has("review.submitted")).toBe(true);
-    first.onopen?.();
+    first.open();
     expect(onReconnect).not.toHaveBeenCalled();
-    first.onmessage?.({ type: "card.written", data: JSON.stringify({ cardId: "a" }), lastEventId: "7" });
-    first.onmessage?.({ type: "message", data: "not json", lastEventId: "" });
+    first.receive("card.written", JSON.stringify({ cardId: "a" }), "7");
+    first.receive("message", "not json", "");
     expect(events).toEqual([{ seq: 7, type: "card.written", data: { cardId: "a" } }]);
 
-    first.onerror?.();
+    first.fail();
     expect(statuses).toEqual(["connecting", "live", "reconnecting"]);
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.opened).toHaveLength(1);
-    first.onopen?.();
+    first.open();
     expect(onReconnect).toHaveBeenCalledTimes(1);
 
-    first.readyState = FakeEventSource.CLOSED;
-    first.onerror?.();
+    first.fail(FakeEventSource.CLOSED);
     vi.advanceTimersByTime(999);
     expect(FakeEventSource.opened).toHaveLength(1);
     vi.advanceTimersByTime(1);
     const second = FakeEventSource.opened[1]!;
     expect(second.url).toBe("https://desk.example/v1/stream?since=7&board=side");
-    first.onopen?.();
+    first.open();
     expect(onReconnect).toHaveBeenCalledTimes(1);
 
-    second.readyState = FakeEventSource.CLOSED;
-    second.onerror?.();
+    second.fail(FakeEventSource.CLOSED);
     vi.advanceTimersByTime(1999);
     expect(FakeEventSource.opened).toHaveLength(2);
     vi.advanceTimersByTime(1);
     const third = FakeEventSource.opened[2]!;
-    third.onopen?.();
+    third.open();
     expect(onReconnect).toHaveBeenCalledTimes(2);
     expect(client.online).toBe(true);
 
-    third.readyState = FakeEventSource.CLOSED;
-    third.onerror?.();
+    third.fail(FakeEventSource.CLOSED);
     stop();
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.opened).toHaveLength(3);

@@ -1,6 +1,6 @@
 import { editRuns } from "../engine/richText";
 import { editableInk, inkParent, isInsideBox, isItemLocked, parentState } from "../engine/structure";
-import { edgeId } from "../engine/wireDecode";
+import { edgeId } from "../engine/bindings";
 import {
   addFrame,
   bringToFront,

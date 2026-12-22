@@ -1,7 +1,7 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "../components/icons";
-import { cardRawUrl } from "../engine/deskClient";
-import { toImage } from "../engine/wireDecode";
+import { cardRawUrl } from "../engine/server-sync/deskClient";
+import { parseImageContent } from "../engine/server-sync/cardContent";
 import { isSafeMediaUrl } from "../engine/bridge";
 import { containBox } from "../engine/diveInk";
 import type { Card, ImageContent } from "../types";
@@ -17,7 +17,7 @@ export function useImageContent(card: Card): ImageContent | undefined {
     fetch(cardRawUrl(card))
       .then((res) => (res.ok ? res.json() : null))
       .then((detail: { readonly content?: string } | null) => {
-        if (alive && detail?.content) setLoaded({ key, image: toImage(JSON.parse(detail.content) as unknown) });
+        if (alive && detail?.content) setLoaded({ key, image: parseImageContent(detail.content) });
       })
       .catch(() => undefined);
     return () => {

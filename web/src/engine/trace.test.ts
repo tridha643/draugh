@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskClient } from "./deskClient";
+import { DeskClient } from "./server-sync/deskClient";
 import { formatDuration, groupTurns, parseTraceContent, tallyLabel, tallyTrace, toTraceSteps, traceFile, type TraceStep } from "./trace";
 import { MAX_TRACE_STEPS } from "../../../src/domain/trace-format";
 

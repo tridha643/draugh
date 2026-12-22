@@ -10,7 +10,7 @@ import {
   sandboxUrl,
   type DeskClient,
   type Revision,
-} from "../engine/deskClient";
+} from "../engine/server-sync/deskClient";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";

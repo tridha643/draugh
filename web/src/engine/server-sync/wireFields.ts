@@ -1,7 +1,7 @@
 /** Guards and readers for single fields of untrusted wire JSON, shared by every board decoder. */
-import type { InkPoint } from "../types";
-import type { Point } from "../../../src/domain/geo";
-import { isObj } from "./loose";
+import type { InkPoint } from "../../types";
+import type { Point } from "../../../../src/domain/geo";
+import { isObj } from "../loose";
 
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);

@@ -422,16 +422,21 @@ export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {
   return { head, ...pathDashes(shaft.style, shaft.length, (headSize * 1.5) / 7) };
 }
 
+/** Stable client id for a server edge, which is identified only by its endpoints. */
+export function edgeId(from: string, to: string): string {
+  return `${from}->${to}`;
+}
+
 const EDGE_PATH_CACHE_CAPACITY = 512;
 const edgePathCache = new Map<string, EdgePaths>();
 let edgeCacheHits = 0;
 let edgeCacheMisses = 0;
 
-export function edgePathCacheStats(): { readonly hits: number; readonly misses: number; readonly size: number } {
+export function edgePathCacheStatsForTests(): { readonly hits: number; readonly misses: number; readonly size: number } {
   return { hits: edgeCacheHits, misses: edgeCacheMisses, size: edgePathCache.size };
 }
 
-export function clearEdgePathCache(): void {
+export function clearEdgePathCacheForTests(): void {
   edgePathCache.clear();
   edgeCacheHits = 0;
   edgeCacheMisses = 0;

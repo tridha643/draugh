@@ -25,10 +25,10 @@ import {
   zoomShortcut,
   moveCards,
   normalizeRect,
-  snapMove,
   snapMoveIndexed,
   stackRanks,
 } from "./interaction";
+import { snapMove } from "./interaction.reference";
 
 const card = (id: string, x: number, y: number, w = 100, h = 100, order = 0): Card => ({ id, kind: "html", title: id, rev: 1, order, frame: { x, y, w, h } });
 const board = (cards: Card[], ink: InkShape[] = []): Board => ({ cards, frames: [], edges: [], marks: [], ink, seq: 0 });

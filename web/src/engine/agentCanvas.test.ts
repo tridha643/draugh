@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPrimitive } from "../types";
 import { primitiveFrames, primitiveToInk, seedOf } from "./agentCanvas";
-import { focusTargetOf, normalizeBoard, toPrimitive } from "./wireDecode";
+import { focusTargetOf } from "./server-sync/deskEvents";
+import { normalizeBoard, toPrimitive } from "./server-sync/wireDecode";
 import { parseBridgeMessage } from "./bridge";
 import { elementBadge, noteWire } from "./notes";
 import { availableXModes, readerImages } from "../primitives/XPostCard";

@@ -1,5 +1,5 @@
 import type { ArrowBinding, Board, Card, Edge, InkShape } from "../types";
-import { removeCards } from "./boardMerge";
+import { removeCards } from "./server-sync/boardMerge";
 
 /** Cards taken off the board while their delete can still be undone, with what leaves alongside them. */
 export interface CardStash {

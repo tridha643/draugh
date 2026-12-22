@@ -1,4 +1,4 @@
-import { cardRawUrl } from "../engine/deskClient";
+import { cardRawUrl } from "../engine/server-sync/deskClient";
 import { DEFAULT_BOARD_SLUG } from "../../../src/domain/identifiers";
 import { apiBase } from "../host";
 import { frameContents } from "../engine/interaction";

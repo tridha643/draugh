@@ -1,9 +1,9 @@
 import type { Palette } from "../../../src/domain/board-values";
 import { apiBase } from "../host";
-import { isAgentEvent } from "./boardMerge";
+import { isAgentEvent } from "./server-sync/boardMerge";
 import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
-import { isPalette, type DeskEvent } from "./wireDecode";
-import { isObj } from "./loose";
+import type { DeskEvent } from "./server-sync/deskEvents";
+import { isObj, isPalette } from "./loose";
 
 export interface ProjectRecord {
   readonly id: string;

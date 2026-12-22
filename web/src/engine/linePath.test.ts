@@ -14,7 +14,7 @@ import type { InkShape } from "../types";
 import { shapeLivesInsideCard } from "./sectionAnchor";
 import { minimapInk } from "./minimap";
 import { edgePaths } from "./bindings";
-import { normalizeBoard } from "./wireDecode";
+import { normalizeBoard } from "./server-sync/wireDecode";
 import {
   arrowTangentFrom,
   hitTestInkShape,

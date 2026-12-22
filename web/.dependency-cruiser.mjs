@@ -6,6 +6,7 @@ if (!getAvailableTranspilers().some((t) => t.name === "typescript" && t.availabl
 }
 
 const TESTS = "\\.test\\.ts$|^src/testCanvas\\.ts$";
+const REFERENCES = "\\.reference\\.ts$";
 
 /** Import rules for the web app. Fallow owns the backend's zones in `.fallowrc.json`. */
 export default {
@@ -55,10 +56,35 @@ export default {
     },
     {
       name: "engine-without-ui",
-      comment: "models/ runs the engine in Node, so it must not import React components or app state.",
+      comment:
+        "models/ runs the engine in Node, so it must not import React components or app state. Pass the value in as an argument, or move the shared part into src/engine.",
       severity: "error",
       from: { path: "^src/engine/", pathNot: TESTS },
       to: { path: "^src/", pathNot: "^src/(engine/|host\\.ts$|types\\.ts$)" },
+    },
+    {
+      name: "engine-without-react",
+      comment:
+        "src/engine is plain board logic. Put the hook in src/hooks or the component in src/components, and have it call an engine function that takes and returns plain data. src/useBoardState.ts is where the engine meets React state, undo and server sync.",
+      severity: "error",
+      from: { path: "^src/engine/", pathNot: TESTS },
+      to: { path: "(^|/)node_modules/(@types/)?react(-dom)?/" },
+    },
+    {
+      name: "wire-decoders-stay-in-server-sync",
+      comment:
+        "Server JSON becomes typed board data only inside src/engine/server-sync, so everything outside can trust its types. Add a DeskClient method that returns the decoded value, or a parser in cardContent.ts for a card's stored content, and call that. Event types and names are in deskEvents.ts. tldrImport.ts is exempt because it checks a foreign file with the same guards.",
+      severity: "error",
+      from: { path: "^src/", pathNot: `^src/engine/server-sync/|^src/engine/tldrImport\\.ts$|${TESTS}` },
+      to: { path: "^src/engine/server-sync/(wireDecode|wireFields|xPostDecode)\\.ts$" },
+    },
+    {
+      name: "references-only-in-tests",
+      comment:
+        "A *.reference.ts file holds a simple version of an engine function that tests and models/ check the real one against. App code should call the real one, in the file of the same name without .reference.",
+      severity: "error",
+      from: { pathNot: `${TESTS}|${REFERENCES}` },
+      to: { path: REFERENCES },
     },
   ],
   options: {

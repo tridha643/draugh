@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
 import { edgeGeometry } from "./bindings";
-import { toMark } from "./wireDecode";
+import { toMark } from "./server-sync/wireDecode";
 import { shapeBounds } from "./rigging";
 import { cardNear, noteTargetAt } from "./noteTargets";
 import {
@@ -13,9 +13,9 @@ import {
   notePosition,
   noteWire,
   primitiveBounds,
-  targetBoundsOf,
   targetLookup,
 } from "./notes";
+import { targetBoundsOf } from "./notes.reference";
 
 const card = (id: string, x: number, y: number, order = 0): Card => ({
   id,

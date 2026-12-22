@@ -46,8 +46,6 @@ export const IDENTITY: Camera = { x: 0, y: 0, z: 1 };
 
 export const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
-export const worldToScreen = (cam: Camera, p: Point): Point => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y });
-
 export const screenToWorld = (cam: Camera, p: Point): Point => ({ x: (p.x - cam.x) / cam.z, y: (p.y - cam.y) / cam.z });
 
 export const panBy = (cam: Camera, dx: number, dy: number): Camera => ({ x: cam.x + dx, y: cam.y + dy, z: cam.z });
@@ -358,9 +356,6 @@ export function stepPanInertia(cam: Camera, velocity: PanVelocity, dtMs: number,
   const settled = Math.hypot(next.x, next.y) < MIN_FLING_SPEED / 4;
   return { camera: panBy(cam, velocity.x * travel, velocity.y * travel), velocity: settled ? { x: 0, y: 0 } : next, settled };
 }
-
-/** Total distance (px) a fling at `speed` px/s coasts before stopping: `v / (1000 * -ln(rate))`. */
-export const flingDistance = (speed: number, rate = PAN_DECELERATION): number => speed / (1000 * -Math.log(rate));
 
 /**
  * Two-finger touch pinch: the world point under the starting midpoint follows the live midpoint (pan) while the
