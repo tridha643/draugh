@@ -22,6 +22,7 @@ export interface SelectionToolbarProps {
   readonly onAlign?: (mode: AlignMode) => void;
   readonly onDistribute?: (axis: DistributeAxis) => void;
   readonly onReorder?: (dir: ReorderDirection) => void;
+  readonly onOpen?: () => void;
   readonly onAsk?: () => void;
   readonly onDuplicate?: () => void;
   readonly onDelete?: () => void;
@@ -58,6 +59,7 @@ const IDENTITY_PROPS = [
   "onAlign",
   "onDistribute",
   "onReorder",
+  "onOpen",
   "onAsk",
   "onDuplicate",
   "onDelete",

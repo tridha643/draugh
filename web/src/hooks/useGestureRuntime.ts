@@ -43,6 +43,7 @@ export function useGestureRuntime(options: UseCanvasGesturesOptions): GestureRun
   useEffect(() => gestureFrame.cancel, [gestureFrame]);
 
   const touchesRef = useRef(new Map<number, Point>());
+  const touchStartRef = useRef<Point>({ x: 0, y: 0 });
   const isDoubleTap = useDoubleTap();
 
   const capturePointer = (pointerId: number): void => {
@@ -83,6 +84,7 @@ export function useGestureRuntime(options: UseCanvasGesturesOptions): GestureRun
     flushMoveRef,
     gestureFrame,
     touchesRef,
+    touchStartRef,
     isDoubleTap,
     capturePointer,
     beginGesture,

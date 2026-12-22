@@ -77,7 +77,7 @@ export function CanvasStage({
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
-  const hydratedIds = useCardHydration(board.cards, cam, sel, diveId);
+  const hydratedIds = useCardHydration(board.cards, cam, sel, diveId, interacting);
 
   const liveSnap =
     tool === "arrow" ||

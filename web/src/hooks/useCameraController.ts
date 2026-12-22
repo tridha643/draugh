@@ -33,7 +33,7 @@ export interface CameraController extends CameraFraming {
   readonly liveZoom: LiveZoom;
   readonly applyCamera: (raw: Camera, immediateCommit: boolean | "hold") => void;
   readonly glideCamera: (rawTarget: Camera, omega?: number) => void;
-  readonly stopCameraMotion: () => void;
+  readonly stopCameraMotion: () => boolean;
   readonly runCameraMotion: (motion: CameraMotion) => void;
   readonly flightBase: () => Camera;
   readonly onMinimapCamera: (camera: Camera, commit: boolean) => void;

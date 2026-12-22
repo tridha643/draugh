@@ -42,7 +42,7 @@ interface UseCameraMotionOptions {
 
 interface CameraMotionController {
   readonly cancelCameraMotion: () => boolean;
-  readonly stopCameraMotion: () => void;
+  readonly stopCameraMotion: () => boolean;
   readonly runCameraMotion: (motion: CameraMotion) => void;
   readonly glideCamera: (rawTarget: Camera, omega?: number) => void;
   readonly flightBase: () => Camera;
@@ -66,10 +66,10 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
     return active;
   }, []);
 
-  const stopCameraMotion = useCallback(() => {
-    if (cancelCameraMotion()) {
-      applyCamera(cameraRef.current, false);
-    }
+  const stopCameraMotion = useCallback((): boolean => {
+    const wasMoving = cancelCameraMotion();
+    if (wasMoving) applyCamera(cameraRef.current, false);
+    return wasMoving;
   }, [applyCamera, cancelCameraMotion]);
   useEffect(() => () => { cancelCameraMotion(); }, [cancelCameraMotion]);
 

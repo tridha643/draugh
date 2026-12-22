@@ -24,6 +24,7 @@ afterEach(() => {
   host = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 interface HarnessResult {
@@ -92,6 +93,53 @@ function mountCameraController(): HarnessResult {
     getZVarWrites: () => zWrites,
   };
 }
+
+describe("useCameraController opening view", () => {
+  const board: Board = {
+    ...emptyBoard,
+    cards: [{ id: "a", kind: "html", title: "a", rev: 1, order: 0, frame: { x: 0, y: 0, w: 1000, h: 500, heightMode: "fixed" } }],
+  };
+
+  function mountResizable() {
+    let resized: (size: { width: number; height: number }) => void = () => undefined;
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: (entries: unknown[]) => void) {
+        resized = (contentRect) => callback([{ contentRect }]);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    });
+    const h = mountCameraController();
+    const resize = (width: number, height: number) => {
+      h.rootEl.getBoundingClientRect = () => new DOMRect(0, 0, width, height);
+      flushSync(() => resized({ width, height }));
+    };
+    return { ...h, resize };
+  }
+
+  it("refits when the first measured size was wrong", () => {
+    const h = mountResizable();
+    h.resize(402, 4_000_000);
+    flushSync(() => h.getController().restoreCamera(board));
+    expect(h.getController().cameraRef.current.y).toBeGreaterThan(1_000_000);
+    h.resize(402, 714);
+    const { y, z } = h.getController().cameraRef.current;
+    expect(z).toBeCloseTo((402 - 32) / 1000, 5);
+    expect(y).toBeGreaterThan(60);
+    expect(y + 500 * z).toBeLessThan(714 - 112);
+  });
+
+  it("keeps the view you moved to", () => {
+    const h = mountResizable();
+    h.resize(402, 714);
+    flushSync(() => h.getController().restoreCamera(board));
+    const moved = { x: 5, y: 6, z: 2 };
+    flushSync(() => h.getController().applyCamera(moved, true));
+    h.resize(714, 402);
+    expect(h.getController().cameraRef.current).toEqual(moved);
+  });
+});
 
 describe("useCameraController zoom DOM updates", () => {
   it("defers inherited --z writes across continuous pinch/wheel zoom and commits once on settle", () => {

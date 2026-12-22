@@ -2,10 +2,11 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { saveCamera } from "../engine/savedCamera";
 import { ToastStore } from "../engine/toasts";
+import { scrollStates } from "../primitives/liveCardFrames";
 import { savedCanvas } from "../testCanvas";
 
 interface WireCard {
@@ -307,7 +308,7 @@ it.each([
   ]).toEqual(after));
 });
 
-it("pinches with two touches and ignores a third finger lifting", () => {
+it("pinches with two touches, ignores a third finger lifting, then pans with the finger left down", () => {
   const canvas = find(".canvas");
   const world = find(".world");
   const before = world.getAttribute("style");
@@ -320,6 +321,85 @@ it("pinches with two touches and ignores a third finger lifting", () => {
   touch("pointerup", 3, 1000);
   expect(canvas.getAttribute("data-gesture")).toBe("pinch");
   touch("pointerup", 2, 1000);
-  expect(canvas.getAttribute("data-gesture")).toBeNull();
+  expect(canvas.getAttribute("data-gesture")).toBe("pan");
   expect(world.getAttribute("style")).not.toBe(before);
+  touch("pointerup", 1, 800);
+  expect(canvas.getAttribute("data-gesture")).toBeNull();
+});
+
+describe("one finger on the Board", () => {
+  const touch = (target: string, type: string, x: number, y: number) =>
+    flushSync(() => find(target).dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: y })));
+  const cardA = '.card[data-card-id="a"]';
+  const tap = (target: string, x: number, y: number) => {
+    touch(target, "pointerdown", x, y);
+    touch(".canvas", "pointermove", x + 3, y + 3);
+    touch(".canvas", "pointerup", x + 3, y + 3);
+  };
+  const worldTransform = () => (find(".world") as HTMLElement).style.transform;
+  const saved = () => window.dispatchEvent(new Event("pagehide"));
+
+  it("pans from an unselected card and leaves the card where it was", async () => {
+    const before = worldTransform();
+    touch(cardA, "pointerdown", 150, 150);
+    expect(find(".canvas").getAttribute("data-gesture")).toBe("pan");
+    touch(".canvas", "pointermove", 250, 260);
+    touch(".canvas", "pointerup", 250, 260);
+    await vi.waitFor(() => expect(worldTransform()).not.toBe(before));
+    saved();
+    expect(find(cardA).hasAttribute("data-selected")).toBe(false);
+    expect(serverX("a")).toBe(100);
+  });
+
+  it("follows only the finger that started the pan", async () => {
+    const other = (type: string, x: number) =>
+      flushSync(() => find(".canvas").dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 2, pointerType: "touch", clientX: x, clientY: 150 })));
+    touch(cardA, "pointerdown", 150, 150);
+    touch(".canvas", "pointermove", 180, 150);
+    await vi.waitFor(() => expect(worldTransform()).toContain("translate3d(30px"));
+    other("pointermove", 900);
+    await new Promise((painted) => requestAnimationFrame(painted));
+    expect(worldTransform()).toContain("translate3d(30px");
+    other("pointerup", 900);
+    expect(find(".canvas").getAttribute("data-gesture")).toBe("pan");
+    touch(".canvas", "pointerup", 180, 150);
+    expect(find(".canvas").getAttribute("data-gesture")).toBeNull();
+  });
+
+  it("selects on a tap, then drags the selected card", async () => {
+    const before = worldTransform();
+    tap(cardA, 150, 150);
+    expect(find(cardA).hasAttribute("data-selected")).toBe(true);
+    expect(worldTransform()).toBe(before);
+    touch(cardA, "pointerdown", 150, 150);
+    expect(find(".canvas").getAttribute("data-gesture")).toBe("move");
+    touch(".canvas", "pointermove", 190, 420);
+    await new Promise((painted) => requestAnimationFrame(painted));
+    touch(".canvas", "pointerup", 190, 420);
+    saved();
+    await vi.waitFor(() => expect(serverX("a")).not.toBe(100));
+  });
+
+  it.each(["select", "hand"])("opens a card on a double tap with the %s tool", async (tool) => {
+    if (tool === "hand") press("h");
+    tap(cardA, 150, 150);
+    expect(document.querySelector(".dive")).toBeNull();
+    tap(cardA, 150, 150);
+    await vi.waitFor(() => expect(document.querySelector(".dive")).not.toBeNull());
+  });
+});
+
+it("pans over an overflowing card until the card is selected", () => {
+  scrollStates.set("a", { top: 0, max: 400 });
+  const wheel = (timeStamp: number) => {
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 40, clientX: 150, clientY: 150 });
+    Object.defineProperty(event, "timeStamp", { value: timeStamp });
+    find('.card[data-card-id="a"]').dispatchEvent(event);
+  };
+  wheel(1000);
+  expect(scrollStates.get("a")?.top).toBe(0);
+  point('.card[data-card-id="a"]', "pointerdown", 150, 150);
+  point(".canvas", "pointerup", 150, 150);
+  wheel(2000);
+  expect(scrollStates.get("a")?.top).toBe(40);
 });

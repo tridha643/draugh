@@ -1,5 +1,5 @@
-import { useCallback, useRef } from "react";
-import { fitBounds, screenToWorld, type Camera, type Viewport, type ViewportInsets } from "../engine/camera";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { fitBounds, PHONE_FIT_PADDING, phoneInsets, screenToWorld, type Camera, type Viewport, type ViewportInsets } from "../engine/camera";
 import { loadSavedCamera } from "../engine/savedCamera";
 import { normalizeRect } from "../engine/planeGeometry";
 import { DRAWER_MAX_PX } from "../engine/workspace";
@@ -51,10 +51,14 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
     glideCamera,
     getPresentBoard,
   } = options;
+  const phone = phoneInsets(viewport);
+  const phonePaddingRef = useRef<number | undefined>(undefined);
+  phonePaddingRef.current = phone ? PHONE_FIT_PADDING : undefined;
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
     left: sidebarOpen && viewport.w > DRAWER_MAX_PX ? SIDEBAR_INSET_PX : 0,
     right: (activityOpen || timelineOpen) && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
+    ...phone,
   };
 
   const snapToBounds = useCallback(
@@ -62,7 +66,7 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
       const rect = rootRectRef.current;
       if (rect.width <= 0 || rect.height <= 0) return;
       applyCamera(
-        fitBounds(bounds, { w: rect.width, h: rect.height }, pad, 1, chromeInsetsRef.current),
+        fitBounds(bounds, { w: rect.width, h: rect.height }, phonePaddingRef.current ?? pad, 1, chromeInsetsRef.current),
         true,
       );
     },
@@ -74,7 +78,7 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
       const rect = rootRectRef.current;
       if (rect.width <= 0 || rect.height <= 0) return;
       glideCamera(
-        fitBounds(bounds, { w: rect.width, h: rect.height }, pad, 1, chromeInsetsRef.current),
+        fitBounds(bounds, { w: rect.width, h: rect.height }, phonePaddingRef.current ?? pad, 1, chromeInsetsRef.current),
         omega,
       );
     },
@@ -89,15 +93,23 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
     [snapToBounds],
   );
 
+  const autoFitRef = useRef<{ readonly board: Board; readonly camera: Camera } | null>(null);
   const restoreCamera = useCallback(
     (board: Board) => {
+      cameraRestoredRef.current = false;
       const saved = loadSavedCamera(boardId);
       if (saved) applyCamera(saved, true);
       else fitTo(board);
+      autoFitRef.current = saved ? null : { board, camera: cameraRef.current };
       cameraRestoredRef.current = true;
     },
     [applyCamera, boardId, fitTo],
   );
+  // why: WebKit can report a wrong size until its first layout, and a phone rotates. Refit until the camera moves.
+  useLayoutEffect(() => {
+    const autoFit = autoFitRef.current;
+    if (autoFit && autoFit.camera === cameraRef.current) restoreCamera(autoFit.board);
+  }, [viewport, restoreCamera]);
 
   const viewportWorld = useCallback((): Bounds => {
     const rect = rootRectRef.current;

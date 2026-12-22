@@ -24,6 +24,7 @@ export interface GestureRuntime
   readonly flushMoveRef: React.RefObject<() => void>;
   readonly gestureFrame: FrameBatch;
   readonly touchesRef: React.RefObject<Map<number, Point>>;
+  readonly touchStartRef: React.RefObject<Point>;
   readonly isDoubleTap: (id: string) => boolean;
   readonly capturePointer: (pointerId: number) => void;
   readonly beginGesture: (gesture: Gesture | null) => void;

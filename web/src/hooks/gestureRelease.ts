@@ -9,11 +9,13 @@ import { commitEraseGesture } from "./gestureErase";
 import { commitFrameDrawGesture, commitFrameMoveGesture } from "./gestureFrames";
 import { commitMoveGesture } from "./gestureMove";
 import { commitRigGesture } from "./gestureRig";
-import type { Gesture, GestureOf } from "./gestureTypes";
+import { startSelectGesture } from "./gestureStart";
+import { cardIdAt, isOtherFinger, tappedCardId } from "./gestureTouch";
+import type { Gesture, GestureOf, TouchPress } from "./gestureTypes";
 import type { MoveSession } from "./moveSession";
 import { commitNoteMoveGesture, commitNoteResize } from "./gestureNotes";
 import { gestureContext, pointerWorld, type GestureRuntime } from "./gestureRuntime";
-import { finishPan } from "./gesturePanPinch";
+import { finishPan, startPan } from "./gesturePanPinch";
 import { flushGestureMove } from "./gestureTrack";
 
 type GestureFinishers = {
@@ -30,6 +32,21 @@ function endMoveDom(run: GestureRuntime, session: MoveSession | null): void {
   run.journal.rewind();
   activeInkRef.current?.setPreviewShapes(null);
   if (session?.carryRig) rigRef.current?.setDragOffset(0, 0, false);
+}
+
+function openOnDoubleTap(run: GestureRuntime, cardId: string | undefined): void {
+  if (cardId !== undefined && run.isDoubleTap(cardId)) run.openCard(cardId);
+}
+
+function finishTap(
+  run: GestureRuntime,
+  press: TouchPress,
+  event: ReactPointerEvent<HTMLDivElement>,
+  notify: (text: string) => void,
+): void {
+  if (run.tool !== "select") return openOnDoubleTap(run, cardIdAt(press.event.target));
+  startSelectGesture(gestureContext(run), press.event, press.world);
+  releasePointer(run, event, notify);
 }
 
 function finishMove(
@@ -56,6 +73,7 @@ function finishMove(
     return;
   }
   commitMoveGesture(gestureContext(run), gesture);
+  openOnDoubleTap(run, tappedCardId(gesture, event.pointerType));
 }
 
 function finishRig(run: GestureRuntime, gesture: GestureOf["rig"]): void {
@@ -73,9 +91,11 @@ function finishRig(run: GestureRuntime, gesture: GestureOf["rig"]): void {
 }
 
 const gestureFinishers: GestureFinishers = {
-  pinch: (run) => {
+  pinch: (run, _gesture, event) => {
     run.panFrame.cancel();
-    run.applyCamera(run.cameraRef.current, true);
+    const [remaining] = run.touchesRef.current.values();
+    run.applyCamera(run.cameraRef.current, remaining ? "hold" : true);
+    if (remaining) startPan(run, event, remaining);
   },
   "frame-move": (run, gesture) => {
     endMoveDom(run, gesture.session);
@@ -103,7 +123,8 @@ const gestureFinishers: GestureFinishers = {
     const next = gesture.patch && patchEdge(run.state.present(), gesture.id, gesture.patch);
     if (next) run.selectionState.commitEdge(next, gesture.id);
   },
-  pan: finishPan,
+  pan: (run, gesture, event, notify) =>
+    gesture.tapUntilMoved ? finishTap(run, gesture.tapUntilMoved, event, notify) : finishPan(run, gesture, event),
   move: finishMove,
   rig: finishRig,
   erase: (run, gesture) => {
@@ -131,9 +152,10 @@ export function releasePointer(
   notify: (text: string) => void,
 ): void {
   const { gestureRef, touchesRef, pendingMoveRef, gestureFrame, capturedPointerRef, beginGesture } = run;
-  touchesRef.current.delete(event.pointerId);
   const gesture = gestureRef.current;
-  if (!gesture) return;
+  const ignored = gesture !== null && isOtherFinger(gesture, event, touchesRef.current);
+  touchesRef.current.delete(event.pointerId);
+  if (!gesture || ignored) return;
   if (gesture.kind === "pinch" && !gesture.ids.includes(event.pointerId)) return;
   if (pendingMoveRef.current) flushGestureMove(run);
   gestureFrame.cancel();

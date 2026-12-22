@@ -175,6 +175,7 @@ export function App({
     diveId,
     textDraft,
     state,
+    targets,
     revealCardId,
     onCardRevealed,
   });
@@ -229,6 +230,7 @@ export function App({
     afterCreate,
     startNote: noteActions.startNote,
     connectCards: cardInsertions.connectCards,
+    openCard: setDiveId,
   });
 
   useKeyboardShortcuts({
@@ -354,6 +356,7 @@ export function App({
         orderedCards={orderedCards}
         onTool={setToolFromPointer}
         onFocusCard={focusCard}
+        onExpandCard={setDiveId}
         onUndo={onUndoBtn}
         onRedo={onRedoBtn}
         onNavigateDive={onNavigateDive}

@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Board } from "../types";
-import { bottomRowStacks, connectionNotice, isBoardEmpty, originTowardTrigger, stageCramped } from "./chrome";
+import { bottomRowStacks, connectionNotice, isBoardEmpty, originTowardTrigger, phoneRowStacks, stageCramped } from "./chrome";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
+
+describe("phoneRowStacks", () => {
+  it("keeps both toolbars on one row until they no longer fit side by side", () => {
+    expect(phoneRowStacks(402, 210, 120)).toBe(false);
+    expect(phoneRowStacks(358, 210, 120)).toBe(false);
+    expect(phoneRowStacks(357, 210, 120)).toBe(true);
+  });
+});
 
 describe("bottomRowStacks", () => {
   it("keeps one row while the centered dock clears both side controls", () => {

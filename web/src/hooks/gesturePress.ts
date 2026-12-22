@@ -13,6 +13,7 @@ import { ERASE_PX } from "./pointerThresholds";
 import { visibleInk } from "./visibleInk";
 import { gestureContext, type GestureRuntime } from "./gestureRuntime";
 import { startPan, startPinch } from "./gesturePanPinch";
+import { touchGrabsSelection } from "./gestureTouch";
 
 function drawnInk(run: GestureRuntime, sourceBoard: Board): InkShape[] {
   const { anchorLayoutsRef } = run.sectionAnchors;
@@ -29,6 +30,19 @@ function drawnInk(run: GestureRuntime, sourceBoard: Board): InkShape[] {
 
 const pansOnPress = (run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): boolean =>
   event.button === 1 || event.button === 2 || run.spaceHeld || run.tool === "hand";
+
+const pansBoard = (run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, world: Point): boolean =>
+  pansOnPress(run, event) ||
+  (event.pointerType === "touch" && run.tool === "select" && !touchGrabsSelection(gestureContext(run), event.target, world, run.viewport.w));
+
+function startsPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point): boolean {
+  if (event.pointerType !== "touch") return false;
+  run.touchStartRef.current = screen;
+  run.touchesRef.current.set(event.pointerId, screen);
+  if (run.touchesRef.current.size === 1) return false;
+  startPinch(run, event);
+  return true;
+}
 
 function startTextDraft(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, world: Point): void {
   event.preventDefault();
@@ -91,22 +105,16 @@ function startToolGesture(
 }
 
 export function pressCanvas(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): void {
-  const { diveId, tool, touchesRef, capturePointer, cameraRef, stopCameraMotion, localPoint } = run;
+  const { diveId, tool, capturePointer, cameraRef, stopCameraMotion, localPoint } = run;
   const { selectedNotes, setSelectedNotes } = run.selectionState;
   if (diveId) return;
-  stopCameraMotion();
+  const caughtFling = stopCameraMotion();
   const screen = localPoint(event);
-  if (event.pointerType === "touch") {
-    touchesRef.current.set(event.pointerId, screen);
-    if (touchesRef.current.size > 1) {
-      startPinch(run, event);
-      return;
-    }
-  }
+  if (startsPinch(run, event, screen)) return;
   if (selectedNotes.size > 0 && !event.shiftKey) setSelectedNotes(NO_NOTES);
   const world = screenToWorld(cameraRef.current, screen);
-  const isPanning = pansOnPress(run, event);
+  const isPanning = pansBoard(run, event, world);
   if (isPanning || tool !== "text") capturePointer(event.pointerId);
-  if (isPanning) startPan(run, event, screen);
+  if (isPanning) startPan(run, event, screen, caughtFling ? undefined : world);
   else startToolGesture(run, event, world, screen);
 }

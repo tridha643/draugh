@@ -3,8 +3,15 @@ import type { Board, ConnectionStatus } from "../types";
 const HUD_EDGE_PX = 16;
 const HUD_GAP_PX = 8;
 
-export function bottomRowStacks(viewportW: number, dockW: number, leftW: number, rightW: number): boolean {
-  return (viewportW - dockW) / 2 < HUD_EDGE_PX + Math.max(leftW, rightW) + HUD_GAP_PX;
+export function bottomRowStacks(viewportW: number, dockW: number, leftW: number, rightW: number, edgePx = HUD_EDGE_PX): boolean {
+  return (viewportW - dockW) / 2 < edgePx + Math.max(leftW, rightW) + HUD_GAP_PX;
+}
+
+export const PHONE_ROW_QUERY = "(hover: none) and (max-width: 640px)";
+const PHONE_EDGE_PX = 10;
+
+export function phoneRowStacks(viewportW: number, dockW: number, viewControlsW: number): boolean {
+  return viewportW < 2 * PHONE_EDGE_PX + HUD_GAP_PX + dockW + viewControlsW;
 }
 
 const CSS_STAGE_LEFT_PX = 8;

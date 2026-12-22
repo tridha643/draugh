@@ -13,6 +13,7 @@ import type { Gesture, PendingMove, GestureOf } from "./gestureTypes";
 import { applyNoteMoveFrame, applyNoteResizeFrame } from "./gestureNotes";
 import { gestureContext, type GestureRuntime } from "./gestureRuntime";
 import { movePan, movePinch } from "./gesturePanPinch";
+import { isOtherFinger, isTouchWobble } from "./gestureTouch";
 import { updateIdleHover } from "./idleHover";
 
 type GestureFrames = {
@@ -96,7 +97,9 @@ export function trackPointer(run: GestureRuntime, event: ReactPointerEvent<HTMLD
     touchesRef.current.set(event.pointerId, screen);
   }
   if (gesture.kind === "pinch") return movePinch(run, gesture);
+  if (isOtherFinger(gesture, event, touchesRef.current)) return;
   if (gesture.kind === "pan") return movePan(run, gesture, event, screen);
+  if (isTouchWobble(gesture, event.pointerType, screen, run.touchStartRef.current)) return;
   if (gesture.kind === "laser") {
     run.laserRef.current?.push(screen.x, screen.y);
     return;

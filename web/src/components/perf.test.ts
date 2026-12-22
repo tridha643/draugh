@@ -40,6 +40,19 @@ it("hydrates visible cards in batches before overscan and retains only live fram
   expect(nextHydrationBatch(cards.slice(15), new Set(), view, new Set()).ids.size).toBe(5);
 });
 
+it("warms distant cards a few at a time, up to 60 live frames", () => {
+  const view = { x: 0, y: 0, w: 100, h: 100 };
+  const cards: Card[] = Array.from({ length: 80 }, (_, i) => ({
+    id: String(i), kind: "html", title: "", rev: 1, order: i,
+    frame: { x: i === 5 ? 10 : 5000, y: 10, w: 10, h: 10, heightMode: "auto" },
+  }));
+  const first = nextHydrationBatch(cards, new Set(), view, new Set(), 2, true);
+  expect([...first.ids]).toEqual(["5", "0"]);
+  let batch = first;
+  while (batch.more) batch = nextHydrationBatch(cards, batch.ids, view, new Set(), 2, true);
+  expect(batch.ids.size).toBe(60);
+});
+
 describe("frontend render isolation invariants", () => {
   it("unchanged memoized cards and marks perform 0 re-renders on live refresh/rebase", async () => {
     vi.stubGlobal("EventSource", undefined);
