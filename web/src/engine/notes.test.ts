@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Board, Mark, MarkTone } from "../types";
+import type { Board, Mark } from "../types";
+import type { MarkTone } from "../../../src/domain/board-values";
 import {
   adoptServerMark,
   agentBadge,

@@ -18,13 +18,13 @@ import {
   type MarkRecord,
   type MarkTarget,
   type MarkTargetRef,
-  type Point,
 } from "../domain/board.ts";
-import type { Bounds } from "../domain/canvas.ts";
+import type { Point, Bounds } from "../domain/geo.ts";
 import { markDigest } from "../domain/events.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
-import { NOTE_BOX, placeBeside, placementObstacles, refBounds } from "../domain/placement.ts";
+import { placeBeside, placementObstacles, refBounds } from "../domain/placement.ts";
+import { NOTE_BOX } from "../domain/board-values.ts";
 import { decodeIndexCursor, encodeIndexCursor } from "../domain/projection.ts";
 import { markSummaryView, type MarkSummaryView, type SubmitFeedbackView } from "../domain/views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";

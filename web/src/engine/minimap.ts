@@ -1,5 +1,6 @@
 import { isLineShape, lineVertices } from "./rigging";
-import type { Bounds, InkShape, Point } from "../types";
+import type { InkShape } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { screenToWorld, type Camera, type Viewport } from "./camera";
 
 export const MINIMAP_SIZE: Viewport = { w: 164, h: 104 };

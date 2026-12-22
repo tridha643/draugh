@@ -9,7 +9,8 @@ import {
   SNAP_RADIUS_PX,
   snapTargets,
 } from "../engine/snap";
-import type { InkShape, Point } from "../types";
+import type { InkShape } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import {
   EDGE_HIT_PX,
   FRAME_EDGE_HIT_PX,

@@ -1,14 +1,8 @@
 import { Option, Predicate, Schema } from "effect";
 import { CardId } from "./board.ts";
 import { decodeIndexCursor, encodeIndexCursor } from "./projection.ts";
+import { MAX_TRACE_STEPS, TRACE_ASSET_URL_RE, TRACE_STEP_KINDS, TRACE_STEP_STATUSES } from "./trace-format.ts";
 
-/** `prompt` is the human's turn; `message`, `reasoning`, and `tool` are the agent's replies, thinking, and tool calls. */
-export const TRACE_STEP_KINDS = ["prompt", "message", "reasoning", "tool"] as const;
-/** A tool call is `running` until its result arrives as `ok` or `error`. */
-export const TRACE_STEP_STATUSES = ["ok", "error", "running"] as const;
-
-/** Most trace steps one board keeps; older steps roll off (`POST /v1/trace`). */
-export const MAX_TRACE_STEPS = 2000;
 export const MAX_TRACE_TITLE_CHARS = 240;
 export const MAX_TRACE_DETAIL_CHARS = 4000;
 const MAX_TRACE_TOOL_CHARS = 80;
@@ -38,8 +32,6 @@ export const TraceStep = Schema.Struct({
 });
 export type TraceStep = typeof TraceStep.Type;
 
-const TRACE_ASSET_URL_RE = /^(?:https:\/\/\S+|\/a\/[A-Za-z0-9][A-Za-z0-9_.-]{0,136})$/;
-/** Full trace file to download: an `https://` URL or an uploaded `/a/<id>` asset. */
 const TraceAssetUrl = Schema.String.pipe(Schema.check(Schema.isPattern(TRACE_ASSET_URL_RE)));
 
 /**

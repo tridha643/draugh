@@ -23,9 +23,9 @@ import {
   type MarkTone,
   type NoteSize,
   type Palette,
-  type Point,
 } from "./board.ts";
-import { enclosingFrames, frameContents, shapeBounds, type Bounds } from "./canvas.ts";
+import type { Point, Bounds } from "./geo.ts";
+import { enclosingFrames, frameContents, shapeBounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 import type { Side } from "./placement.ts";

@@ -32,7 +32,9 @@ import {
 } from "../engine/notes";
 import { noteTargetAt } from "../engine/noteTargets";
 import { isLineShape } from "../engine/rigging";
-import type { Board, Bounds, Mark, MarkTone, Point } from "../types";
+import type { Board, Mark } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
+import type { MarkTone } from "../../../src/domain/board-values";
 import type { useBoardState } from "../useBoardState";
 import {
   newId,

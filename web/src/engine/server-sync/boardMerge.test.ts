@@ -22,10 +22,10 @@ import {
   cardPngUrl,
   cardRawUrl,
   DeskClient,
-  isCommitSha,
   oldestFirst,
   sandboxUrl,
 } from "./deskClient";
+import { isCommitSha } from "../../../../src/domain/identifiers";
 import { parseStreamMessage } from "./deskEvents";
 import {
   edgeWire,

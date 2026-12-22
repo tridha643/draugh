@@ -1,5 +1,6 @@
+import { LINE_ROUTINGS, type LineRouting } from "../../../src/domain/board-values";
 import { STROKE_STYLES } from "../../../src/domain/geo";
-import type { ArrowStyle, Edge, InkShape, LineRouting } from "../types";
+import type { ArrowStyle, Edge, InkShape } from "../types";
 import { isLineShape, setLineRouting } from "./rigging";
 
 /** The user's last-picked arrow style and routing; unset fields keep each kind's own default. */
@@ -10,8 +11,6 @@ export interface ArrowPrefs {
 
 export const ARROW_PREFS_KEY = "desk.arrow.prefs";
 
-const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
-
 /** Parses stored prefs, dropping anything unrecognized. */
 export function parseArrowPrefs(raw: string | null): ArrowPrefs {
   try {
@@ -20,7 +19,7 @@ export function parseArrowPrefs(raw: string | null): ArrowPrefs {
     const o = v as Record<string, unknown>;
     return {
       ...(STROKE_STYLES.includes(o.style as ArrowStyle) ? { style: o.style as ArrowStyle } : {}),
-      ...(ROUTINGS.includes(o.routing as LineRouting) ? { routing: o.routing as LineRouting } : {}),
+      ...(LINE_ROUTINGS.includes(o.routing as LineRouting) ? { routing: o.routing as LineRouting } : {}),
     };
   } catch {
     return {};

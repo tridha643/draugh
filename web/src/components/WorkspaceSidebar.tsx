@@ -1,8 +1,8 @@
 import { AccountButton } from "./LoginGate";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import { DEFAULT_BOARD_ID } from "../engine/server-sync/deskClient";
+import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
-import { DEFAULT_PROJECT_ID, isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
+import { isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
 import { usePresence, useSwipeDismiss } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
@@ -295,7 +295,7 @@ function BoardRow({
       </li>
     );
   }
-  const canDelete = board.id !== DEFAULT_BOARD_ID;
+  const canDelete = board.id !== DEFAULT_BOARD_SLUG;
   return (
     <li
       className="ws-board"
@@ -446,7 +446,7 @@ function ProjectHeader({
         <ActionMenu
           label={`Actions for ${project.name}`}
           onRename={() => setEditing({ kind: "rename-project", id: project.id })}
-          onDelete={project.id !== DEFAULT_PROJECT_ID ? () => onDeleteProject(project.id) : undefined}
+          onDelete={project.id !== DEFAULT_PROJECT_SLUG ? () => onDeleteProject(project.id) : undefined}
           onClose={closeMenu}
         />
       )}
@@ -569,12 +569,12 @@ function ProjectSection({
 
 /** Moves an empty Default project below projects with active boards so real workspaces lead the rail. */
 function orderedGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[] {
-  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_ID && g.active.length > 0);
+  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_SLUG && g.active.length > 0);
   if (!hasNonDefaultActive) return groups;
   const primary: ProjectGroup[] = [];
   const trailing: ProjectGroup[] = [];
   for (const g of groups) {
-    if (g.project.id === DEFAULT_PROJECT_ID && g.active.length === 0) trailing.push(g);
+    if (g.project.id === DEFAULT_PROJECT_SLUG && g.active.length === 0) trailing.push(g);
     else primary.push(g);
   }
   return [...primary, ...trailing];
@@ -643,7 +643,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     return () => window.removeEventListener("pointerdown", dismiss, true);
   }, [openMenu, open]);
 
-  const activeProjectId = groups.find((g) => [...g.active, ...g.settled].some((b) => b.id === activeBoardId))?.project.id ?? DEFAULT_PROJECT_ID;
+  const activeProjectId = groups.find((g) => [...g.active, ...g.settled].some((b) => b.id === activeBoardId))?.project.id ?? DEFAULT_PROJECT_SLUG;
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent): void => {
       if (!isNewBoardKey(e) || isEditableTarget(e.target)) return;
@@ -660,7 +660,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
 
   const showProjectTag = groups.length > 1;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
-  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_ID && g.active.length > 0);
+  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_SLUG && g.active.length > 0);
   const railShown = usePresence(open);
   const railRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -823,7 +823,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
               key={group.project.id}
               {...props}
               group={group}
-              defaultCollapsed={group.project.id === DEFAULT_PROJECT_ID && group.active.length === 0 && hasNonDefaultActive}
+              defaultCollapsed={group.project.id === DEFAULT_PROJECT_SLUG && group.active.length === 0 && hasNonDefaultActive}
               filtering={filtering}
               editing={editing}
               setEditing={setEditing}

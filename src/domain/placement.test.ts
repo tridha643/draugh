@@ -4,7 +4,6 @@ import type { AgentPrimitive, CanvasShape } from "./board.ts";
 import {
   autoCardOrigin,
   grownBounds,
-  NOTE_BOX,
   OPPOSITE_SIDE,
   placeBeside,
   placementObstacles,
@@ -12,6 +11,7 @@ import {
   SIDE_PORT,
   unionBounds,
 } from "./placement.ts";
+import { NOTE_BOX } from "./board-values.ts";
 
 const primitive: AgentPrimitive = {
   id: "p1",

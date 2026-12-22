@@ -1,4 +1,5 @@
-import type { Bounds, CanvasFrame, Card, Edge } from "../types";
+import type { CanvasFrame, Card, Edge } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 
 export interface OrderedCard {
   readonly card: Card;

@@ -4,7 +4,8 @@ import { cardRawUrl } from "../engine/server-sync/deskClient";
 import { parseImageContent } from "../engine/server-sync/cardContent";
 import { isSafeMediaUrl } from "../engine/bridge";
 import { containBox } from "../engine/diveInk";
-import type { Bounds, Card, ImageContent } from "../types";
+import type { Card, ImageContent } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 
 /** An image card's `{ url, alt, caption? }`: inline when the board carries it, else hydrated from /v1/cards/:id. */
 export function useImageContent(card: Card): ImageContent | undefined {

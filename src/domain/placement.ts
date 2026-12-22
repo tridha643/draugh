@@ -1,5 +1,7 @@
-import type { BoardState, CanvasShape, CardRecord, MarkRecord, MarkTargetRef, SnapAnchor } from "./board.ts";
-import { pointsBounds, shapeBounds, type Bounds, type Size } from "./canvas.ts";
+import type { BoardState, CanvasShape, CardRecord, MarkRecord, MarkTargetRef } from "./board.ts";
+import { NOTE_BOX, type SnapAnchor } from "./board-values.ts";
+import { pointsBounds, shapeBounds } from "./canvas.ts";
+import type { Bounds, Size } from "./geo.ts";
 import { edgeTargetId } from "./mark-targets.ts";
 
 /**
@@ -8,9 +10,6 @@ import { edgeTargetId } from "./mark-targets.ts";
  */
 export const SIDES = ["top", "right", "bottom", "left"] as const;
 export type Side = (typeof SIDES)[number];
-
-/** Default sticky-note footprint (`web/src/engine/notes.ts` `NOTE_W` x `NOTE_H`). */
-export const NOTE_BOX = { w: 208, h: 72 } as const;
 
 /** Gap between a target and what is placed beside it; each blocked attempt pushes one more gap outward. */
 const PLACEMENT_GAP = 64;

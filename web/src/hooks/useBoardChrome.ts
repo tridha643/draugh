@@ -24,7 +24,8 @@ import type { CommandAction, CommandContext } from "../engine/commands";
 import type { OverflowAction } from "../engine/dockPins";
 import type { ToastStore } from "../engine/toasts";
 import { queryCardEl } from "./gestureDom";
-import { PALETTES, type Tool } from "../types";
+import { type Tool } from "../types";
+import { PALETTES } from "../../../src/domain/board-values";
 import type { useBoardState } from "../useBoardState";
 import {
   CONNECTION_GRACE_MS,

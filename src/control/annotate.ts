@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { AnnotateRequest, AnnotationTarget, CanvasFrameInput, CanvasShapeInput, Caller } from "../domain/api.ts";
-import { freshId, textExtent, type Bounds, type Size } from "../domain/canvas.ts";
+import { freshId, textExtent } from "../domain/canvas.ts";
+import type { Bounds, Size } from "../domain/geo.ts";
 import {
   grownBounds,
   OPPOSITE_SIDE,

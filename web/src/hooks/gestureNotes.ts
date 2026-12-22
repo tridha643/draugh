@@ -21,7 +21,8 @@ import {
 } from "../engine/notes";
 import { isClosedShape, rotatedShapeBounds } from "../engine/rigging";
 import { autoGrow } from "../primitives/MarkNote";
-import type { Board, Bounds, Point } from "../types";
+import type { Board } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { DRAG_SLOP_PX } from "./canvasHelpers";
 import { queryLeaderEl, queryNoteEl } from "./gestureDom";
 import type { Gesture } from "./gestureTypes";

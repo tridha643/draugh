@@ -1,17 +1,15 @@
-import type { Outline } from "../../../src/domain/geo";
+import type { Outline, Bounds, Point } from "../../../src/domain/geo";
 import { geoPoints } from "./geo";
 import { growLabel, TEXT_ADVANCE } from "../../../src/domain/text-fonts";
 import type {
   ArrowStyle,
-  Bounds,
   FillStyle,
   InkPoint,
-  LineRouting,
   LineStyle,
-  Point,
   RoughKind,
   TextStyle,
 } from "../types";
+import type { LineRouting } from "../../../src/domain/board-values";
 import { waypointBounds } from "../../../src/domain/spline";
 import { cubicPath, markerPath, pathMidpoint, pathPoint, sampleCubic } from "./linePath";
 

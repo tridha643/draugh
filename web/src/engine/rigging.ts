@@ -1,4 +1,4 @@
-import type { Bounds, Point } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import {
   boundsCenter,
   clampTextSize,

@@ -40,7 +40,8 @@ import { normalizeRect } from "../engine/interaction";
 import { createLiveZoom, type LiveZoom } from "../engine/liveZoom";
 import { DRAWER_MAX_PX } from "../engine/workspace";
 import { cardScrollState, LOD_ZOOM, scrollCard } from "../primitives/ArtifactCard";
-import type { Board, Bounds, Point } from "../types";
+import type { Board } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import {
   ACTIVITY_INSET_PX,
   ANIMATION_FRAMES,

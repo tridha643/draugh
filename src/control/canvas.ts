@@ -14,7 +14,8 @@ import { agentColorOf, type AgentPrimitive, type BoardSummary, type CardId } fro
 import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
-import { connectorWarnings, followBindings, boundsTouch, type Bounds } from "../domain/canvas.ts";
+import { connectorWarnings, followBindings, boundsTouch } from "../domain/canvas.ts";
+import type { Bounds } from "../domain/geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import {
   annotationsView,

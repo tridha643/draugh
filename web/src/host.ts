@@ -1,6 +1,6 @@
 // Host seam for the embeddable engine. The self-hosted page runs on the default host (History API routing,
 // same-origin API); `mountViewer` swaps in a host from T3 Code, an IDE webview, or a hosted cloud shell.
-import type { Palette } from "./types";
+import type { Palette } from "../../src/domain/board-values";
 
 /** What the engine renders: one board, or `null` for "whatever the engine picks" (last open, then `main`). */
 export interface Route {

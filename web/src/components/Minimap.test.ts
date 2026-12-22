@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { unionBounds, type Camera } from "../engine/camera";
 import { minimapPointToCamera, minimapTransform, minimapWorld, viewportWorldRect, worldToMinimap } from "../engine/minimap";
 import { targetLookup } from "../engine/notes";
-import type { Card, Point } from "../types";
+import type { Card } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import { Minimap, type MinimapHandle } from "./Minimap";
 
 const roots: Array<{ root: Root; el: HTMLElement }> = [];

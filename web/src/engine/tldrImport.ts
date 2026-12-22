@@ -1,14 +1,13 @@
 import { MAX_BODY_BYTES, MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../../../src/domain/limits";
 import {
-  SNAP_ANCHORS,
   type Board,
-  type Bounds,
   type CanvasFrame,
   type InkPoint,
   type InkShape,
-  type Point,
   type RichTextRun,
 } from "../types";
+import { SNAP_ANCHORS } from "../../../src/domain/board-values";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk, seedOf } from "./agentCanvas";
 import { unionBounds } from "./camera";
 import { isObj, type Loose } from "./loose";
