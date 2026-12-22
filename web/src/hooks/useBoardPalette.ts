@@ -15,7 +15,6 @@ function storedPalette(): Palette {
   }
 }
 
-/** The color palette on screen: applied to the page and live cards, and remembered in this browser. */
 export function useBoardPalette(client: DeskClient, workspacePalette?: Palette | null, onPaletteChange?: (palette: Palette) => void) {
   const [palette, setPalette] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const onChangeRef = useRef(onPaletteChange);
@@ -30,18 +29,14 @@ export function useBoardPalette(client: DeskClient, workspacePalette?: Palette |
     postPalette(palette);
     try {
       localStorage.setItem(PALETTE_KEY, palette);
-    } catch {
-      /* private mode: palette just won't persist */
-    }
+    } catch {}
   }, [palette]);
 
-  /** The server changed the palette: show it and tell the workspace. */
   const adoptServerPalette = useCallback((next: Palette) => {
     setPalette(next);
     onChangeRef.current?.(next);
   }, []);
 
-  /** The human picked a palette: also save it to the server. */
   const choosePalette = useCallback((next: Palette) => {
     adoptServerPalette(next);
     void client.setPalette(next);

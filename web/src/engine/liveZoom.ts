@@ -1,11 +1,5 @@
-/**
- * The camera zoom as it is painted this frame, ahead of the React `camera` state that only commits once the camera
- * settles. Screen-constant chrome (rigging handles, hairlines, snap guides) subscribes so it stays the same size on
- * screen through a pinch or wheel zoom instead of scaling with the world and popping back on settle.
- */
 export interface LiveZoom {
   readonly get: () => number;
-  /** Publish the painted zoom; listeners run only when it changed. */
   readonly set: (z: number) => void;
   readonly subscribe: (listener: () => void) => () => void;
 }

@@ -3,7 +3,6 @@ import { apiBase } from "../host";
 import { authRequest, type Identity } from "./accountApi";
 import "./account.css";
 
-// The gate loads with every Board. The panels load only when someone opens Account.
 const AccountPanel = lazy(() => import("./Account").then((m) => ({ default: m.AccountPanel })));
 const OAuthReview = lazy(() => import("./Account").then((m) => ({ default: m.OAuthReview })));
 const loading = <p role="status">Loading…</p>;

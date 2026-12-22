@@ -12,7 +12,7 @@ import { prefersReducedMotion } from "../components/motion";
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
-import { MIN_FLING_SPEED, panBy, pinchCamera, screenToWorld } from "../engine/camera";
+import { MIN_FLING_PX_PER_S, panBy, pinchCamera, screenToWorld } from "../engine/camera";
 import { createFrameBatch } from "../engine/frameBatch";
 import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal, penRest, type PenRest } from "../engine/gesture";
@@ -158,6 +158,8 @@ export interface CanvasGesturesController {
   readonly onTextDone: (raw: string | null) => void;
 }
 
+const keepFreehandInk = (): void => {};
+
 export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGesturesController {
   const {
     state,
@@ -205,7 +207,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
   const [journal] = useState(createDomJournal);
   const shortcutRef = useRef<HTMLLabelElement>(null);
 
-  // Pointer capture hides the real target. Cache the fixed shortcut box for the drag.
+  // why: pointer capture hides the element under the pointer, so a drag tests this box instead of `event.target`.
   const shortcutBox = useRef<DOMRect | null>(null);
   const overShortcut = (event: ReactPointerEvent): boolean => {
     const box = shortcutBox.current;
@@ -344,8 +346,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     resolveAndPatchAnchor,
   });
 
-  // ── rig handle & pinch start ──────────────────────────────────────────────
-
   const rigHandleDown = (handle: RigHandle, event: ReactPointerEvent<SVGGElement>): void => {
     if (event.button !== 0 || tool !== "select" || spaceHeld) return;
     event.stopPropagation();
@@ -403,9 +403,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     return true;
   };
 
-  // ── pointer lifecycle ─────────────────────────────────────────────────────
-
-  /** Middle or right button, a held Space or the hand tool pans instead of using the tool. */
   const pansOnPress = (event: ReactPointerEvent<HTMLDivElement>): boolean =>
     event.button === 1 || event.button === 2 || spaceHeld || tool === "hand";
 
@@ -442,7 +439,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     beginGesture({ kind: "lasso", points: [world] });
   };
 
-  /** Starts the active tool once panning is ruled out; the drawing tools fall through to a stroke or shape. */
   const startToolGesture = (event: ReactPointerEvent<HTMLDivElement>, world: Point, screen: Point): void => {
     switch (tool) {
       case "select":
@@ -531,7 +527,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     holdTimer.current = setTimeout(() => {
       holdTimer.current = null;
       void import("../engine/shapeRecognizer").then(({ recognizeShape }) => {
-        // Moving, releasing, cancelling or switching gestures invalidates a pending import.
         if (restRef.current !== rest) return;
         const recognized = recognizeShape(gesture.points.slice(0, rest.samples));
         if (!recognized) return;
@@ -539,7 +534,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         if (!isShapeBigEnough(shape, cameraRef.current.z)) return;
         gesture.snapped = shape;
         activeInkRef.current?.setDraft(shape);
-      }, () => { /* Keep freehand ink if the optional recognizer can't load. */ });
+      }, keepFreehandInk);
     }, 500);
   };
 
@@ -708,12 +703,11 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     abortGesture();
   };
 
-  /** A pan that was still moving when released coasts on, unless the user prefers reduced motion. */
   const finishPan = (gesture: GestureOf["pan"], event: ReactPointerEvent<HTMLDivElement>): void => {
     panFrame.cancel();
     const shouldCoast =
       event.timeStamp - gesture.at <= FLING_STALE_MS &&
-      Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_SPEED &&
+      Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_PX_PER_S &&
       !prefersReducedMotion();
     if (shouldCoast) {
       applyCamera(cameraRef.current, "hold");
@@ -723,7 +717,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     }
   };
 
-  /** A drag released over the frame shortcut moves the selection into that frame; anywhere else it commits in place. */
   const finishMove = (
     gesture: GestureOf["move"],
     event: ReactPointerEvent<HTMLDivElement>,
@@ -760,7 +753,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     }
   };
 
-  /** Commits or settles each gesture kind on release, after the shared teardown in `onPointerUp`. */
   const gestureFinishers: GestureFinishers = {
     pinch: () => {
       panFrame.cancel();
@@ -823,8 +815,6 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     beginGesture(null);
     finishGesture(gesture.kind, gesture, event, notify);
   };
-
-  // ── sticky-note drag/resize & text draft ──────────────────────────────────
 
   const noteHeadDown = (id: string, event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0 || spaceHeld) return;

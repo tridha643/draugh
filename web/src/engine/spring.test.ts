@@ -8,7 +8,6 @@ const REGIMES: readonly (readonly [string, SpringConfig])[] = [
   ["overdamped", OVERDAMPED],
 ];
 
-/** Positions sampled every 8ms for one second, starting at rest at 0 and heading to 100. */
 const trajectory = (config: SpringConfig, from: SpringState = { position: 0, velocity: 0 }): number[] => {
   const out: number[] = [];
   let s = from;

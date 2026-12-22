@@ -16,7 +16,6 @@ function lostIds(before: readonly { id: string }[], after: readonly { id: string
 
 const isNumber = (v: unknown): boolean => typeof v === "number";
 
-/** Partial frame events must preserve the unspecified axes of each local undo step. */
 function movesPartially(ev: DeskEvent, dragging?: ReadonlySet<string>): boolean {
   if (!FRAME_EVENTS.has(ev.type) && !CARD_EVENTS.has(ev.type)) return false;
   const card = ev.data.card ?? ev.data;
@@ -26,18 +25,12 @@ function movesPartially(ev: DeskEvent, dragging?: ReadonlySet<string>): boolean 
   return fields.some(isNumber) && (!fields.every(isNumber) || Boolean(dragging?.size));
 }
 
-// Detaching a note or arrow depends on where its target was just before removal.
-// Reconcile older snapshots while that position is still available.
 export function needsFullRebase(before: Board, after: Board, ev?: DeskEvent, dragging?: ReadonlySet<string>): boolean {
   if (ev && movesPartially(ev, dragging)) return true;
   const parts = ["cards", "ink", "frames", "edges", "primitives", "marks"] as const;
   return parts.some((part) => lostIds(before[part] ?? [], after[part] ?? []));
 }
 
-/**
- * Pure-data remote rebase index: tracks the latest history version at which remote updates touched
- * each entity id (bounded by current board size, never growing with event count or storing closures).
- */
 export interface RemoteRebaseState {
   readonly cardAdded: ReadonlyMap<string, number>;
   readonly cardMeta: ReadonlyMap<string, number>;
@@ -76,7 +69,6 @@ function hasEpochAfter(map: ReadonlyMap<string, number>, version: number): boole
 const touchedSince = (epochs: ReadonlyMap<string, number>, id: string, version: number): boolean =>
   (epochs.get(id) ?? 0) > version;
 
-/** `epochs` with `ids` touched at `version`; the same map when there are none. */
 function touch(epochs: ReadonlyMap<string, number>, ids: readonly string[], version: number): ReadonlyMap<string, number> {
   if (ids.length === 0) return epochs;
   const next = new Map(epochs);
@@ -181,7 +173,6 @@ function recordBoardCoreDiff(
   return parts.every((part) => next[part] === remote[part]) ? remote : next;
 }
 
-/** Record an event or transient card addition after checking for removals with `needsFullRebase`. */
 export function recordRemoteBoardDiff(
   remote: RemoteRebaseState,
   version: number,
@@ -192,7 +183,6 @@ export function recordRemoteBoardDiff(
   return recordBoardCoreDiff(remote, version, before, after, pendingNotes, [], { synced: before, server: after });
 }
 
-/** Record remote changes applied to `present` by a full server refresh without touching dormant snapshots. */
 export function recordRemoteRefresh(
   remote: RemoteRebaseState,
   version: number,
@@ -206,15 +196,12 @@ export function recordRemoteRefresh(
   const edgeTargets = [...changedIncomingEdges(before, after).keys()];
   const canvasDiff = keepCanvas ? { synced: before, server: after } : { synced, server };
   const diff = recordBoardCoreDiff(remote, version, before, after, pendingNotes, edgeTargets, canvasDiff);
-  // A refresh also confirms server notes that already match the present. Older
-  // snapshots may still have different text, anchors or detachment positions.
   if (!server.marks.length) return diff;
   const markFull = new Map(diff.markFull);
   for (const mark of server.marks) if (!pendingNotes.has(mark.id)) markFull.set(mark.id, version);
   return { ...diff, markFull };
 }
 
-/** Swap in the reference's version of every changed item, dropping items it no longer has and adding new ones on top. */
 function reconcileItems<T extends { readonly id: string }>(
   items: readonly T[],
   reference: readonly T[],
@@ -245,7 +232,6 @@ function reconcileByEpoch<T extends { readonly id: string }>(
   return reconcileItems(items, reference, (id) => touchedSince(epochs, id, snapshotVersion), (_item, current) => current);
 }
 
-/** Take only the parts of `current` that remote updates touched; the rest stays as the snapshot had it. */
 function reconcileCard(card: Card, current: Card, remote: RemoteRebaseState, snapshotVersion: number): Card {
   const base = touchedSince(remote.cardMeta, card.id, snapshotVersion) ? current : card;
   const frame = touchedSince(remote.cardFrame, card.id, snapshotVersion) ? current.frame : card.frame;
@@ -312,10 +298,6 @@ const withLocalNote = (current: Mark, mark: Mark): Mark => ({
   ...(mark.note ? { note: mark.note, cardId: mark.cardId, targetRef: mark.targetRef } : {}),
 });
 
-/**
- * Bring one dormant undo/redo snapshot up to date with all remote changes since `snapshotVersion`,
- * preserving the snapshot's own local edits and settling orphan notes and arrow bindings once.
- */
 export function reconcileBoard(
   snapshot: Board,
   snapshotVersion: number,

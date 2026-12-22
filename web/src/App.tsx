@@ -44,23 +44,14 @@ import type { Palette } from "../../src/domain/board-values";
 import { useBoardState } from "./useBoardState";
 
 interface AppProps {
-  /** Fixed for the life of this instance; switching boards remounts the whole canvas. */
   readonly boardId: string;
-  /** Whether the left workspace rail is currently open, so camera framing stays clear of it. */
   readonly sidebarOpen?: boolean;
-  /** Workspace-wide palette synced from `GET /v1/workspace` (cross-board live updates). */
   readonly workspacePalette?: Palette | null;
-  /** Keeps the workspace shell in sync immediately when the local human picks a palette. */
   readonly onPaletteChange?: (palette: Palette) => void;
-  /** A `workspace.updated` event arrived on this board's stream. */
   readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
-  /** The board turned out read-only (public-read visitor or read-only embed). */
   readonly onReadonlyChange?: (readonly: boolean) => void;
-  /** The workspace's one toast stack, shared with the sidebar so toasts queue instead of overlapping. */
   readonly toasts: ToastStore;
-  /** Absent for read-only viewers, who have no sidebar. */
   readonly nav?: WorkspaceNav;
-  /** A card to select and fly to once the board has loaded. */
   readonly revealCardId?: string | null;
   readonly onCardRevealed?: () => void;
 }
@@ -116,7 +107,6 @@ export function App({
     saveArrowPrefs(arrowPrefsRef.current);
   }, []);
 
-  /** Mid-gesture or camera in motion: the selection toolbar fades out until release. */
   const [interacting, setInteracting] = useState(false);
   const interactRef = useRef({ gesture: false, camera: false });
   const syncInteracting = useCallback(() => {
@@ -241,7 +231,6 @@ export function App({
     showToast,
   });
 
-  // ── shared board projections ──────────────────────────────────────────────
   const { selection, inkSelection, engaged, inspectId } = selectionState;
   const { anchored, resolvedBoard } = sectionAnchors;
 
@@ -406,7 +395,6 @@ export function App({
     preloadCommandPalette,
   });
 
-  /** `focus_viewport` from an agent: ignored mid-gesture, while typing text, and in Deep Dive. */
   focusHandlerRef.current = (target: FocusTarget): void => {
     if (gestureRef.current || diveId || textDraft) return;
     const frame = target.cardId
@@ -416,7 +404,6 @@ export function App({
     if (bounds) cameraController.glideToBounds(bounds, undefined, GLIDE_OMEGA_AUTO);
   };
 
-  /** While Deep Dive is open, jump the hidden canvas camera immediately so the modal backdrop never re-blurs per frame. */
   const onNavigateDive = useCallback(
     (cardId: string) => {
       setDiveId(cardId);

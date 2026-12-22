@@ -1,6 +1,5 @@
 import type { RoughKind } from "../types";
 
-/** A freehand stroke snapped to a clean rough primitive; line/arrow keep direction (x1,y1 → x2,y2). */
 export interface RecognizedShape {
   readonly kind: RoughKind;
   readonly x1: number;
@@ -12,7 +11,6 @@ export interface RecognizedShape {
 type Pt = readonly [number, number, ...number[]];
 
 const MIN_EXTENT = 8;
-/** Closed-loop fit tolerance: mean |r − 1| in the unit ball of the winning norm. */
 const MAX_FIT_ERROR = 0.16;
 const STRAIGHT_RATIO = 0.9;
 const SHAFT_RATIO = 0.86;
@@ -43,10 +41,6 @@ function bbox(points: readonly Pt[]): { x1: number; y1: number; x2: number; y2: 
 
 const dist = (a: Pt, b: Pt): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-/**
- * Closed loops are scored against the three unit balls that share their bounding box:
- * L2 (ellipse), L∞ (rectangle) and L1 (diamond). The norm whose |r − 1| error is lowest wins.
- */
 export function closedFitErrors(points: readonly Pt[]): Record<"ellipse" | "rect" | "diamond", number> {
   const b = bbox(points);
   const cx = (b.x1 + b.x2) / 2;
@@ -74,7 +68,6 @@ function recognizeClosed(points: readonly Pt[]): RecognizedShape | null {
   return { kind, ...bbox(points) };
 }
 
-/** Index of the point farthest from the stroke's start: the arrow tip when a head hook follows it. */
 function farthestFromStart(points: readonly Pt[]): number {
   const start = points[0];
   let best = 0;
@@ -104,7 +97,6 @@ function recognizeOpen(points: readonly Pt[], total: number): RecognizedShape | 
   return null;
 }
 
-/** Draw-to-shape (⇧X): snap a freehand stroke to rect / diamond / ellipse / line / arrow, or null to keep the ink. */
 export function recognizeShape(points: readonly Pt[]): RecognizedShape | null {
   if (points.length < 3) return null;
   const b = bbox(points);

@@ -95,7 +95,6 @@ describe("targetBoundsOf", () => {
     expect(targetBoundsOf(board, { kind: "card", id: "nope" })).toBeNull();
     expect(targetBoundsOf({ ...board, primitives: undefined }, { kind: "primitive", id: "p1" })).toBeNull();
     expect(targetBoundsOf({ ...board, cards: [board.cards[0]!] }, { kind: "edge", id: "hero->notes" })).toBeNull();
-    // Arrows pin to their arrowhead tip (zero-size box), so leaders start at the arrowhead and follow tip moves.
     expect(targetBoundsOf(board, { kind: "shape", id: "a1" })).toEqual({ x: 400, y: 500, w: 0, h: 0 });
   });
 
@@ -168,14 +167,11 @@ describe("detachOrphanNotes", () => {
     expect(detachOrphanNotes(prev, withoutGhostHost)).toBe(withoutGhostHost);
     const marksOnly = { ...prev, marks: [...prev.marks] };
     expect(detachOrphanNotes(prev, marksOnly)).toBe(marksOnly);
-    // Deleting an endpoint card detaches an edge note even if the edge entry itself was not dropped yet.
     const edgePrev = { ...board, marks: [pinned({ kind: "edge", id: "hero->notes" })] };
     const edgeOrphaned = detachOrphanNotes(edgePrev, { ...edgePrev, cards: [board.cards[0]!] });
     expect(edgeOrphaned.marks[0]).toMatchObject({ cardId: null, targetRef: undefined, note: { dx: mid.x + 30, dy: mid.y + 10 } });
-    // The same holds when only the edges changed and one now points at a card the board never had.
     const rewired = { ...edgePrev, edges: [{ ...board.edges[0]!, id: "hero->notes", to: "ghost" }] };
     expect(detachOrphanNotes(edgePrev, rewired).marks[0]?.targetRef).toBeUndefined();
-    // adoptServerMark returns the same board reference for dormant snapshots lacking the local mark.
     const serverMark: Mark = { id: "m99", label: "#m99", cardId: null, status: "open", note: { text: "ok", dx: 0, dy: 0 } };
     expect(adoptServerMark(prev, "local-missing", new Set(), serverMark)).toBe(prev);
   });
@@ -227,7 +223,6 @@ describe("noteTargetAt", () => {
     expect(at(0, 340)).toEqual({ kind: "shape", id: "r1" });
     expect(at(60, 340)).toEqual({ kind: "shape", id: "r1" });
     expect(at(350, 502)).toEqual({ kind: "shape", id: "a1" });
-    // Clicking right past an arrow's tip within full tolerance still pins to the arrow.
     expect(at(418, 500)).toEqual({ kind: "shape", id: "a1" });
     expect(at(100, 50)).toEqual({ kind: "card", id: "hero" });
     expect(at(210, 50)).toEqual({ kind: "card", id: "hero" });

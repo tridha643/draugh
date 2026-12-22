@@ -8,11 +8,9 @@ interface FeedPanelProps {
   readonly client: WorkspaceClient;
   readonly activeBoardId: string;
   readonly unread: ReadonlySet<string>;
-  /** Bumped on every board activity so an open feed stays live. */
   readonly refreshKey: number;
   readonly onSelect: (boardId: string, cardId: string) => void;
   readonly onClose: () => void;
-  /** Playing its exit: inert while the scrim and panel fade away. */
   readonly leaving?: boolean;
 }
 
@@ -20,7 +18,6 @@ type FeedState = { readonly kind: "loading" } | { readonly kind: "failed" } | { 
 
 const FEED_ITEMS = "[data-feed-item]";
 
-/** "Recent across boards": the newest cards on every active board, newest first; picking one opens its board at that card. */
 export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect, onClose, leaving = false }: FeedPanelProps): ReactElement {
   const [state, setState] = useState<FeedState>({ kind: "loading" });
   const panelRef = useRef<HTMLElement>(null);
@@ -36,7 +33,6 @@ export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect,
     };
   }, [client, refreshKey]);
 
-  // The list mounts after the first load, so focus its first row then (the roving hook ran before it existed).
   const ready = state.kind === "ready";
   useEffect(() => {
     if (ready && !panelRef.current?.contains(document.activeElement)) panelRef.current?.querySelector<HTMLElement>(FEED_ITEMS)?.focus({ preventScroll: true });

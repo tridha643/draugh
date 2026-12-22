@@ -31,7 +31,6 @@ describe("pele edge-label knockout", () => {
   it("targets the label pill and text Pele actually draws", () => {
     const svg = renderMermaidSvg("flowchart TD\n  A[Start] -->|yes please| B[End]") ?? "";
     expect(svg).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*fill="var\(--_bg\)"\/><text [^>]*>yes please<\/text><\/g>/);
-    // Labels draw after the edge strokes, so a solid pill and a text halo knock the strokes out.
     expect(svg.indexOf('class="pele-edge-labels"')).toBeGreaterThan(svg.indexOf('class="pele-edges"'));
   });
 

@@ -18,7 +18,6 @@ interface Sent {
 
 const SHAPE: InkShape = { id: "ink-box", seed: 1, kind: "rect", x1: 0, y1: 0, x2: 120, y2: 80 };
 
-/** A stand-in Draugh server: records every request in order and lets a test hold one route's reply. */
 function fakeServer() {
   const sent: Sent[] = [];
   const rejected = new Set<string>();
@@ -53,11 +52,9 @@ function fakeServer() {
   return {
     sent,
     rejected,
-    /** Routes whose next write is saved but never answered. */
     lost,
     marks,
     routes: (): string[] => sent.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
-    /** Holds every reply on `route` until the returned function is called. */
     hold(route: string): () => void {
       let release = (): void => undefined;
       held.set(route, new Promise<void>((resolve) => (release = resolve)));
@@ -69,7 +66,6 @@ function fakeServer() {
   };
 }
 
-/** A live server. `slowRead` starts a Board read whose snapshot is taken now and answered by the returned function. */
 function liveServer(...ids: string[]) {
   let seq = 1;
   let cards = ids.map((id) => ({ id, title: id, kind: "html", rev: 1, frame: { x: 0, y: 0, w: 480, h: 380 } }));
@@ -136,13 +132,11 @@ function liveServer(...ids: string[]) {
       canvas = { ...canvas, ink: [...canvas.ink, shape] };
       emit("canvas.updated", "");
     },
-    /** Canvas saves from now on wait: `lands` saves one, `answers` replies to it. */
     holdSaves: () => {
       holdSaves = true;
       return saves;
     },
     echo: (id: string) => emit("card.placed", id),
-    /** An agent adds a card now; its event arrives when the returned function is called. */
     addsCard(id: string): () => void {
       const written = ++seq;
       cards = [...cards, { ...cards[0]!, id }];
@@ -820,7 +814,6 @@ describe("live updates with deep undo history and active draft", () => {
     });
 
     const { now } = await mountBoard();
-    // Build a deep undo stack (40 local moves of card A).
     for (let i = 1; i <= 40; i++) {
       const p = now().present();
       flushSync(() =>
@@ -831,10 +824,8 @@ describe("live updates with deep undo history and active draft", () => {
       );
     }
     expect(now().present().cards[0]?.frame.x).toBe(400);
-    // Bound arrow start followed card A's east port (400 + 200 = 600).
     expect(now().present().ink[0]).toMatchObject({ x1: 600, y1: 50 });
 
-    // Start an active drag draft for card A at x=999 while remote SSE card.written arrives.
     const dragDraft: Board = {
       ...now().present(),
       cards: now().present().cards.map((c) => (c.id === "a" ? { ...c, frame: { ...c.frame, x: 999 } } : c)),
@@ -842,7 +833,6 @@ describe("live updates with deep undo history and active draft", () => {
     now().draggingRef.current = new Set(["a"]);
     flushSync(() => now().setDraft(dragDraft));
 
-    // Remote SSE card.written updates card A's rev/title (and tries to move x=0, which draggingRef guards on draft).
     seq += 1;
     flushSync(() =>
       emit({
@@ -853,16 +843,12 @@ describe("live updates with deep undo history and active draft", () => {
     );
     expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2" });
     expect(now().present().cards[0]?.frame.x).toBe(400);
-    // Active draft received the remote rev/title update while preserving its mid-drag x=999.
     expect(now().draft()?.cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 999 } });
-    // Clear draft and drag state.
     now().draggingRef.current = new Set();
     flushSync(() => now().setDraft(null));
 
-    // A dormant snapshot must detach at B's last remote position, even after undo.
     flushSync(() => emit({ seq: ++seq, type: "card.placed", data: { cardId: "b", frame: { ...cardB.frame, x: 700 } } }));
     expect(now().present().ink[0]).toMatchObject({ x2: 700 });
-    // Remote SSE card.deleted removes card B -> note m1 detaches and arrow drops endBinding.
     seq += 1;
     serverCards = [cardA];
     flushSync(() => emit({ seq, type: "card.deleted", data: { cardId: "b" } }));
@@ -871,8 +857,6 @@ describe("live updates with deep undo history and active draft", () => {
     expect(now().present().ink[0]).not.toHaveProperty("endBinding");
     expect(now().present().ink[0]).toMatchObject({ startBinding: { targetKind: "card", targetId: "a", anchor: "e" } });
 
-    // Undo 5 steps: card A moves back 50px, keeps rev=2 & title="Card A v2", card B stays deleted,
-    // note m1 stays detached, and bound arrow re-glues to card A's earlier east port (350 + 200 = 550).
     for (let i = 0; i < 5; i++) flushSync(() => now().undo());
     expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
     expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 350 } });
@@ -880,7 +864,6 @@ describe("live updates with deep undo history and active draft", () => {
     expect(now().present().ink[0]).toMatchObject({ x1: 550, y1: 50, x2: 700 });
     expect(now().present().ink[0]).not.toHaveProperty("endBinding");
 
-    // Redo back 5 steps: returns to x=400 with rev=2 and arrow glued at x1=600.
     for (let i = 0; i < 5; i++) flushSync(() => now().redo());
     expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 400 } });
     expect(now().present().ink[0]).toMatchObject({ x1: 600, y1: 50 });

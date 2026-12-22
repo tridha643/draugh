@@ -88,14 +88,12 @@ describe("InkShapeView local-coordinate translation", () => {
 
     const path0 = el0.querySelector("path")!;
     const path1 = el1.querySelector("path")!;
-    // Same local outline path reused across translation, with SVG translate updated and world rotation preserved.
     expect(path1.getAttribute("d")).toBe(path0.getAttribute("d"));
     expect(path0.getAttribute("transform")).toBe("translate(100 120)");
     expect(path1.getAttribute("transform")).toBe("translate(140 95)");
     expect(el0.firstElementChild?.getAttribute("transform")).toBe(inkRotateTransform(stroke));
     expect(el1.firstElementChild?.getAttribute("transform")).toBe(inkRotateTransform(moved));
 
-    // Pressure changes regenerate a distinct outline rather than serving the cached one.
     const flatPressure: typeof stroke = {
       ...moved,
       points: moved.points.map(([x, y]) => [x, y, 0.5] as const),
@@ -112,7 +110,6 @@ describe("InkShapeView local-coordinate translation", () => {
       ),
     );
 
-    // Hit testing and bounds still operate in world coordinates.
     const bounds0 = inkShapeBounds(stroke);
     const bounds1 = inkShapeBounds(moved);
     expect(bounds1).toEqual({ x: bounds0.x + 40, y: bounds0.y - 25, w: bounds0.w, h: bounds0.h });
@@ -142,7 +139,6 @@ describe("InkShapeView local-coordinate translation", () => {
     expect(el1.firstElementChild?.firstElementChild?.getAttribute("transform")).toBe("translate(125 215)");
     expect(el0.querySelector("text")?.getAttribute("x")).toBe("170");
     expect(el1.querySelector("text")?.getAttribute("x")).toBe("195");
-    // Text is a sibling of the translated path group, not translated twice.
     expect(el1.firstElementChild?.firstElementChild?.querySelector("text")).toBeNull();
   });
 
@@ -167,7 +163,6 @@ describe("InkShapeView local-coordinate translation", () => {
     const initialSvg = renderToStaticMarkup(createElement(InkShapeView, { shape: arrow }));
     const initialPaths = initialSvg.match(/d="[^"]+"/g);
 
-    // Nudging all three together translates the arrow identically and reuses its local path.
     const both = nudgeSelection(board.cards, board.ink, new Set(), new Set(["b1", "b2", "arr"]), 50, 20);
     const resolvedBoth = resolveBindings({ ...board, ink: both.shapes });
     const movedArrow = resolvedBoth.ink.find((s) => s.id === "arr")!;
@@ -175,7 +170,6 @@ describe("InkShapeView local-coordinate translation", () => {
     expect(movedSvg.match(/d="[^"]+"/g)).toEqual(initialPaths);
     expect(movedSvg).toContain('transform="translate(150 50)"');
 
-    // Moving only the destination box stretches the arrow and updates its local path.
     const one = nudgeSelection(board.cards, board.ink, new Set(), new Set(["b2"]), 80, 0);
     const resolvedOne = resolveBindings({ ...board, ink: one.shapes });
     const stretchedArrow = resolvedOne.ink.find((s) => s.id === "arr")!;
@@ -242,7 +236,6 @@ describe("InkShapeView local-coordinate translation", () => {
   });
 });
 
-/** A shape's rough path layers in paint order, repeats collapsed: the ROUGH_STYLE kind, `~` when dashed. */
 function layersOf(shape: InkShape): string {
   const kinds: string[] = [];
   for (const p of renderShape(shape).querySelectorAll("g > g > path")) {

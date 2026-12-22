@@ -427,7 +427,7 @@
       "note": "Both isTailnetOrLoopbackIp('') and isTailnetOrLoopbackIp('fallow') return false when socket.remoteAddress is undefined."
     },
     {
-      "review_key": "0c2256193a1ffa59",
+      "review_key": "924b1fc5e1914d59",
       "verdict": "equivalent",
       "note": "The remoteMcp server already calls res.setHeader('Cache-Control', 'no-store') before dispatching, and sendJson preserves it via writeHead merge regardless of sendFailure's noStore flag."
     },
@@ -502,7 +502,7 @@
       "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
     {
-      "review_key": "c04768c5e7686f7a",
+      "review_key": "57811528133763b0",
       "verdict": "equivalent",
       "note": "sendErrorResponse: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
     },
@@ -515,6 +515,11 @@
       "review_key": "b31619087cb93959",
       "verdict": "equivalent",
       "note": "readBodyBytes: an oversized body has already rejected the promise, so resolving it at 'end' does nothing. The check only saves joining up to 16 MiB that nobody reads."
+    },
+    {
+      "review_key": "6cc0605b61c44aaf",
+      "verdict": "equivalent",
+      "note": "decodePathParam: every caller runs on a route whose pattern has a named :id group that matches one or more characters, so the default is only for TypeScript narrowing."
     }
   ]
 }

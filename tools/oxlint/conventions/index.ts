@@ -1,5 +1,6 @@
 import { eslintCompatPlugin } from "@oxlint/plugins";
 
+import { noCommentsRule } from "./rules/no-comments.ts";
 import { noDomainNameReuseRule } from "./rules/no-domain-name-reuse.ts";
 import { noReExportRule } from "./rules/no-re-export.ts";
 import { searchableExportNameRule } from "./rules/searchable-export-name.ts";
@@ -8,6 +9,7 @@ import { searchableExportNameRule } from "./rules/searchable-export-name.ts";
 const conventionsPlugin = eslintCompatPlugin({
   meta: { name: "conventions" },
   rules: {
+    "no-comments": noCommentsRule,
     "no-domain-name-reuse": noDomainNameReuseRule,
     "no-re-export": noReExportRule,
     "searchable-export-name": searchableExportNameRule,

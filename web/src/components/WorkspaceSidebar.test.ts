@@ -118,12 +118,10 @@ describe("WorkspaceSidebar", () => {
     if (!del) throw new Error("missing delete item");
     expect(del.textContent).toContain("Delete");
 
-    // First click arms confirmation instead of deleting immediately.
     flushSync(() => del.click());
     expect(callbacks.onDeleteBoard).not.toHaveBeenCalled();
     expect(del.textContent).toContain("Confirm delete");
 
-    // Second click commits deletion.
     flushSync(() => del.click());
     expect(callbacks.onDeleteBoard).toHaveBeenCalledWith("b-second");
   });

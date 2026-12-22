@@ -4,13 +4,11 @@ import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
 import { prefersReducedMotion } from "./motion";
 
-/** Classic 8×8 ordered-dither threshold matrix (values 0–63). */
 const BAYER8: readonly number[] = [
   0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41,
   51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
-/** Agent-cobalt Bayer tone per palette, so the wave always reads distinctly as agent work without `getComputedStyle`. */
 const DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
   night: [152, 160, 255],
   black: [152, 160, 255],
@@ -18,7 +16,6 @@ const DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
   peach: [47, 60, 255],
 };
 
-/** The wave drifts at ~24fps: calm enough to read as "busy", cheap enough for a few cards at once. */
 const FRAME_MS = 42;
 
 const VERT_SRC = `
@@ -28,10 +25,6 @@ void main() {
 }
 `;
 
-/**
- * The Bayer-8 sine wave: a slow 162° crest drifting across the card perimeter in 2px blocks.
- * Density caps at 28% and CSS feathers the center so card typography stays completely legible.
- */
 const FRAG_SRC = `
 precision mediump float;
 uniform float u_dpr;
@@ -116,7 +109,6 @@ function initDither(canvas: HTMLCanvasElement, dpr: number): DitherRuntime | nul
   };
 }
 
-/** The dither wave over one card; falls back to a CSS shimmer sweep when WebGL is unavailable, or static tint on reduced motion. */
 function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: number; readonly palette: Palette }): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paletteRef = useRef(palette);
@@ -165,7 +157,6 @@ interface AgentWorkingLayerProps {
   readonly palette: Palette;
 }
 
-/** One overlay per card an agent is working on or just updated, stacked directly above that card. */
 export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states, ranks, palette }: AgentWorkingLayerProps): ReactElement {
   return (
     <>

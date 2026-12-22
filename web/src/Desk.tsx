@@ -30,12 +30,9 @@ import {
   type Workspace,
 } from "./engine/workspace";
 
-/** The feed opens on demand, so it loads as its own chunk. */
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 
-/** How long Settle and Delete stay undoable from their toast (longer while it is hovered or the page is hidden). */
 const UNDO_MS = 5000;
-/** Coalesces a burst of `workspace.updated` events (one per card write) into one `GET /v1/workspace`. */
 const REFRESH_DEBOUNCE_MS = 150;
 
 const readStored = (key: string): string | null => {
@@ -49,12 +46,9 @@ const readStored = (key: string): string | null => {
 const writeStored = (key: string, value: string): void => {
   try {
     localStorage.setItem(key, value);
-  } catch {
-    // Private mode or blocked storage: the choice lasts only this page load.
-  }
+  } catch {}
 };
 
-/** Tab title before the workspace loads, and the suffix after the board name once it has. */
 const BASE_TITLE = "Draugh";
 const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
 
@@ -63,7 +57,6 @@ const isTyping = (target: EventTarget | null): boolean =>
 
 const UNDO = "Undo";
 
-/** The sidebar of projects and boards around one `App` per active board; switching boards remounts `App`. */
 export function Desk(): ReactElement {
   const host = useMemo(activeHost, []);
   const router = useMemo(() => host.router ?? createDefaultRouter(), [host]);
@@ -80,10 +73,8 @@ export function Desk(): ReactElement {
   const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [feedOpen, setFeedOpen] = useState(false);
-  /** The card picked in the feed, until its board has loaded and shown it. */
   const [revealCardId, setRevealCardId] = useState<string | null>(null);
   const [activityTick, setActivityTick] = useState(0);
-  /** Deletes waiting out their Undo toast, keyed by board id or `project:<id>`; each value sends the delete. */
   const pendingRef = useRef(new Map<string, () => Promise<void>>());
   const refreshVersion = useRef(0);
   const feedDirty = useRef(false);
@@ -126,7 +117,6 @@ export function Desk(): ReactElement {
     [refresh],
   );
 
-  // Opening a board is seeing it; the tab title counts the boards still waiting.
   useEffect(() => {
     setUnread((was) => markSeen(was, boardId));
   }, [boardId]);
@@ -136,7 +126,6 @@ export function Desk(): ReactElement {
     document.title = unreadTitle(boardName ? `${boardName} · ${BASE_TITLE}` : BASE_TITLE, unread.size);
   }, [boardName, unread]);
 
-  // A board you open gets its own history entry; the first board, a Back or Forward, and a missing board's stand-in don't.
   const routedRef = useRef(false);
   const standIn = boardId !== chosenBoard;
   useEffect(() => {
@@ -148,7 +137,6 @@ export function Desk(): ReactElement {
 
   useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_SLUG)), [router]);
 
-  // A docked sidebar would cover the board when it turns into a drawer.
   useEffect(() => {
     const query = matchMedia(DRAWER_QUERY);
     const onChange = (): void => setOpen(sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
@@ -173,7 +161,6 @@ export function Desk(): ReactElement {
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleSidebar]);
 
-  /** On drawer-width viewports picking a board also closes the drawer, without changing the saved desktop choice. */
   const selectBoard = useCallback((id: string) => {
     setChosenBoard(id);
     if (innerWidth <= DRAWER_MAX_PX) setOpen(false);
@@ -195,8 +182,6 @@ export function Desk(): ReactElement {
     if (next !== null) setChosenBoard(next);
   }, []);
 
-  // Cmd+Option+Up/Down (or Alt+[ / Alt+]) walks the sidebar's boards and Alt+1..9 jumps to one; capture runs it before board-level arrow nudges.
-  // A focused card iframe never lets the key reach this window, so its bridge forwards it as `desk:switch-board`.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const jump = boardJumpIndex(e);
@@ -231,14 +216,12 @@ export function Desk(): ReactElement {
     setHidden((was) => new Set([...was].filter((k) => k !== key)));
   }, []);
 
-  /** Hides the row now and deletes it when its Undo toast times out (or the page hides first). */
   const deleteLater = useCallback(
     (key: string, label: string, commit: () => Promise<boolean>) => {
       setHidden((was) => new Set([...was, key]));
       const run = async (): Promise<void> => {
         pendingRef.current.delete(key);
         if (await commit()) {
-          // The read below may be replaced by a newer one, so it can't be what drops the row.
           setWorkspace((ws) => ({
             ...ws,
             projects: ws.projects.filter((p) => `project:${p.id}` !== key),
@@ -284,7 +267,6 @@ export function Desk(): ReactElement {
     };
   }, []);
 
-  /** Undoes a change the server didn't take and says so. `restore` covers a server that can't be read either. */
   const revert = useCallback(
     (text: string, restore: (ws: Workspace) => Workspace = (ws) => ws) => {
       setWorkspace(restore);

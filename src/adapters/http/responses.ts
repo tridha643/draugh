@@ -69,10 +69,7 @@ export const errorResponseHeaders = (err: DeskError): ResponseHeaders | undefine
 };
 
 export const sendErrorResponse = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
-  if (res.headersSent) {
-    res.destroy();
-    return;
-  }
+  if (res.headersSent) return;
   const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled route error", cause: err });
   const envelope = toApiErrorEnvelope(deskError);
   const extra =

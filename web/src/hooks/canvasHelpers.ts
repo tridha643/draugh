@@ -27,13 +27,10 @@ import type {
 import type { TextFontFamily } from "../../../src/domain/text-fonts";
 import type { Bounds, Point } from "../../../src/domain/geo";
 
-/** The right-edge drawers share one slot, so opening one closes the other. */
 export type Drawer = "activity" | "timeline";
-/** Everything that opens above the dock shares one slot too. */
 export type Popover = "search" | "overflow" | DialogMode;
 export type OverlayModal = "palette" | "shortcuts";
 
-/** What the Quick Switcher reaches outside this board: the sidebar's boards, the feed, and the sidebar itself. */
 export interface WorkspaceNav {
   readonly boards: readonly { readonly id: string; readonly name: string; readonly project: string }[];
   readonly onSelectBoard: (id: string) => void;
@@ -41,7 +38,6 @@ export interface WorkspaceNav {
   readonly onToggleSidebar: () => void;
 }
 
-/** What a marquee press cleared, so Escape can put it back. */
 export interface SelectionSnapshot {
   readonly cards: ReadonlySet<string>;
   readonly ink: ReadonlySet<string>;
@@ -50,14 +46,12 @@ export interface SelectionSnapshot {
   readonly edge: string | null;
 }
 
-/** The exact selection sets ⌘A produced; while they stay current, Delete also clears every frame. */
 export interface SelectAllSnapshot {
   readonly cards: ReadonlySet<string>;
   readonly ink: ReadonlySet<string>;
   readonly notes: ReadonlySet<string>;
 }
 
-/** Open text input: a fresh draft at a world point, or an in-place edit of the `editId` text shape. */
 export interface TextDraft {
   readonly key: string;
   readonly x: number;
@@ -72,7 +66,6 @@ export const LARGE_BOARD_CARDS = 20;
 const HYDRATE_BATCH = 12;
 const HYDRATE_OVERSCAN_RATIO = 0.3;
 
-/** Keep mounted frames alive, prioritize focused cards, then load visible cards before nearby ones. */
 export function nextHydrationBatch(
   cards: readonly Card[], mounted: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
 ) {
@@ -99,7 +92,6 @@ export const ANIMATION_FRAMES: FrameClock = {
 };
 
 export const PEN_PX = 5;
-/** Half-size of the box around a selected edge's midpoint that the edge toolbar clears. */
 export const EDGE_TOOLBAR_GAP_PX = 12;
 export const NO_SHAPES: readonly InkShape[] = [];
 export const NO_NOTES: ReadonlySet<string> = new Set();
@@ -111,11 +103,8 @@ export const ERASE_PX = 8;
 export const DRAG_SLOP_PX = 3;
 export const DOUBLE_TAP_MS = 350;
 export const CAMERA_SETTLE_MS = 120;
-/** Quiet period before the settled camera is written to `localStorage` (`desk.camera`). */
 export const CAMERA_SAVE_MS = 150;
-/** Picked-element notes sit this far right of their card, at the element's height. */
 export const PICKED_NOTE_DX = 32;
-/** Note tool: clicks within this many screen px of an object pin the note to it; farther out it floats free. */
 export const NOTE_SNAP_PX = 24;
 export const MARGIN_NOTE_GAP = 32;
 
@@ -127,7 +116,6 @@ export const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = {
   arrow: "arrow",
 };
 
-/** Without tool lock (Q) these hand back to Select after one shape; pen, erase, laser, bucket and lasso stay armed. */
 export const AUTO_SELECT: ReadonlySet<Tool> = new Set([
   "rect",
   "diamond",
@@ -143,33 +131,25 @@ export const AUTO_SELECT: ReadonlySet<Tool> = new Set([
 export const IMAGE_ACCEPT =
   "image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
 export const IMAGE_MAX_PX = 480;
-/** The connection pill waits this long, so a blip that heals at once never flashes it. */
 export const CONNECTION_GRACE_MS = 600;
 export const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
-/** A Mac-style shortcut (`⌘⇧Z`) as this keyboard prints it. */
 export const shortcutLabel = (mac: string): string => keyLabel(mac, MOD_KEY === "⌘");
-/** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
 export const DIVE_MARK_SETTLE_MS = 320;
 export const ENGAGED_HINT = "Interacting with the card · Esc to exit";
 export const INSPECT_HINT = "Click an element to pin a note · Esc to cancel";
 export const INK_HIT_PX = 6;
 export const EDGE_HIT_PX = 6;
-/** Screen px either side of a frame's outline that still selects the frame. */
 export const FRAME_EDGE_HIT_PX = 16;
-/** Below this zoom the board goes quiet: secondary card chrome hides unless the card is selected or hovered. */
 export const ZOOM_FAR = 0.45;
 export const SNIPPET_W_PX = 520;
 export const SNIPPET_H_PX = 360;
 export const SNIPPET_GAP_PX = 40;
-/** Mirrors the server's ingest placement (`placeNewCard`) so the optimistic X card lands where the real one will. */
-export const X_SLOT = { w: 440, h: 300, gap: 32 } as const;
-/** Web embed card size in screen px, shrunk to fit small viewports (80% wide, 70% tall). */
+export const SERVER_X_CARD_SLOT = { w: 440, h: 300, gap: 32 } as const;
 export const EMBED_PX = { w: 640, h: 400 } as const;
 export const SIDEBAR_INSET_PX = 260;
 export const ACTIVITY_INSET_PX = 320;
 export const HOVER_INTENT_MS = 180;
 export const TIDY_SPRING_MS = 420;
-/** A released drag-pan coasts only when the finger was still moving within this window before lift-off. */
 export const FLING_STALE_MS = 50;
 
 export const ARROW_KEYS: Readonly<Record<string, Point>> = {
@@ -229,7 +209,6 @@ export function sameSet(first: ReadonlySet<string>, second: ReadonlySet<string>)
   return true;
 }
 
-/** Projects a world-space bounding box into screen-space pixels for floating toolbars. */
 export function worldToScreenBox(bounds: Bounds, camera: Camera): Bounds {
   return {
     x: bounds.x * camera.z + camera.x,
@@ -239,12 +218,10 @@ export function worldToScreenBox(bounds: Bounds, camera: Camera): Bounds {
   };
 }
 
-/** Identity of a snap preview, so pointer moves only re-render the overlay when the target or port changes. */
 export function snapHitsKey(hits: readonly SnapHit[]): string {
   return hits.map((hit) => `${targetKey(hit.target.kind, hit.target.id)}:${hit.anchor}`).join("|");
 }
 
-/** Footprints a fresh sticky note should not land on: every card and every open note. */
 export function noteObstacles(board: TargetBoard & Pick<Board, "marks">): Bounds[] {
   const targets = targetLookup(board);
   const notes = board.marks.flatMap((mark) => {
@@ -254,10 +231,6 @@ export function noteObstacles(board: TargetBoard & Pick<Board, "marks">): Bounds
   return [...board.cards.map((card) => card.frame), ...notes];
 }
 
-/**
- * Where a fresh pinned note lands: a press on the object drops it in the right margin at that height (nudged past
- * other notes and cards) so the leader stays readable; a near miss keeps the press point.
- */
 export function noteSpotBeside(box: Bounds, world: Point, taken: readonly Bounds[]): Point {
   const onObject = (box.w === 0 && box.h === 0) || containsPoint(box, world);
   if (!onObject) return world;
@@ -299,7 +272,6 @@ export function nextMarkLabel(marks: readonly Mark[]): string {
   return `#m${highest + 1}`;
 }
 
-/** Ink that is drawn (and so selectable): everything except shapes of resolved marks. */
 export function visibleInk(board: Board): InkShape[] {
   const resolvedIds = new Set(
     board.marks.filter((mark) => mark.status === "resolved").map((mark) => mark.id),
@@ -322,7 +294,6 @@ export function isShapeBigEnough(shape: InkShape, zoom: number): boolean {
   return Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) * zoom >= 4;
 }
 
-/** Board with one edge's look patched; `null` when the edge is gone or nothing changes. */
 export function patchEdge(
   board: Board,
   edgeIdToPatch: string,
@@ -340,7 +311,6 @@ export function patchEdge(
   };
 }
 
-/** Snap-target keys of everything a drag carries: cards, ink shapes, and an optional grouping frame. */
 export function carriedKeys(
   cardIds: Iterable<string>,
   inkIds: Iterable<string>,
@@ -357,7 +327,6 @@ export function lineIdsIn(ink: readonly InkShape[], ids: ReadonlySet<string>): S
   return new Set(ink.filter((shape) => ids.has(shape.id) && isLineInk(shape)).map((shape) => shape.id));
 }
 
-/** Finds the first non-overlapping slot stepping right from `center` for newly inserted cards. */
 export function findFreeCardFrame(
   cards: readonly Card[],
   center: Point,

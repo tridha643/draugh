@@ -3,13 +3,12 @@ import { isObj, type Loose } from "./loose";
 
 const MAX_UNITS = 2 * 1024 * 1024;
 const MAX_ENTRIES = 256 * 1024;
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const LZ_STRING_BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function invalid(): never {
   throw Error("Invalid tldraw selection");
 }
 
-/** lz-string's base64 format. Check growth during decoding, before joining the output. */
 function unpack(input: string): string {
   let cursor = 0, word = 0, mask = 0;
   function read(width: number) {
@@ -17,7 +16,7 @@ function unpack(input: string): string {
     for (let i = 0; i < width; i++) {
       if (!mask) {
         if (cursor >= input.length) invalid();
-        word = alphabet.indexOf(input[cursor++]!);
+        word = LZ_STRING_BASE64_ALPHABET.indexOf(input[cursor++]!);
         if (word < 0) invalid();
         mask = 32;
       }
@@ -82,7 +81,6 @@ export function clipboardRecords(text: string): Loose[] {
     bindings.length > 2 * MAX_CANVAS_SHAPES) throw Error("Invalid or oversized tldraw selection");
   if (!shapes.every(isObj) || !bindings.every(isObj)) invalid();
 
-  // A copied root can still point to a page or group outside the selection.
   const ids = new Set(shapes.map((shape) => shape.id));
   const page = { id: "page:clipboard", typeName: "page" };
   if (ids.has(page.id)) invalid();

@@ -10,7 +10,6 @@ interface SearchBarProps {
   readonly onClose: () => void;
 }
 
-/** Minimal `/` search-to-dim bar: filters cards without adding permanent chrome. */
 export const SearchBar = memo(function SearchBar({ query, matchCount, totalCount, onChange, onSubmit, onClose }: SearchBarProps): ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
 

@@ -5,7 +5,6 @@ const MIN_TEXT_PX = 12;
 const MAX_TEXT_PX = 72;
 const DEFAULT_TEXT_PX = 20;
 
-/** Stable rough.js seed per primitive id, so agent sketches never re-jitter between renders. */
 export function seedOf(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
@@ -14,7 +13,6 @@ export function seedOf(id: string): number {
 
 const textSize = (h: number): number => (h > 0 ? Math.min(MAX_TEXT_PX, Math.max(MIN_TEXT_PX, h)) : DEFAULT_TEXT_PX);
 
-/** Agent shape → the same ink shape the human's tools draw, tagged `agent-` and painted in its own color. */
 export function primitiveToInk(p: AgentPrimitive): InkShape | null {
   const { id, kind, x, y, w, h, text, ...style } = p;
   const base = { id: `agent-${id}`, seed: seedOf(id), ...style };
@@ -27,7 +25,6 @@ export function primitiveToInk(p: AgentPrimitive): InkShape | null {
   return kind === "line" || kind === "arrow" ? shape : growLabel(shape);
 }
 
-/** Agent frames as read-only canvas frames (normalized so a negative w/h still draws). */
 export function primitiveFrames(primitives: readonly AgentPrimitive[]): CanvasFrame[] {
   return primitives
     .filter((p) => p.kind === "frame")

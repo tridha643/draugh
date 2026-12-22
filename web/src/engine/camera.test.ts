@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBoundsOrNull, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_PX_PER_S, PAN_SPEED_KEPT_PER_MS, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBoundsOrNull, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
 import { flingDistance, worldToScreen } from "./camera.reference";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
@@ -120,17 +120,14 @@ describe("resolveWheelTarget", () => {
   it("pans the canvas on a horizontal two-finger swipe over a vertically scrollable card", () => {
     const swipe = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: false });
     expect(swipe.target).toBe("canvas");
-    // The swipe's inertia stays on the canvas even as later ticks turn vertical over the same card.
     expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
   });
 
   it("scrolls a card only while it has room in the wheel direction, then lets a fresh gesture pan", () => {
     const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
     expect(start.target).toBe("c1");
-    // Inertia that runs the card into its bottom edge, or wobbles sideways, stays locked to it: no canvas leak.
     const edge = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS, { cardId: "c1", scrollable: false, vertical: false });
     expect(edge.target).toBe("c1");
-    // A new gesture after the lock lapses, still pushing past the edge, pans the canvas.
     const fresh = resolveWheelTarget(edge.next, edge.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", scrollable: false, vertical: true });
     expect(fresh.target).toBe("canvas");
     expect(fresh.next).toEqual({ target: "canvas", at: edge.next.at + WHEEL_LOCK_MS + 1 });
@@ -196,7 +193,6 @@ describe("discrete wheel zoom", () => {
     const spring = retargetZoomSpring(cam0, null, cursor, ZOOM_STEP);
     const pinned = screenToWorld(cam0, cursor);
     const first = stepZoomSpring(spring, 1 / 60);
-    // Eased start: frame 1 covers a small slice of the step, not the whole jump.
     expect(first.camera.z).toBeGreaterThan(1);
     expect(first.camera.z).toBeLessThan(1.1);
     close(screenToWorld(first.camera, cursor), pinned);
@@ -225,7 +221,6 @@ describe("discrete wheel zoom", () => {
     expect(b.velocity).toBeGreaterThan(0);
     expect(b.goal).toBeCloseTo(2 * Math.log(ZOOM_STEP), 12);
     expect(b.lnZ).toBeCloseTo(Math.log(mid.camera.z), 12);
-    // No jump on retarget: the new anchor's world point is read from the live camera.
     const next = stepZoomSpring(b, 0);
     close(next.camera, mid.camera);
   });
@@ -241,7 +236,7 @@ describe("pan inertia", () => {
     let cam: Camera = { x: 0, y: 0, z: 1 };
     let v = { x: 1200, y: -600 };
     const first = stepPanInertia(cam, v, 16);
-    expect(first.velocity.x).toBeCloseTo(1200 * PAN_DECELERATION ** 16, 6);
+    expect(first.velocity.x).toBeCloseTo(1200 * PAN_SPEED_KEPT_PER_MS ** 16, 6);
     expect(first.camera.x).toBeGreaterThan(0);
     expect(first.camera.y).toBeLessThan(0);
     let frames = 0;
@@ -269,7 +264,7 @@ describe("pan inertia", () => {
   });
 
   it("settles a slow release immediately", () => {
-    const r = stepPanInertia({ x: 5, y: 5, z: 2 }, { x: MIN_FLING_SPEED / 8, y: 0 }, 16);
+    const r = stepPanInertia({ x: 5, y: 5, z: 2 }, { x: MIN_FLING_PX_PER_S / 8, y: 0 }, 16);
     expect(r.settled).toBe(true);
     expect(r.velocity).toEqual({ x: 0, y: 0 });
   });
@@ -310,7 +305,6 @@ describe("two-finger touch pinch and Safari gesture", () => {
 
 describe("frameToHostPoint", () => {
   it("maps iframe client px through the frame's scaled box onto host client px", () => {
-    // A 400x300 iframe drawn at 1.5x zoom with its top-left at (100, 60).
     const rect = { left: 100, top: 60, width: 600, height: 450 };
     expect(frameToHostPoint(rect, { w: 400, h: 300 }, { x: 0, y: 0 })).toEqual({ x: 100, y: 60 });
     expect(frameToHostPoint(rect, { w: 400, h: 300 }, { x: 200, y: 100 })).toEqual({ x: 400, y: 210 });
@@ -324,7 +318,6 @@ describe("sidebar-aware framing, log camera, and spring curve", () => {
     const box = { x: 0, y: 0, w: 400, h: 400 };
     const bare = fitBounds(box, vp, 80, 1);
     const withLeft = fitBounds(box, vp, 80, 1, { left: 260 });
-    // Unobstructed center shifts right by 130px (left / 2)
     expect(withLeft.x - bare.x).toBeCloseTo(130, 5);
   });
 
@@ -334,13 +327,11 @@ describe("sidebar-aware framing, log camera, and spring curve", () => {
     let vel = ZERO_GLIDE_VELOCITY;
     const target: Camera = { x: -1000, y: 0, z: 1 };
 
-    // Frame 1 launches smoothly (~5.3% of travel, not an abrupt exponential jump)
     const first = stepSpringCamera(cur, vel, target, vp, 1 / 60, GLIDE_OMEGA_KEY);
     expect(Math.abs(first.camera.x)).toBeGreaterThan(45);
     expect(Math.abs(first.camera.x)).toBeLessThan(65);
     expect(first.velocity.vx).toBeGreaterThan(0);
 
-    // Full 1000px hop settles cleanly under 500ms (~27 frames at 60fps) with zero overshoot
     cur = first.camera;
     vel = first.velocity;
     let frames = 1;
@@ -358,12 +349,10 @@ describe("sidebar-aware framing, log camera, and spring curve", () => {
     expect(cur).toEqual(target);
     expect(vel).toEqual(ZERO_GLIDE_VELOCITY);
 
-    // Mid-flight retarget carries velocity smoothly forward without snapping back
     const mid = stepSpringCamera({ x: 0, y: 0, z: 1 }, ZERO_GLIDE_VELOCITY, { x: -600, y: 0, z: 1 }, vp, 1 / 60);
     const retarget = stepSpringCamera(mid.camera, mid.velocity, { x: -1200, y: 0, z: 1 }, vp, 1 / 60);
     expect(retarget.velocity.vx).toBeGreaterThan(mid.velocity.vx);
 
-    // DPR pixel snapping keeps coordinates crisp on 1x and 2x displays
     expect(snapCameraToDpr({ x: 10.37, y: -4.62, z: 1 }, 2)).toEqual({ x: 10.5, y: -4.5, z: 1 });
   });
 

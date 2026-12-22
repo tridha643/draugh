@@ -18,10 +18,8 @@ const MIN_HANDLE = 16;
 const MAX_HANDLE = 160;
 const HANDLE_RATIO = 0.55;
 
-/** The center of a card or shape frame, in world coordinates. */
 export const frameCenter = (f: Frame): Point => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
 
-/** Point where the ray from the frame's center toward `toward` leaves the frame. */
 export function anchorOnBoundary(frame: Frame, toward: Point): Point {
   const c = frameCenter(frame);
   const dx = toward.x - c.x;
@@ -47,7 +45,6 @@ export function sideAnchor(frame: Frame, side: Side): Point {
   }
 }
 
-/** The pair of sides two frames face each other on; horizontal wins unless the gap is clearly vertical. */
 export function facingSides(from: Frame, to: Frame): readonly [Side, Side] {
   const a = frameCenter(from);
   const b = frameCenter(to);
@@ -67,20 +64,12 @@ export interface Connector {
 
 const fmt = (n: number): string => (Math.round(n * 100) / 100).toString();
 
-/**
- * Bezier handle length for a connector whose ends leave along `side`'s axis. It scales with the gap on that
- * travel axis only (not the diagonal distance) and never exceeds the gap, so a short, sideways-offset hop
- * never loops back past its target edge and through the card title above it.
- */
 function handleLength(start: Point, end: Point, side: Side): number {
   const gap = side === "top" || side === "bottom" ? Math.abs(end.y - start.y) : Math.abs(end.x - start.x);
   return Math.min(MAX_HANDLE, Math.max(Math.min(MIN_HANDLE, gap), gap * HANDLE_RATIO));
 }
 
-/** Smooth single-stroke cubic bezier from one card boundary to another, leaving each side along its normal. */
 export function lineagePath(from: Frame, to: Frame): Connector {
-  // Stay in the gutter between columns, even when the child sits several siblings down.
-  // Manually routed edges keep their original facing anchors.
   let [sa, sb] = facingSides(from, to);
   if (to.x >= from.x + from.w + MIN_HANDLE) [sa, sb] = ["right", "left"];
   if (from.x >= to.x + to.w + MIN_HANDLE) [sa, sb] = ["left", "right"];
@@ -93,7 +82,6 @@ export function lineagePath(from: Frame, to: Frame): Connector {
   return { d, start, end, c1, c2 };
 }
 
-/** Open chevron arrowhead at `tip`, aligned with the tangent coming from `from`. */
 export function arrowHead(tip: Point, from: Point, size = 8): string {
   const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
   const spread = Math.PI / 7;
@@ -102,12 +90,10 @@ export function arrowHead(tip: Point, from: Point, size = 8): string {
   return `M ${fmt(a.x)} ${fmt(a.y)} L ${fmt(tip.x)} ${fmt(tip.y)} L ${fmt(b.x)} ${fmt(b.y)}`;
 }
 
-/** World position of a margin note attached to a card; it travels with the card. */
 export function noteAnchor(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">): Point {
   return { x: frame.x + frame.w + note.dx, y: frame.y + note.dy };
 }
 
-/** Leader from the card edge nearest the note to the note's left edge. */
 export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">): { from: Point; to: Point } {
   const to = noteAnchor(frame, note);
   const y = Math.min(frame.y + frame.h, Math.max(frame.y, to.y));
@@ -115,20 +101,14 @@ export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
   return { from, to };
 }
 
-// ── card-bound edge geometry ────────────────────────────────────────────────
-
-/** The routing, style and bend fields that shape a card-bound edge; absent routing is `curved`, absent style `smooth`. */
 export type EdgeLook = Pick<Edge, "routing" | "style" | "bend">;
 
 export interface EdgeGeometry {
   readonly d: string;
   readonly start: Point;
   readonly end: Point;
-  /** Point the arrowhead's final tangent comes from. */
   readonly tangentFrom: Point;
-  /** On-path midpoint: where the bend handle sits. */
   readonly mid: Point;
-  /** Polyline tracing the path, for hit-testing. */
   readonly samples: readonly Point[];
 }
 
@@ -152,7 +132,6 @@ const quadAt = (a: Point, c: Point, b: Point, t: number): Point => {
   return { x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y };
 };
 
-/** Facing-side anchors both the bent curve and the elbow hang from. */
 function facingAnchors(from: Frame, to: Frame): { start: Point; end: Point; horizontal: boolean } {
   const [sa, sb] = facingSides(from, to);
   return { start: sideAnchor(from, sa), end: sideAnchor(to, sb), horizontal: sa === "left" || sa === "right" };
@@ -164,7 +143,6 @@ function straightEdge(from: Frame, to: Frame): EdgeGeometry {
   return { d: pathThrough([start, end]), start, end, tangentFrom: start, mid: midpoint(start, end), samples: [start, end] };
 }
 
-/** Orthogonal route between facing sides; `bend` slides the middle segment along the travel axis. */
 function elbowEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
   const { start, end, horizontal } = facingAnchors(from, to);
   const m = midpoint(start, end);
@@ -193,7 +171,6 @@ function bentEdgeCore(from: Frame, to: Frame, bend: Point): {
   return { d, start, end, tangentFrom, mid: { x: m.x + bend.x, y: m.y + bend.y }, control: c };
 }
 
-/** Quadratic through `straight midpoint + bend` at t = 0.5, so its control point is `midpoint + 2·bend`. */
 function bentEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
   const core = bentEdgeCore(from, to, bend);
   return {
@@ -211,7 +188,6 @@ function autoCurveEdge(from: Frame, to: Frame): EdgeGeometry {
   return { d: c.d, start: c.start, end: c.end, tangentFrom: c.c2, mid: cubicAt(c, 0.5), samples: sampleCurve((t) => cubicAt(c, t)) };
 }
 
-/** Shaft geometry of a card-bound edge for its routing: straight, elbow, manually bent curve, or the auto curve. */
 export function edgeGeometry(from: Frame, to: Frame, look: EdgeLook = {}): EdgeGeometry {
   const routing = look.routing ?? "curved";
   if (routing === "straight") return straightEdge(from, to);
@@ -219,14 +195,12 @@ export function edgeGeometry(from: Frame, to: Frame, look: EdgeLook = {}): EdgeG
   return look.bend ? bentEdge(from, to, look.bend) : autoCurveEdge(from, to);
 }
 
-/** `bend` that puts the edge's midpoint at world point `p`: its offset from the straight midpoint of the anchors. */
 export function edgeBendAt(from: Frame, to: Frame, p: Point): Point {
   const { start, end } = facingAnchors(from, to);
   const m = midpoint(start, end);
   return { x: p.x - m.x, y: p.y - m.y };
 }
 
-/** Distance from `p` to a polyline. */
 export function polylineDistance(points: readonly Point[], p: Point): number {
   let best = Infinity;
   for (let i = 1; i < points.length; i++) {
@@ -243,7 +217,6 @@ export function polylineDistance(points: readonly Point[], p: Point): number {
 
 type EdgeRef = Pick<Edge, "id" | "from" | "to"> & EdgeLook;
 
-/** Id of the lineage edge whose drawn path passes within `tolerance` of `p`, nearest first. */
 export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeRef[], p: Point, tolerance: number): string | null {
   let hit: string | null = null;
   let bestD = tolerance;
@@ -257,17 +230,13 @@ export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeR
   return hit;
 }
 
-// ── edge rendering: smooth vector or sketchy roughjs ────────────────────────
-
 export interface EdgeShaft {
   readonly shaft: string;
   readonly end: Point;
   readonly tangentFrom: Point;
   readonly mid: Point;
   readonly style: Edge["style"];
-  /** Deterministic roughjs seed for sketchy arrowheads (0 for non-sketchy styles). */
   readonly seed: number;
-  /** Pre-measured SVG shaft length for dashed/dotted styles (0 when not needed). */
   readonly length: number;
 }
 
@@ -284,22 +253,18 @@ export interface EdgePaths extends PathDashes {
 let roughGenerator: RoughGenerator | null = null;
 const roughGen = (): RoughGenerator => (roughGenerator ??= rough.generator());
 
-/** Deterministic non-zero 31-bit roughjs seed from an edge id (FNV-1a), so a sketchy edge never re-jitters. */
 export function edgeSeed(id: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
   return (h >>> 1) || 1;
 }
 
-/** Every stroke set of the given drawables joined into one path `d`, so a sketchy edge stays two `<path>`s. */
 function roughD(g: RoughGenerator, drawables: readonly ReturnType<RoughGenerator["line"]>[]): string {
   return drawables.flatMap((dr) => dr.sets.map((set) => g.opsToPath(set, 2))).join(" ");
 }
 
-/** Knots a sketchy curve is drawn through: every quarter of the curve (t = 0, 0.25, 0.5, 0.75, 1), as Excalidraw does. */
 const CURVE_KNOTS: readonly number[] = [0, 0.25, 0.5, 0.75, 1];
 
-/** Rough barbs read smaller than a crisp chevron of the same length, so sketchy heads draw larger. */
 const SKETCHY_HEAD_SCALE = 1.6;
 
 function sketchyOpts(seed: number): Options {
@@ -325,10 +290,6 @@ function sketchyHead(end: Point, tangentFrom: Point, seed: number, chevron: numb
   return roughD(g, barbs);
 }
 
-/**
- * Zoom-invariant shaft path, endpoint tangent, midpoint, and (for dashed/dotted styles) measured path length.
- * Pair with `edgeHead(shaft, headSize)` so zoom changes never regenerate roughjs shafts or re-measure SVG length.
- */
 export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook): EdgeShaft {
   const routing = edge.routing ?? "curved";
   const style = edge.style;
@@ -412,7 +373,6 @@ export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
   return { shaft, end, tangentFrom, mid, style, seed, length };
 }
 
-/** Zoom-dependent arrowhead and dash metrics derived from an invariant `EdgeShaft`. */
 export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {
   if (shaft.style === "none") return { head: "" };
   const head =
@@ -422,7 +382,6 @@ export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {
   return { head, ...pathDashes(shaft.style, shaft.length, (headSize * 1.5) / 7) };
 }
 
-/** Stable client id for a server edge, which is identified only by its endpoints. */
 export function edgeId(from: string, to: string): string {
   return `${from}->${to}`;
 }
@@ -454,10 +413,6 @@ function computeEdgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
   return { shaft: shaft.shaft, mid: shaft.mid, ...edgeHead(shaft, headSize) };
 }
 
-/**
- * Shaft + arrowhead path data of a card-bound edge in its routing and style.
- * Skips 25-point curve sampling for smooth/straight edges and caches generated paths (especially roughjs) in a bounded LRU.
- */
 export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): EdgePaths {
   const key = edgeCacheKey(from, to, edge, headSize);
   const cached = edgePathCache.get(key);

@@ -36,14 +36,11 @@ export interface Revision {
 const env = import.meta.env as Record<string, string | undefined>;
 const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
-/** Replaying one of these twice leaves the same state, so a write that could not be sent is safe to send later. */
-const REPLAYABLE_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
+const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
 const REPLAY_RETRY_MS = 2000;
-/** Past this many waiting writes a new one fails like any rejected write, so an endless outage cannot grow the outbox forever. */
 const OUTBOX_MAX = 200;
 const JSON_HEADERS = { "content-type": "application/json" };
 
-/** Sandboxed artifact origin (`:4243`). Overridable with `DraughHost.sandboxOrigin` or `VITE_DESK_SANDBOX`. */
 export function sandboxOrigin(): string {
   const hostOrigin = hostSandboxOrigin();
   if (hostOrigin) return hostOrigin;
@@ -52,20 +49,17 @@ export function sandboxOrigin(): string {
   return `${location.protocol}//${location.hostname}:4243`;
 }
 
-/** `path` scoped to `board` with `?board=` (or `&board=`); board `main` keeps the bare path. */
 export function boardPath(path: string, board: string): string {
   if (board === DEFAULT_BOARD_SLUG) return path;
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}board=${encodeURIComponent(board)}`;
 }
 
-/** The board a card belongs to, read off the `?board=` the server puts on non-main card render URLs. */
 export function cardBoard(card: Pick<Card, "url">): string {
   if (!card.url) return DEFAULT_BOARD_SLUG;
   return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_SLUG;
 }
 
-/** The signed `?rt=` render token the server placed on a card's render URL when `publicRead === "off"`, if any. */
 function cardRenderToken(card: Pick<Card, "url">): string | null {
   if (!card.url) return null;
   return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("rt") || null;
@@ -83,7 +77,6 @@ function shouldUseBrowserOrigin(cardUrl: string | undefined): boolean {
   return isRemoteBrowser && (!cardUrl || isLoopbackCardUrl(cardUrl));
 }
 
-/** Configured sandbox origin expected for a card's iframe. */
 export function cardSandboxOrigin(card: Pick<Card, "url">): string {
   const hostOrigin = hostSandboxOrigin();
   if (hostOrigin) return hostOrigin;
@@ -94,7 +87,6 @@ export function cardSandboxOrigin(card: Pick<Card, "url">): string {
   return sandboxOrigin();
 }
 
-/** `GET /v1/cards/:id?raw=1` on the card's own board. */
 export function cardRawUrl(card: Pick<Card, "id" | "url">, board = cardBoard(card)): string {
   const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, board);
   return `${apiBase()}${path}`;
@@ -120,7 +112,6 @@ export function sandboxUrl(
   return `${base}${separator}${params.toString()}`;
 }
 
-/** `GET /v1/cards/:id/markdown` on the card's own board. */
 export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
   const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card));
   return `${apiBase()}${path}`;
@@ -135,7 +126,6 @@ export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
   return `${apiBase()}${path}`;
 }
 
-/** History arrives newest-first; the Deep Dive lists `v1 … vN` so the last pill is the latest revision. */
 export function oldestFirst(revisions: readonly Revision[]): Revision[] {
   const reversed = revisions.toReversed();
   const allNumbered = reversed.every((revision) => Number.isFinite(revisionNumber(revision)));
@@ -143,10 +133,6 @@ export function oldestFirst(revisions: readonly Revision[]): Revision[] {
   return reversed.toSorted((left, right) => revisionNumber(left) - revisionNumber(right));
 }
 
-/**
- * The status after the live link opens or drops. A link that was live, or whose board loaded over HTTP, is
- * `reconnecting` while it retries; one that never reached the server at all is `offline`, or `denied` if it answered 401 or 403.
- */
 export function linkStatus(
   previous: ConnectionStatus,
   signal: "open" | "drop",
@@ -159,9 +145,7 @@ export function linkStatus(
   return denied ? "denied" : "offline";
 }
 
-/** The request never reached Draugh: the network failed, or a gateway in front of it answered for it. */
 class UnreachableError extends Error {}
-/** Draugh answered that this browser may not read the board. */
 class DeniedError extends Error {}
 
 interface LiveFeed {
@@ -174,11 +158,9 @@ interface LiveFeed {
 interface LiveLink {
   readonly opened: () => void;
   readonly message: (type: string, data: string, lastEventId: string) => void;
-  /** `closed` means the connection will not come back by itself, so the loop schedules a retry. */
-  readonly lost: (closed: boolean) => void;
+  readonly lost: (closedForGood: boolean) => void;
 }
 
-/** A write that could not reach the server; `settle` resolves the caller's promise once it is sent or refused. */
 interface OwedWrite {
   readonly path: string;
   readonly method: string;
@@ -186,7 +168,6 @@ interface OwedWrite {
   readonly settle: (output: unknown) => void;
 }
 
-/** A frame PATCH; `sending` stays null while it waits for the card's previous one. */
 interface FrameWrite {
   body: Record<string, unknown>;
   readonly start: () => Promise<unknown>;
@@ -196,35 +177,26 @@ interface FrameWrite {
 
 export class DeskClient {
   online = false;
-  /** The board read was refused, so the sample board is showing for lack of access rather than a lost connection. */
   private denied = false;
-  /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
   readonly = false;
-  /** Called with the number of writes waiting in the outbox whenever it changes. */
   onPending: ((count: number) => void) | null = null;
-  /** Writes made while the server was unreachable, oldest first. */
   private readonly owed: OwedWrite[] = [];
   private replaying = false;
   private replayTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Newest write sent per `METHOD path`, so a stale failure never replays over a later write to the same resource. */
   private readonly sent = new Map<string, number>();
   private writeSeq = 0;
   private readonly writes = new Set<Promise<unknown>>();
   private readonly cardWrites = new Set<Promise<unknown>>();
-  /** Card writes started so far, so a Board read can tell that one ran beside it. */
   cardWriteCount = 0;
-  /** The newest frame PATCH per card. */
   private readonly frameWrites = new Map<string, FrameWrite>();
   private readonly waitingFrames = new Set<FrameWrite>();
   private readonly noteUpdates = new Map<string, Promise<unknown>>();
 
-  /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
     private readonly base = apiBase(),
     readonly board = DEFAULT_BOARD_SLUG,
   ) {}
 
-  /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */
   async loadBoard(signal?: AbortSignal): Promise<{
     board: Board;
     palette: Palette | null;
@@ -245,10 +217,6 @@ export class DeskClient {
     }
   }
 
-  /**
-   * Sends the outbox oldest first. A write the server refuses is dropped like any rejected write; the first one
-   * that still cannot reach it stops the run, and the outbox tries again after `REPLAY_RETRY_MS`.
-   */
   async replay(): Promise<void> {
     if (this.replaying) return;
     this.replaying = true;
@@ -272,14 +240,8 @@ export class DeskClient {
     }
   }
 
-  /**
-   * `zIndex` is the card's dense integer stack rank (0 = bottom); the server stores integers only. When only
-   * stack rank shifted (`geomChanged: false`), send `{ zIndex }` alone so stale local coordinates can never
-   * clobber a concurrent remote move.
-   */
   patchFrame(card: Card, zIndex: number, geomChanged = true): Promise<unknown> {
     const { x, y, w, h, heightMode } = card.frame;
-    // The server locks a patched `h` to `fixed` unless the mode rides along, so an `auto` card stays `auto` when moved.
     let body: Record<string, unknown> = { zIndex };
     if (geomChanged) {
       body = heightMode ? { x, y, w, h, zIndex, heightMode } : { x, y, w, h, zIndex };
@@ -287,32 +249,24 @@ export class DeskClient {
     return this.sendFrame(card.id, body, true);
   }
 
-  /** A settled auto-fit height: the server updates the current height without creating a revision, so Activity stays quiet. */
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {
     return this.sendFrame(cardId, { h: height, reason: "autofit" }, keepalive);
   }
 
-  /** `PUT /v1/board/canvas` (human-only): every human ink shape and grouping frame; true on 200. */
   async saveCanvas(body: string, keepalive = false): Promise<boolean> {
     return (await this.sendRaw("/v1/board/canvas", "PUT", body, keepalive)) !== null;
   }
 
-  /**
-   * Replaces every edge pointing at `toCardId` (the server keys edges by their target card) via
-   * `PATCH /v1/cards/:id/frame`.
-   */
   async patchIncomingEdges(toCardId: string, edges: readonly Edge[]): Promise<boolean> {
     const wire = edges.filter((edge) => edge.to === toCardId).map(edgeWire);
     return (await this.sendFrame(toCardId, { edges: wire }, true)) !== null;
   }
 
-  /** Region or pen mark (no card required); resolves to the server mark id (`m7`) or null when offline/rejected. */
   async postRegionMark(mark: RegionMark): Promise<string | null> {
     const saved = await this.send("/v1/marks", "POST", mark, { "Idempotency-Key": createIdempotencyKey() });
     return isObj(saved) && typeof saved.id === "string" ? saved.id : null;
   }
 
-  /** Create-only card write (`If-None-Match: *`); `zIndex` is the new card's integer stack rank (top = card count). */
   async createCard(
     id: string,
     body: { kind: CardKind; title: string; content: string; frame: Frame },
@@ -341,7 +295,6 @@ export class DeskClient {
     return result !== null;
   }
 
-  /** `POST /v1/cards/:id/fork`: a sibling variant to the right with a lineage edge; resolves to its id. */
   async forkCard(id: string): Promise<string | null> {
     const output = await this.send(`/v1/cards/${encodeURIComponent(id)}/fork`, "POST", {
       idempotencyKey: createIdempotencyKey(),
@@ -349,7 +302,6 @@ export class DeskClient {
     return isObj(output) && typeof output.id === "string" ? output.id : null;
   }
 
-  /** Raw image or video upload → `/a/<id>.<ext>`, or null when offline or rejected. */
   async uploadAsset(file: Blob, mimeType?: string): Promise<string | null> {
     if (!this.online || this.readonly) return null;
     try {
@@ -365,7 +317,6 @@ export class DeskClient {
     }
   }
 
-  /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). Its local id is the key, so a retry makes no second note. */
   async postNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
@@ -388,7 +339,6 @@ export class DeskClient {
     return toMark(response);
   }
 
-  /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, size (`null` clears it), and position; true on 200. */
   async updateNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<boolean> {
     const note = mark.note;
     if (!note) return false;
@@ -407,19 +357,16 @@ export class DeskClient {
     return response !== null;
   }
 
-  /** `GET /v1/board/history`: board snapshots newest first, or null when offline or rejected. */
   async boardHistory(limit = 40): Promise<BoardSnapshot[] | null> {
     const output = await this.send(`/v1/board/history?limit=${limit}`, "GET");
     return isObj(output) ? toSnapshots(output.snapshots) : null;
   }
 
-  /** `GET /v1/trace`: the board's newest agent trace steps, oldest first, or null when offline or rejected. */
   async trace(limit = 500): Promise<TraceStep[] | null> {
     const output = await this.send(`/v1/trace?limit=${limit}`, "GET");
     return isObj(output) ? toTraceSteps(output.steps) : null;
   }
 
-  /** Human-only `POST /v1/board/restore`: brings `targetSha` back as a new snapshot; null when offline or rejected. */
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
     while (this.writes.size || this.noteUpdates.size) {
       const results = await Promise.all([...this.writes, ...this.noteUpdates.values()]);
@@ -449,7 +396,6 @@ export class DeskClient {
 
   private pendingReview?: { fingerprint: string; key: string };
 
-  /** Human-only `POST /v1/feedback/submit`: sends unsubmitted open marks (or explicit `markIds`) as one review batch. */
   async submitFeedback(
     request: SubmitFeedbackRequest = {},
     revision?: string,
@@ -459,7 +405,6 @@ export class DeskClient {
     readonly markIds: readonly string[];
     readonly count: number;
   } | null> {
-    // A dropped response leaves the same Send retryable. A changed draft gets a new key.
     const fingerprint = JSON.stringify([request, revision]);
     if (this.pendingReview?.fingerprint !== fingerprint) {
       this.pendingReview = { fingerprint, key: createIdempotencyKey() };
@@ -477,7 +422,6 @@ export class DeskClient {
     };
   }
 
-  /** Resolves to the ingested card ids (`x-<tweetId>`), or null when offline or rejected. */
   async ingestX(url: string): Promise<string[] | null> {
     const output = await this.send("/v1/ingest/x", "POST", {
       refs: [url],
@@ -489,7 +433,6 @@ export class DeskClient {
     );
   }
 
-  /** `DELETE /v1/cards/:id` (human-only); true on 200. */
   async deleteCard(id: string): Promise<boolean> {
     const response = await this.send(
       `/v1/cards/${encodeURIComponent(id)}`,
@@ -505,21 +448,18 @@ export class DeskClient {
     return this.send("/v1/board/palette", "PUT", { palette }, undefined, true);
   }
 
-  /** Share the latest revision through the authenticated app, without copying the iframe's render token. */
   cardPermalink(card: Pick<Card, "id" | "url">): string {
     const base = new URL(this.base || "/", location.href);
     const path = boardPath(`/p/${encodeURIComponent(card.id)}`, card.url ? cardBoard(card) : this.board);
     return base.origin + base.pathname.replace(/\/+$/, "") + path;
   }
 
-  /** The card as portable Markdown; rejects when offline or missing, so a clipboard write reports the failure. */
   async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
     const response = await fetch(cardMarkdownUrl(card));
     if (!response.ok) throw new Error(`markdown export → ${response.status}`);
     return response.text();
   }
 
-  /** `POST /v1/cards/revert`: writes `targetSha`'s content as a new revision; true on 200. */
   async revertCard(cardId: string, targetSha: string): Promise<boolean> {
     const response = await this.send("/v1/cards/revert", "POST", {
       cardId,
@@ -547,10 +487,6 @@ export class DeskClient {
     }));
   }
 
-  /**
-   * SSE live updates with Last-Event-ID resume, automatic recovery if a server restart closes the stream,
-   * and an `onReconnect` hook so the caller catches up on anything changed while disconnected.
-   */
   subscribe(
     since: number,
     onEvent: (event: DeskEvent) => void,
@@ -568,7 +504,6 @@ export class DeskClient {
       const handleMessage = (message: MessageEvent<string>): void =>
         link.message(message.type, message.data, message.lastEventId);
       eventSource.onopen = link.opened;
-      // An `EventSource` that is not `CLOSED` reconnects by itself.
       eventSource.onerror = () => link.lost(eventSource.readyState === EventSource.CLOSED);
       eventSource.onmessage = handleMessage;
       for (const eventType of STREAM_EVENT_TYPES) {
@@ -578,12 +513,6 @@ export class DeskClient {
     });
   }
 
-  // ── Internal HTTP & outbox transport ────────────────────────────────────────
-
-  /**
-   * Sends a card's frame PATCHes one at a time, so quick moves land in order. A waiting PATCH gives way to a newer one
-   * that sets all the same fields.
-   */
   private sendFrame(cardId: string, body: Record<string, unknown>, keepalive: boolean): Promise<unknown> {
     const path = `/v1/cards/${encodeURIComponent(cardId)}/frame`;
     const last = this.frameWrites.get(cardId);
@@ -597,7 +526,6 @@ export class DeskClient {
       return write.sending;
     };
     const write: FrameWrite = { body, start, sending: null, done: Promise.resolve() };
-    // The outbox keeps its own order, so a PATCH never waits for one that is already in it.
     const waits = last && !(last.sending && this.owed.some((owed) => owed.path === path));
     if (waits) this.waitingFrames.add(write);
     write.done = waits ? last.done.then(start) : start();
@@ -609,7 +537,6 @@ export class DeskClient {
     return write.done;
   }
 
-  /** The page is closing: sends every waiting frame PATCH now instead of losing it. */
   flushFrames(): void {
     for (const write of this.waitingFrames) void write.start();
   }
@@ -651,11 +578,6 @@ export class DeskClient {
     return this.sendRaw(path, method, serializedBody, keepalive, headers);
   }
 
-  /**
-   * `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). A plain
-   * `PUT` / `PATCH` / `DELETE` that cannot reach the server waits in the outbox and resolves once it is replayed, so
-   * an edit made during an outage is a slow write, not a lost one.
-   */
   private sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
     const pending = this.performRequest(path, method, body, keepalive, headers);
     if (method !== "GET") {
@@ -682,8 +604,8 @@ export class DeskClient {
   ): Promise<unknown> {
     if (!this.online || (this.readonly && method !== "GET")) return null;
     const request = { method, body, headers, ...(keepalive ? { keepalive } : {}) };
-    // Conditional and idempotency-keyed writes report their own failure; replaying them later could contradict it.
-    const replayable = headers === undefined && REPLAYABLE_METHODS.has(method);
+    const isConditionalOrKeyed = headers !== undefined;
+    const replayable = !isConditionalOrKeyed && IDEMPOTENT_METHODS.has(method);
     return replayable ? this.performReplayable(path, request) : this.json(path, request).catch(() => null);
   }
 
@@ -692,7 +614,6 @@ export class DeskClient {
     const resourceKey = `${method} ${path}`;
     const seq = ++this.writeSeq;
     this.sent.set(resourceKey, seq);
-    // Whatever already waits must land first, or the replay would overwrite this newer edit.
     if (this.owed.length > 0) return this.enqueueOutbox(path, method, body);
     try {
       return await this.json(path, request);
@@ -723,10 +644,6 @@ export class DeskClient {
     }, REPLAY_RETRY_MS);
   }
 
-  /**
-   * The same live feed over `GET /v1/ws` for hosts whose edge speaks WebSockets (hibernatable Durable Objects):
-   * one JSON event per text frame, `?since=` resume on every reconnect, and the same backoff as SSE.
-   */
   private subscribeSocket(feed: LiveFeed): () => void {
     if (typeof WebSocket === "undefined") return this.noLiveFeed(feed.onStatus);
     return this.liveFeed({ ...feed, syncFirstOpen: false }, (fromSeq, link) => {
@@ -743,11 +660,6 @@ export class DeskClient {
     return () => undefined;
   }
 
-  /**
-   * The reconnect loop both transports share: resume after the last seen `seq`, back off 1s doubling to 5s once
-   * a connection is gone (retrying at once when the browser comes back online), replay the outbox on every open,
-   * and ignore every callback from a replaced connection or after dispose.
-   */
   private liveFeed(
     feed: LiveFeed & { readonly syncFirstOpen: boolean },
     openConnection: (since: number, link: LiveLink) => { close(): void },
@@ -782,7 +694,6 @@ export class DeskClient {
           const runSync = (): void => {
             if (shouldResync && !isStale()) feed.onReconnect?.();
           };
-          // Edits made while the link was down go out first, so the catch-up read already includes them.
           if (this.owed.length === 0) runSync();
           else void this.replay().then(runSync);
         },
@@ -792,11 +703,11 @@ export class DeskClient {
           if (event.seq > lastSeq) lastSeq = event.seq;
           feed.onEvent(event);
         },
-        lost: (closed) => {
+        lost: (closedForGood) => {
           if (isStale()) return;
           needsSync = feed.syncFirstOpen;
           reportStatus("drop");
-          if (!closed) return;
+          if (!closedForGood) return;
           currentConnection.close();
           activeSource = null;
           const delay = retryDelayMs;
@@ -807,7 +718,6 @@ export class DeskClient {
       activeSource = currentConnection;
     };
 
-    // The browser knows the network is gone before the stream times out, and knows it is back before the backoff ends.
     const handleOffline = (): void => {
       if (status === "live") reportStatus("drop");
     };

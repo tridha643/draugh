@@ -36,14 +36,13 @@ function point(v: unknown): Point {
   return { x: number(v.x), y: number(v.y) };
 }
 
-// IEEE 754 binary16, including subnormals. Avoid requiring DataView.getFloat16 on older webviews.
-function half(bits: number): number {
+// why: older webviews have no `DataView.getFloat16`.
+function float16FromBits(bits: number): number {
   const e = (bits >> 10) & 31;
   const m = bits & 1023;
   return (bits & 32768 ? -1 : 1) * (e === 31 ? NaN : e === 0 ? m * 2 ** -24 : (1024 + m) * 2 ** (e - 25));
 }
 
-/** v5 paths contain an initial float32 vertex followed by pairs or triples of float16 deltas. */
 function strokePoints(segment: Loose): InkPoint[] {
   if (Array.isArray(segment.points))
     return list(segment.points).map((p) => [number(p.x), number(p.y), number(p.z, 0.5)]);
@@ -58,7 +57,7 @@ function strokePoints(segment: Loose): InkPoint[] {
     const first = delta && cursor === 0;
     for (let i = 0; i < dim; i++) {
       values[i] = number(
-        first ? view.getFloat32(cursor, true) : (delta ? values[i]! : 0) + half(view.getUint16(cursor, true)),
+        first ? view.getFloat32(cursor, true) : (delta ? values[i]! : 0) + float16FromBits(view.getUint16(cursor, true)),
       );
       cursor += first ? 4 : 2;
     }
@@ -115,14 +114,12 @@ const isHex = (v: unknown) => /^#[a-f0-9]{6}$/i.test(str(v));
 const WIDTHS = new Map([["s", 2], ["l", 7], ["xl", 12]]);
 const FONT_SIZES = new Map([["s", 18], ["l", 36], ["xl", 44]]);
 
-/** One native shape as it is read: its props and meta, plus the ink values every kind derives from them. */
 interface Native {
   readonly type: string;
   readonly p: Loose;
   readonly meta: Loose;
   readonly warnings: Set<string>;
   readonly scale: number;
-  /** Stroke width of the native size name, scaled. */
   readonly width: number;
   readonly strokeWidth: number;
   readonly fontSize: number;
@@ -133,7 +130,6 @@ function readNative(type: string, p: Loose, meta: Loose, warnings: Set<string>):
   const scale = number(p.scale, 1);
   const size = str(p.size);
   const width = (WIDTHS.get(size) ?? 4) * scale;
-  // Draugh's own color only holds while tldraw still shows the palette color it was exported as.
   const keepsColor = meta.draughPalette === p.color && isHex(meta.draughColor);
   return {
     type,
@@ -276,7 +272,6 @@ function readLine(native: Native): Loose | null {
   };
 }
 
-/** An arrow end's own point, or `bound` while a binding places it. */
 const arrowEnd = (end: unknown, bound: Point) => (isObj(end) && end.type === "binding" ? bound : point(end));
 
 function arrowCurve(a: Point, b: Point, bend: number): Point | undefined {
@@ -320,7 +315,6 @@ type Transform = Point & { rotation: number; parentId?: string; groupId?: string
 type Page = { ink: InkShape[]; frames: CanvasFrame[] };
 type Endpoints = { start?: Loose; end?: Loose };
 
-/** Older arrows kept each binding inside the endpoint instead of a separate record. */
 function inlineBindings(props: Loose): Endpoints {
   const ends: Endpoints = {};
   for (const end of ["start", "end"] as const) {
@@ -330,7 +324,6 @@ function inlineBindings(props: Loose): Endpoints {
   return ends;
 }
 
-/** Every shape's new id, and its children in file order. */
 function indexShapes(records: Loose[], prefix: string) {
   const ids = new Map<string, string>();
   const children = new Map<string, Loose[]>();
@@ -347,7 +340,6 @@ function indexShapes(records: Loose[], prefix: string) {
   return { ids, children };
 }
 
-/** Every bound arrow's endpoints by its new id. A separate binding record wins over an inline one. */
 function indexBindings(records: Loose[], ids: ReadonlyMap<string, string>): Map<string, Endpoints> {
   const bindings = new Map<string, Endpoints>();
   const bind = (id: unknown, ends: Endpoints) => {
@@ -380,7 +372,6 @@ function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<strin
     warnings.add("Skipped " + str(r.type).slice(0, 32));
     return null;
   }
-  // tldraw rotates around the record's origin. Draugh rotates around the bounds center.
   const center = boundsCenter(inkShapeBounds(shape)),
     adjusted = rotatePoint(center, origin, rotation);
   return translateShape(shape, x + adjusted.x - center.x, y + adjusted.y - center.y);
@@ -442,7 +433,6 @@ function bindArrows(
       return;
     }
     let anchor = point(r.props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
-    // A center binding is automatic. Face the opposite endpoint in the target's local axes.
     if (r.props.isPrecise === false || (anchor.x === 0.5 && anchor.y === 0.5)) {
       const b = target.bounds;
       const local = rotatePoint(toward, boundsCenter(b), -target.rotation);
@@ -461,7 +451,6 @@ function bindArrows(
   });
 }
 
-/** Append pages side-by-side to the right of the board. No existing shape or ID is replaced. */
 export function importTldr(board: Board, json: string, prefix: string) {
   let file: unknown;
   try {

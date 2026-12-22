@@ -5,7 +5,6 @@ import { Icon, MorphIcon } from "../components/icons";
 import { zoomShortcut } from "../engine/interaction";
 import { agentBadge, elementBadge, isLocalNoteId, lineRangeLabel, markRef, noteKey, noteKeyAction, type NoteCommitVia, type NoteResizeEdge, type NoteSendState } from "../engine/notes";
 
-/** Middle / right drags and the Hand tool (Space included) pan the canvas right through a note; other presses stay on it. */
 const panPassesThrough = (e: ReactPointerEvent<HTMLElement>): boolean =>
   e.button === 1 || e.button === 2 || e.currentTarget.closest('.canvas[data-tool="hand"]') !== null;
 
@@ -22,31 +21,21 @@ const SEND_TEXT: Record<NoteSendState, { readonly chip: string; readonly title: 
   sent: { chip: "Sent", title: "Sent to agent · click to send again" },
   edited: { chip: "Edited", title: "Edited since it was sent · click to send the new text" },
 };
-/** How long the Copy and Send buttons hold their confirmation icon. */
 const CONFIRM_MS = 1400;
 
 interface MarkNoteProps {
   readonly mark: Mark;
-  /** World top-left of the note. */
   readonly at: Point;
   readonly autoFocus?: boolean;
   readonly selected?: boolean;
-  /** Draft, sent, or edited since it was sent; human notes only. */
   readonly sendState?: NoteSendState;
-  /** Live textarea value on every keystroke; the parent debounces `PATCH /v1/marks/:id`. */
   readonly onInput: (id: string, text: string) => void;
-  /** An edit ended; `touched` is true once the human has typed into this note. */
   readonly onCommit: (id: string, text: string, via: NoteCommitVia, touched: boolean) => void;
-  /** The textarea took or lost focus; `key` is the note's stable `noteKey`. */
   readonly onEditing?: (key: string, editing: boolean) => void;
   readonly onResolve: (id: string) => void;
-  /** Copies a paste block (mark, card, element, note text) the human can hand straight to an agent; resolves true once copied. */
   readonly onCopyForAgent: (id: string) => Promise<boolean>;
-  /** Sends just this open human note to subscribed agents (`POST /v1/feedback/submit`); resolves true once sent. */
   readonly onSend?: (id: string) => Promise<boolean>;
-  /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
-  /** Edge or corner handle press: drag resizes the note in world units. */
   readonly onResizePointerDown: (id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
@@ -79,11 +68,6 @@ function markNotePropsEqual(a: MarkNoteProps, b: MarkNoteProps): boolean {
   );
 }
 
-/**
- * Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text, inside any manual
- * size dragged from its right edge, bottom edge, or corner. Enter or Cmd/Ctrl+Enter saves, Shift+Enter adds a line,
- * Tab saves and spawns the next one, Escape cancels the edit. Its tone is picked in the toolbar, also mid-edit.
- */
 export const MarkNote = memo(function MarkNote({
   mark,
   at,
@@ -106,7 +90,6 @@ export const MarkNote = memo(function MarkNote({
   const h = mark.note?.h;
   const key = noteKey(mark);
   const touchedRef = useRef(false);
-  /** A key already ended this edit, so the blur it causes must not commit a second time. */
   const endedRef = useRef(false);
   const [blank, setBlank] = useState(() => text.trim() === "");
   const [sending, setSending] = useState<"idle" | "busy" | "done">("idle");
@@ -118,7 +101,6 @@ export const MarkNote = memo(function MarkNote({
       for (const t of timers) clearTimeout(t);
     };
   }, []);
-  /** Runs `after` once the confirmation icon has been on screen for `CONFIRM_MS`. */
   const afterConfirm = (after: () => void): void => {
     const timer = setTimeout(() => {
       confirmTimersRef.current.delete(timer);
@@ -131,7 +113,6 @@ export const MarkNote = memo(function MarkNote({
     if (autoFocus) textRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
-  // Uncontrolled while focused so SSE refreshes never fight the cursor; external text lands once the human looks away.
   useLayoutEffect(() => {
     const el = textRef.current;
     if (!el) return;
@@ -140,7 +121,6 @@ export const MarkNote = memo(function MarkNote({
     autoGrow(el);
   }, [text, w]);
 
-  /** Ends the edit from the keyboard: the note saves or reverts first, then gives up focus without a second commit. */
   const endEdit = (el: HTMLTextAreaElement, via: Exclude<NoteCommitVia, "blur">): void => {
     if (via === "cancel") {
       el.value = text;
@@ -152,7 +132,6 @@ export const MarkNote = memo(function MarkNote({
     if (via !== "tab") el.blur();
   };
 
-  // An unsaved note with no text has nothing an agent could read; every other note can be sent or copied.
   const unsendable = blank && isLocalNoteId(mark.id);
   const human = mark.authorKind !== "agent";
   const send = human && sendState ? SEND_TEXT[sendState] : undefined;
@@ -275,14 +254,12 @@ export const MarkNote = memo(function MarkNote({
             onEditing?.(key, true);
           }}
           onBlur={(e) => {
-            // The window lost focus, not the note: the caret comes back with the window, so the edit stays open.
             if (!document.hasFocus()) return;
             onEditing?.(key, false);
             if (endedRef.current) return;
             onCommit(mark.id, e.currentTarget.value, "blur", touchedRef.current);
           }}
           onKeyDown={(e) => {
-            // Cmd/Ctrl +, - and 0 zoom the canvas even mid-edit; every other key stays inside the note.
             if (zoomShortcut(e) !== null) return;
             e.stopPropagation();
             const action = noteKeyAction({ key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing });

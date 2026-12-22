@@ -75,7 +75,6 @@ export interface DragNoteBinding {
   readonly mark: Mark;
   readonly el: HTMLElement | null;
   readonly leaderEl: SVGPathElement | null;
-  /** Bounds of the note's object at a drag offset. */
   readonly boundsAt: (dx: number, dy: number) => Bounds;
 }
 
@@ -97,18 +96,12 @@ export interface PinnedShapeNote {
   readonly leaderEl: SVGPathElement | null;
 }
 
-/** Bound arrows that ride along with a drag, previewed imperatively in ActiveInkOverlay (zero React renders). */
 export interface FollowPlan {
   readonly targetIndex: SnapTargetIndex;
-  /** Target keys (`card:id`, `shape:id`, `frame:id`) that move with the drag. */
   readonly carried: ReadonlySet<string>;
-  /** Bound line shapes following this drag. */
   readonly followers: readonly LineInk[];
-  /** A lone selected line being moved: previewed imperatively so its ends can magnet-snap. */
   readonly loneLine: LineInk | null;
-  /** Original `<g data-ink-id>` elements hidden via journal while the imperative preview renders them. */
   readonly hiddenEls: readonly SVGElement[];
-  /** Open notes pinned to a follower or lone line so they travel smoothly too. */
   readonly pinnedNotes: readonly PinnedShapeNote[];
 }
 
@@ -135,9 +128,7 @@ export interface MoveSession {
   readonly cards: DragCardBinding[];
   readonly notes: DragNoteBinding[];
   readonly edges: DragEdgeBinding[];
-  /** Selected ink groups, moved by CSS transform until the single pointerup commit. */
   readonly ink: SVGElement[];
-  /** Carry the rigging box with the selection (its imperative `setDragOffset`). */
   readonly carryRig: boolean;
   readonly follow: FollowPlan | null;
 }
@@ -151,7 +142,6 @@ export type Gesture =
       velocity: PanVelocity;
       at: number;
     }
-  /** Two-finger touch: pinch-zoom around the midpoint and pan with it, from the camera and finger spots at touchdown. */
   | { kind: "pinch"; start: Camera; ids: readonly [number, number]; from: readonly [Point, Point] }
   | {
       kind: "move";
@@ -173,7 +163,6 @@ export type Gesture =
       cardIds: ReadonlySet<string>;
       inkIds: ReadonlySet<string>;
       result: Board | null;
-      /** Pre-indexed snap targets and DOM bindings built once at drag start for 0-setDraft rig frames. */
       dom: RigDomBindings;
     }
   | {
@@ -190,7 +179,6 @@ export type Gesture =
         shapes: { id: string; bounds: Bounds; clip: Bounds | undefined }[];
         notes: { key: string; box: Bounds }[];
       };
-      /** Selection before the press, put back when Escape cancels the marquee. */
       prev: SelectionSnapshot;
     }
   | {
@@ -205,13 +193,10 @@ export type Gesture =
       x2: number;
       y2: number;
       fill: boolean;
-      /** Draw-to-shape: snap the finished stroke to a rough primitive. */
       recognize: boolean;
       snapped?: Extract<InkShape, { x1: number }>;
       highlighter?: boolean;
-      /** Arrow tool: card the drag started on; releasing on another card connects them. */
       fromCard: string | null;
-      /** Line / arrow: pre-indexed magnetic targets and the ports each end is snapped to. */
       targetIndex: SnapTargetIndex | null;
       startHit: SnapHit | null;
       endHit: SnapHit | null;
@@ -220,11 +205,8 @@ export type Gesture =
       kind: "erase";
       base: Board;
       result: Board;
-      /** Last pointer sample already erased along; the next segment starts here. */
       last: Point;
-      /** Pointer samples since the last frame, erased segment by segment so a fast swipe skips nothing. */
       trail: Point[];
-      /** Ink as drawn at press time: anchored shapes at their scrolled spot, hidden ones left out. */
       visual: readonly InkShape[];
     }
   | { kind: "frame-draw"; origin: Point }
@@ -240,13 +222,11 @@ export type Gesture =
       session: MoveSession | null;
       frameEls: { el: HTMLElement; base: Bounds; clip: SVGRectElement | null }[];
       inkEls: SVGElement[];
-      /** Notes pinned to the frame or to ink inside it; card notes ride `session`. */
       notes: DragNoteBinding[];
       follow: FollowPlan | null;
     }
   | { kind: "lasso"; points: Point[] }
   | { kind: "laser" }
-  /** Dragging a selected edge's midpoint handle: bends the card-bound curve (or slides the elbow) via DOM journal. */
   | {
       kind: "edge-bend";
       id: string;
@@ -262,7 +242,6 @@ export type Gesture =
       kind: "note-move";
       id: string;
       origin: Point;
-      /** Note top-left at press time, in world units. */
       start: Point;
       frame: Frame | null;
       size: NoteSize;
@@ -271,7 +250,6 @@ export type Gesture =
       snapIndex: SnapIndex;
       moved: boolean;
       at: Point;
-      /** Shift-press: a click toggles this note in the selection instead of selecting it alone. */
       shift: boolean;
     }
   | {
@@ -279,20 +257,17 @@ export type Gesture =
       id: string;
       edge: NoteResizeEdge;
       origin: Point;
-      /** Note box at press time, in world units. */
       start: NoteSize;
       el: HTMLElement | null;
       size: NoteSize;
     };
 
-/** Latest pointer sample of a drag, painted on the next animation frame. */
 export interface PendingMove {
   readonly world: Point;
   readonly altKey: boolean;
   readonly shiftKey: boolean;
 }
 
-/** Gestures that hide the selection toolbar from pointerdown; drags hide it once they actually move. */
 export const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set([
   "pan",
   "pinch",
@@ -305,7 +280,6 @@ export const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set([
   "laser",
 ]);
 
-/** Single-pointer gestures a second touch turns into a pinch: none has written to the board yet, so dropping them is clean. */
 export const PINCH_PREEMPTS: ReadonlySet<Gesture["kind"]> = new Set([
   "pan",
   "marquee",
@@ -349,7 +323,6 @@ export function materializeDraw(
   );
 }
 
-/** Queries DOM elements for every edge connected to at least one moving card. */
 export function collectEdgeBindings(
   world: HTMLElement | null,
   edges: readonly Edge[],
@@ -381,7 +354,6 @@ export function collectEdgeBindings(
   return bindings;
 }
 
-/** A follow plan when the drag carries a bound arrow's target (or moves a lone line), else null: zero setDraft renders. */
 export function planFollow(
   world: HTMLElement | null,
   base: Board,

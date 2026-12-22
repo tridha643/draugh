@@ -1,4 +1,3 @@
-/** Panels loaded on demand. `useBoardChrome` preloads them and `BoardHud` renders them, so neither imports the other. */
 export const loadCommandPalette = () =>
   import("./CommandPalette").then((mod) => ({ default: mod.BoardCommandPalette }));
 export const loadSelectionToolbar = () =>

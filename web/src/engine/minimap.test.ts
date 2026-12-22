@@ -99,7 +99,6 @@ describe("minimap", () => {
   it("hit-tests the rect as drawn: a view pinned to the edge is grabbable, and its drag stays 1:1", () => {
     const t = minimapTransform({ x: 0, y: 0, w: 1480, h: 440 });
     const vp = { w: 1000, h: 600 };
-    // The camera looks far right of the board, so the true rect is off the map and the drawn one pins to the right edge.
     const cam = { x: -6000, y: 0, z: 1 };
     const real = boundsToMinimap(t, viewportWorldRect(cam, vp));
     const drawn = clampViewRect(real);
@@ -109,7 +108,6 @@ describe("minimap", () => {
     if (!grab) throw new Error("the drawn rect must be grabbable");
     expect(minimapPointToCamera(t, press, cam, vp, grab).x).toBeCloseTo(cam.x);
     expect(minimapPointToCamera(t, { x: press.x - 4, y: press.y }, cam, vp, grab).x).toBeCloseTo(cam.x + 4 / t.scale);
-    // Where the true rect would be if it were not clamped is empty map: a press there is a miss.
     expect(minimapGrabOffset(t, { x: 20, y: 20 }, cam, vp)).toBeNull();
   });
 

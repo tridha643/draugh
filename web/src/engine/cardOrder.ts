@@ -25,7 +25,6 @@ interface TitleOrderKey {
 }
 
 const LEADING_NUM_RE = /^(?:(?:step|part|section|layer|frame|slide)\s+)?0*(\d+)([a-z])?(?=[\s·.:_-]|$)/i;
-/** Vertical tolerance (world px) for grouping cards into the same reading row. */
 const ROW_BAND_PX = 140;
 
 interface SortableStop {
@@ -59,7 +58,6 @@ function compareSortable(a: SortableStop, b: SortableStop): number {
   return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 }
 
-/** Natural reading comparator: explicit numeric prefixes first, then row-band top→bottom, left→right, then title/id. */
 export function compareCards(a: Card, b: Card): number {
   return compareSortable(
     { id: a.id, title: a.title, bounds: a.frame },
@@ -67,11 +65,6 @@ export function compareCards(a: Card, b: Card): number {
   );
 }
 
-/**
- * Deterministic tree pre-order across a board's cards and lineage edges.
- * Roots and sibling branches are ordered by `compareCards`, and legacy cycles/multi-parent edges
- * are handled safely so every card appears exactly once.
- */
 export function orderCards(cards: readonly Card[], edges: readonly Edge[]): OrderedCard[] {
   if (cards.length === 0) return [];
   const byId = new Map(cards.map((c) => [c.id, c]));
@@ -104,7 +97,6 @@ export function orderCards(cards: readonly Card[], edges: readonly Edge[]): Orde
   const roots = cards.filter((c) => !parentOf.has(c.id)).sort(compareCards);
   for (const root of roots) visit(root, 0, null);
 
-  // Fallback for any disconnected legacy cycle so no card is ever dropped.
   if (visited.size < cards.length) {
     const rest = cards.filter((c) => !visited.has(c.id)).sort(compareCards);
     for (const c of rest) visit(c, 0, null);
@@ -129,21 +121,15 @@ const frameEnclosesCard = (frame: Bounds, card: Card): boolean => {
   return c.x >= frame.x && c.x <= frame.x + frame.w && c.y >= frame.y && c.y <= frame.y + frame.h;
 };
 
-/** One keyboard-navigable stop on the canvas: either a card or an Excalidraw layer frame. */
 export type BoardNavStop =
   | { readonly kind: "card"; readonly id: string; readonly title: string; readonly bounds: Bounds }
   | { readonly kind: "frame"; readonly id: string; readonly title: string; readonly bounds: Bounds };
 
-/** Currently focused canvas stop for directional arrow-key stepping. */
 export interface ActiveNavStop {
   readonly kind: "card" | "frame";
   readonly id: string;
 }
 
-/**
- * Excalidraw canvas frames that stand on their own as navigable layers (those that do not enclose any card).
- * Card-grouping frames are skipped so stepping moves directly between the cards inside them.
- */
 export function excalidrawLayerFrames(cards: readonly Card[], frames: readonly CanvasFrame[]): CanvasFrame[] {
   const seen = new Set<string>();
   const out: CanvasFrame[] = [];
@@ -170,10 +156,6 @@ const frameToStop = (frame: CanvasFrame): BoardNavStop => ({
   bounds: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
 });
 
-/**
- * Deterministic reading order across cards (preserving each card root's tree pre-order) and standalone Excalidraw
- * layer frames, ordered by numeric prefix (`01 · …`, `Layer 1`, `Frame 1`) then top→bottom, left→right.
- */
 export function orderBoardStops(
   cards: readonly Card[],
   edges: readonly Edge[],
@@ -202,7 +184,6 @@ export function orderBoardStops(
 
 const sameStop = (a: ActiveNavStop, b: ActiveNavStop): boolean => a.kind === b.kind && a.id === b.id;
 
-/** The best-aligned stop in `dir`, with a boost for the card's own parent and children. */
 function nearestStop(
   stops: readonly BoardNavStop[],
   from: BoardNavStop,
@@ -232,7 +213,6 @@ function nearestStop(
   return best;
 }
 
-/** Nothing lies in `dir`: step through reading order sideways and through the card tree vertically. */
 function orderedStop(
   stops: readonly BoardNavStop[],
   index: number,
@@ -245,11 +225,6 @@ function orderedStop(
   return card ? cardToStop(card) : null;
 }
 
-/**
- * Spatial + reading-order directional stepping across both cards and Excalidraw layer frames for Arrow keys.
- * Picks the best-aligned stop in `dir` (boosting direct card parent/child links), and falls back to reading-order
- * `prev`/`next` on `left`/`right` so vertical, wrapped, or stacked Excalidraw layers stay effortless to step through.
- */
 export function findDirectionalStop(
   cards: readonly Card[],
   edges: readonly Edge[],
@@ -271,7 +246,6 @@ export function findDirectionalStop(
   return activeIdx >= 0 ? orderedStop(stops, activeIdx, dir, tree) : edgeStop;
 }
 
-/** Active card plus its direct tree parent and children, used for focus dimming. */
 export function branchCardIds(cards: readonly Card[], edges: readonly Edge[], activeId: string | null): ReadonlySet<string> | null {
   if (!activeId) return null;
   const ordered = orderCards(cards, edges);
@@ -283,7 +257,6 @@ export function branchCardIds(cards: readonly Card[], edges: readonly Edge[], ac
   return ids;
 }
 
-/** Case-insensitive token match across card title and id for `/` search-to-dim. */
 export function filterCardIds(cards: readonly Card[], rawQuery: string): ReadonlySet<string> | null {
   const terms = rawQuery
     .trim()
@@ -299,7 +272,6 @@ export function filterCardIds(cards: readonly Card[], rawQuery: string): Readonl
   return hits;
 }
 
-/** Resolves prev/next (clamped) plus tree parent/children around `activeId`. */
 export function cardNeighborhood(ordered: readonly OrderedCard[], activeId: string | null): CardNeighborhood {
   const total = ordered.length;
   if (total === 0) return { current: null, index: -1, total: 0, prev: null, next: null, parent: null, children: [] };

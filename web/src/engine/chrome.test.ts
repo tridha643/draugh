@@ -5,7 +5,6 @@ import { bottomRowStacks, connectionNotice, isBoardEmpty, originTowardTrigger, s
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 
 describe("bottomRowStacks", () => {
-  // Measured on main: view controls 237px, palette switcher 151px, default dock 221px.
   it("keeps one row while the centered dock clears both side controls", () => {
     expect(bottomRowStacks(1280, 221, 237, 151)).toBe(false);
     expect(bottomRowStacks(900, 221, 237, 151)).toBe(false);
@@ -92,7 +91,6 @@ describe("stageCramped", () => {
   it("makes the drawer and the popovers take turns once the stage is too narrow", () => {
     expect(stageCramped(390, false, "activity")).toBe(true);
     expect(stageCramped(640, false, "timeline")).toBe(true);
-    // The docked sidebar and the wider timeline together leave less than the activity drawer alone does.
     expect(stageCramped(880, true, "timeline")).toBe(true);
     expect(stageCramped(880, true, "activity")).toBe(false);
   });

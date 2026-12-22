@@ -75,7 +75,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** An agent moves card `z`, adds card `c` and draws, and the browser shows it while the gesture is still going. */
 async function agentEdits(): Promise<void> {
   await new Promise((painted) => requestAnimationFrame(painted));
   server = {
@@ -89,7 +88,6 @@ async function agentEdits(): Promise<void> {
 }
 
 async function expectAgentEditsKept(zX = 700): Promise<void> {
-  // Any canvas save goes out 200 ms after the gesture, or at once when the page hides.
   window.dispatchEvent(new Event("pagehide"));
   await vi.waitFor(() => expect(serverX("z")).toBe(zX));
   expect(server.ink.map((s) => s.id)).toContain("theirs");
@@ -174,7 +172,6 @@ it("keeps an agent's edits when the tree is tidied", async () => {
   await vi.waitFor(() => expect(z.style.transform).not.toBe(start));
   await agentEdits();
   await vi.waitFor(() => expect(toasts.snapshot().at(-1)?.text).toBe("Tidied into tree"));
-  // Tidying placed `z` itself.
   await expectAgentEditsKept(40);
 });
 

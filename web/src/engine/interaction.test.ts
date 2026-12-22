@@ -376,12 +376,10 @@ describe("eraser and bucket hit-testing as drawn", () => {
 
   it("erases card-anchored ink at its scrolled spot, matched back to the stored shape by id", () => {
     const stored: InkShape = { ...rough("a", "rect", 0, 0, 100, 50), cardId: "card" };
-    // The card scrolled 300 units: the shape is drawn 300 higher than its stored coordinates.
     const drawn: InkShape = { ...stored, y1: -300, y2: -250 };
     const b = board([], [stored]);
     expect(eraseAt(b, { x: 50, y: 0 }, 2, { visual: [drawn] })).toBe(b);
     expect(eraseAt(b, { x: 50, y: -300 }, 2, { visual: [drawn] }).ink).toEqual([]);
-    // Scrolled out of the card's viewport: hidden, so not in the drawn pool, so not erasable.
     expect(eraseAt(b, { x: 50, y: 0 }, 2, { visual: [] })).toBe(b);
   });
 

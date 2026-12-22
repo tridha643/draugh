@@ -35,7 +35,6 @@ const mount = async (host: DraughHost, board: Record<string, unknown> = {}): Pro
   });
   const handle = mountViewer(el, host);
   await ready;
-  // Let the post-load renders (readonly flag, palette effect) commit.
   await new Promise((done) => setTimeout(done, 50));
   const shadow = el.shadowRoot;
   if (shadow === null) throw new Error("viewer did not mount");
@@ -128,7 +127,6 @@ describe("mountViewer", () => {
   });
 
   it("keeps a confirmed card prompt as a draft when the server rejects the review", async () => {
-    // Keep the sandbox local while exercising the real iframe message listener.
     vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (this: HTMLIFrameElement) {
       this.srcdoc = "<p>Plan</p>";
     });

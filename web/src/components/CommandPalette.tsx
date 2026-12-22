@@ -7,16 +7,11 @@ interface CommandPaletteProps {
   readonly onClose: () => void;
 }
 
-/** Lazy-chunk wrapper that builds board commands only when the switcher opens, keeping `engine/commands` off initial JS. */
 export function BoardCommandPalette({ context, onClose }: { readonly context: CommandContext; readonly onClose: () => void }): ReactElement {
   const commands = useMemo(() => boardCommands(context), [context]);
   return <CommandPalette commands={commands} onClose={onClose} />;
 }
 
-/**
- * ⌘K Quick Switcher: type to jump to a card, switch board or palette, or run a canvas action. It opens and closes
- * with no animation at all: something used a hundred times a day should never make you wait for it.
- */
 export function CommandPalette({ commands, onClose }: CommandPaletteProps): ReactElement {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -27,7 +22,6 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps): Reac
   const index = Math.min(active, Math.max(0, matches.length - 1));
   const grouped = query.trim() === "";
 
-  // Focus goes back to whatever held it, so the canvas shortcuts keep working after the switcher closes.
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus({ preventScroll: true });
@@ -47,7 +41,6 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps): Reac
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    // Nothing typed here may reach the canvas shortcuts behind the switcher.
     e.stopPropagation();
     if (e.nativeEvent.isComposing) return;
     const step = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || e.key === "Tab" ? -1 : 0;

@@ -1,4 +1,3 @@
-/** SVG path data for every icon, on a 20×20 grid. */
 export const ICON_PATHS = {
   select: "M5 3.5 L5 15 L8.2 12 L10.4 16.5 L12.2 15.6 L10 11.2 L14.5 11 Z",
   highlighter: "M4 13 L6 11 V9 L12.5 2.5 L17.5 7.5 L11 14 H9 L7 16 Z M6 9 L11 14 M3 18 H12",

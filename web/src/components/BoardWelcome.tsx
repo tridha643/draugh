@@ -19,14 +19,11 @@ const STARTERS: readonly Starter[] = [
 ];
 
 interface BoardWelcomeProps {
-  /** Read-only viewers get the hints without the starters that would edit the board. */
   readonly readonly: boolean;
-  /** `⌘` or `Ctrl`, for the Quick Switcher hint. */
   readonly mod: string;
   readonly onAction: (action: WelcomeAction) => void;
 }
 
-/** What an empty board shows in place of a blank canvas: where cards come from, and one-click ways to start. */
 export const BoardWelcome = memo(function BoardWelcome({ readonly, mod, onAction }: BoardWelcomeProps): ReactElement {
   return (
     <div className="board-welcome" data-board-welcome="">

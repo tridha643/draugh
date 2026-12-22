@@ -14,7 +14,6 @@ type PeleRenderer = (source: string) => string | null;
 let peleRenderer: PeleRenderer | null = null;
 let pelePromise: Promise<PeleRenderer> | null = null;
 
-/** Loads Pele on demand only when Mermaid conversion is actually invoked, keeping Embed and Text-to-diagram lightweight. */
 function loadPeleRenderer(): Promise<PeleRenderer> {
   if (peleRenderer) return Promise.resolve(peleRenderer);
   pelePromise ??= import("../engine/peleMermaid").then((m) => {
@@ -28,7 +27,6 @@ interface GenerateDialogProps {
   readonly mode: DialogMode;
   readonly onClose: () => void;
   readonly onPlace: (graph: DiagramGraph) => void;
-  /** Mermaid source → a live Markdown card whose ```` ```mermaid ```` fence the sandbox renders with Pele. */
   readonly onMermaidCard: (source: string) => void;
   readonly onSend: (prompt: string) => void;
   readonly references: readonly Card[];
@@ -66,7 +64,6 @@ interface Plan {
   readonly secondary: DialogAction | null;
 }
 
-/** `preview` is the Pele SVG for `text` (null when it does not render), computed once per edit by the caller. */
 function planFor(mode: DialogMode, text: string, preview: string | null, loadingPele: boolean, p: GenerateDialogProps): Plan {
   if (mode === "ask" || mode === "moodboard") {
     const count = p.references.length;
@@ -92,7 +89,6 @@ function planFor(mode: DialogMode, text: string, preview: string | null, loading
   return { status: trimmed ? "Your agent builds it" : "Prompt or arrow shorthand", primary: send, secondary: null };
 }
 
-/** Any diagram Pele renders becomes a card; a flowchart can also be placed as an editable hand-drawn sketch. */
 function mermaidPlan(text: string, preview: string | null, loadingPele: boolean, p: GenerateDialogProps): Plan {
   const trimmed = text.trim();
   const g = parseMermaid(text);
@@ -104,7 +100,6 @@ function mermaidPlan(text: string, preview: string | null, loadingPele: boolean,
   return { status: g ? describe(g) : "Rendered with Pele", primary: { label: "Insert card", run: () => p.onMermaidCard(trimmed) }, secondary: sketch };
 }
 
-/** Compact dialog above the dock. ⌘↵ runs the primary action. */
 export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialogProps): ReactElement {
   const { mode, onClose } = props;
   const withReferences = mode === "ask" || mode === "moodboard";
@@ -113,7 +108,6 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => fieldRef.current?.focus(), []);
-  // Escape anywhere or a press outside the dialog dismisses it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") onClose();
