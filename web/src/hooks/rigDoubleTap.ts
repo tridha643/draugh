@@ -3,7 +3,7 @@ import { setLineRouting } from "../engine/lineRouting";
 import { isWaypoint, type RigHandle } from "../engine/rigHandles";
 import { isLineShape } from "../engine/rigShapes";
 import { fitToContent, isAutoFitKind } from "../engine/sizing";
-import { contentHeights, heightKey } from "../primitives/ArtifactCard";
+import { contentHeights, heightKey } from "../primitives/liveCardFrames";
 import type { Board } from "../types";
 
 function fitTappedCard(

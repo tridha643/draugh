@@ -15,8 +15,7 @@ import {
   type ReviewMarkDigest,
 } from "../../domain/events.ts";
 import { BoardId, DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
-import { toApiErrorEnvelope } from "../../ports/errors.ts";
-import { isDeskError } from "./tools.ts";
+import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 
 /** SEP-3415 extension identifier, advertised under `capabilities.extensions` and `capabilities.experimental`. */
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";

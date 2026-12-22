@@ -9,7 +9,7 @@ import { createSnapTargetIndex, findSnapIndexed, SNAP_RADIUS_PX, type SnapHit } 
 import { snapTargets, targetKey } from "../engine/snapTargets";
 import { inkParent } from "../engine/structure";
 import { TLDRAW_COLORS } from "../engine/tldrawColors";
-import { currentCardScrollTop } from "../primitives/ArtifactCard";
+import { currentCardScrollTop } from "../primitives/liveCardFrames";
 import type { Board, Card, InkShape, RoughKind, Tool } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { PEN_PX, SHAPE_TOOLS } from "./drawingTools";

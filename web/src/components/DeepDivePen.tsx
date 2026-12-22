@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { strokePath } from "../primitives/InkLayer";
+import { strokePath } from "../primitives/inkStrokePath";
 import type { InkPoint } from "../types";
 
 export const PEN_SIZE = 5;

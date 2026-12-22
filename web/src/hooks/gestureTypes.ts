@@ -11,7 +11,7 @@ import type { TargetLookup } from "../engine/noteTargetBounds";
 import type { RigHandle } from "../engine/rigHandles";
 import type { SnapHit, SnapTargetIndex } from "../engine/snap";
 import type { PointerSample } from "../engine/spring";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Card, Edge, Frame, InkPoint, InkShape, RoughKind, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";

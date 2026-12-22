@@ -1,4 +1,4 @@
-import { Data } from "effect";
+import { Data, Predicate } from "effect";
 import { apiError, type ApiErrorCode, type ApiErrorEnvelope, type ValidationIssue } from "../domain/api.ts";
 import type { BaseVersion } from "../domain/board.ts";
 
@@ -56,6 +56,10 @@ const CODE_BY_TAG = {
   UnavailableError: "unavailable",
   InternalError: "internal",
 } satisfies Record<DeskError["_tag"], ApiErrorCode>;
+
+/** True for any tagged port error in this file. */
+export const isDeskError = (err: unknown): err is DeskError =>
+  Predicate.hasProperty(err, "_tag") && Predicate.isString(err._tag) && Object.hasOwn(CODE_BY_TAG, err._tag);
 
 /** Wire envelope for any port error; internal causes never leak to the caller. */
 export const toApiErrorEnvelope = (error: DeskError): ApiErrorEnvelope => {

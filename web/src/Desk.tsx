@@ -15,48 +15,28 @@ import {
   ACTIVE_BOARD_KEY,
   DRAWER_MAX_PX,
   SEED_WORKSPACE,
-  SIDEBAR_KEY,
   adjacentBoardId,
   boardJumpIndex,
   boardOrder,
   boardSwitchStep,
   markSeen,
   nextUnread,
-  patchBoard,
   projectGroups,
-  sidebarOpenDefault,
   unreadTitle,
   type BoardActivity,
   type Workspace,
 } from "./engine/workspace";
 import { WorkspaceClient } from "./engine/workspaceClient";
+import { readStoredValue, writeStoredValue } from "./deskStorage";
+import { isTypingTarget } from "./typingTarget";
+import { useSidebarOpen } from "./useSidebarOpen";
+import { useWorkspaceEdits } from "./useWorkspaceEdits";
 
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 
-const UNDO_MS = 5000;
 const REFRESH_DEBOUNCE_MS = 150;
 
-const readStored = (key: string): string | null => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-
-const writeStored = (key: string, value: string): void => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {}
-};
-
 const BASE_TITLE = "Draugh";
-const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
-
-const isTyping = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-
-const UNDO = "Undo";
 
 export function Desk(): ReactElement {
   const host = useMemo(activeHost, []);
@@ -66,9 +46,8 @@ export function Desk(): ReactElement {
   const [workspace, setWorkspace] = useState<Workspace>(SEED_WORKSPACE);
   const [loaded, setLoaded] = useState(false);
   const [chosenBoard, setChosenBoard] = useState(
-    () => router.get().boardId || readStored(ACTIVE_BOARD_KEY) || DEFAULT_BOARD_SLUG,
+    () => router.get().boardId || readStoredValue(ACTIVE_BOARD_KEY) || DEFAULT_BOARD_SLUG,
   );
-  const [open, setOpen] = useState(() => sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const toasts = useMemo(() => new ToastStore(), []);
   const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
@@ -130,7 +109,7 @@ export function Desk(): ReactElement {
   const routedRef = useRef(false);
   const standIn = boardId !== chosenBoard;
   useEffect(() => {
-    writeStored(ACTIVE_BOARD_KEY, boardId);
+    writeStoredValue(ACTIVE_BOARD_KEY, boardId);
     const arrived = (router.get().boardId || DEFAULT_BOARD_SLUG) === boardId;
     router.navigate({ boardId }, { replace: !routedRef.current || arrived || standIn });
     routedRef.current = true;
@@ -138,29 +117,7 @@ export function Desk(): ReactElement {
 
   useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_SLUG)), [router]);
 
-  useEffect(() => {
-    const query = matchMedia(DRAWER_QUERY);
-    const onChange = (): void => setOpen(sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-
-  const toggleSidebar = useCallback(() => {
-    setOpen((was) => {
-      if (innerWidth > DRAWER_MAX_PX) writeStored(SIDEBAR_KEY, was ? "0" : "1");
-      return !was;
-    });
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || isTyping(e.target)) return;
-      e.preventDefault();
-      toggleSidebar();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [toggleSidebar]);
+  const { open, setOpen, toggleSidebar } = useSidebarOpen();
 
   const selectBoard = useCallback((id: string) => {
     setChosenBoard(id);
@@ -188,7 +145,7 @@ export function Desk(): ReactElement {
       const jump = boardJumpIndex(e);
       const target = jump === null ? null : (boardOrder(groupsRef.current)[jump] ?? null);
       const step = boardSwitchStep(e);
-      if ((target === null && step === 0) || isTyping(e.target)) return;
+      if ((target === null && step === 0) || isTypingTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (target !== null) setChosenBoard(target);
@@ -213,45 +170,6 @@ export function Desk(): ReactElement {
   const openFeed = useCallback(() => setFeedOpen(true), []);
   const closeFeed = useCallback(() => setFeedOpen(false), []);
 
-  const unhide = useCallback((key: string) => {
-    setHidden((was) => new Set([...was].filter((k) => k !== key)));
-  }, []);
-
-  const deleteLater = useCallback(
-    (key: string, label: string, commit: () => Promise<boolean>) => {
-      setHidden((was) => new Set([...was, key]));
-      const run = async (): Promise<void> => {
-        pendingRef.current.delete(key);
-        if (await commit()) {
-          setWorkspace((ws) => ({
-            ...ws,
-            projects: ws.projects.filter((p) => `project:${p.id}` !== key),
-            boards: ws.boards.filter((b) => b.id !== key),
-          }));
-        } else {
-          toasts.show({ text: `Couldn’t delete “${label}”`, ms: UNDO_MS });
-        }
-        await refresh();
-        unhide(key);
-      };
-      pendingRef.current.set(key, run);
-      toasts.show({
-        text: `Deleted “${label}”`,
-        key: `delete:${key}`,
-        ms: UNDO_MS,
-        action: {
-          label: UNDO,
-          run: () => {
-            pendingRef.current.delete(key);
-            unhide(key);
-          },
-        },
-        onExpire: () => void run(),
-      });
-    },
-    [refresh, toasts, unhide],
-  );
-
   useEffect(() => {
     const pending = pendingRef.current;
     const flush = (): void => {
@@ -268,95 +186,16 @@ export function Desk(): ReactElement {
     };
   }, []);
 
-  const revert = useCallback(
-    (text: string, restore: (ws: Workspace) => Workspace = (ws) => ws) => {
-      setWorkspace(restore);
-      toasts.show({ text, ms: UNDO_MS });
-      void refresh();
-    },
-    [refresh, toasts],
-  );
-
-  const nameOf = useCallback((id: string) => workspace.boards.find((b) => b.id === id)?.name ?? id, [workspace]);
-
-  const settle = useCallback(
-    (id: string, settled: boolean) => {
-      let settledToast: number | null = null;
-      const apply = (value: boolean): void => {
-        setWorkspace((ws) => patchBoard(ws, id, { settled: value }));
-        void client.updateBoard(id, { settled: value }).then((ok) => {
-          if (ok) return;
-          if (value && settledToast !== null) toasts.dismiss(settledToast);
-          revert(`Couldn’t ${value ? "settle" : "reopen"} “${nameOf(id)}”`, (ws) => patchBoard(ws, id, { settled: !value }));
-        });
-      };
-      apply(settled);
-      if (!settled) return;
-      settledToast = toasts.show({ text: `Settled “${nameOf(id)}”`, key: `settle:${id}`, ms: UNDO_MS, action: { label: UNDO, run: () => apply(false) } });
-    },
-    [client, nameOf, revert, toasts],
-  );
-
-  const renameBoard = useCallback(
-    (id: string, name: string) => {
-      const before = nameOf(id);
-      setWorkspace((ws) => patchBoard(ws, id, { name }));
-      void client.updateBoard(id, { name }).then((ok) => {
-        if (!ok) revert(`Couldn’t rename “${before}”`, (ws) => patchBoard(ws, id, { name: before }));
-      });
-    },
-    [client, nameOf, revert],
-  );
-
-  const renameProject = useCallback(
-    (id: string, name: string) => {
-      const before = workspace.projects.find((p) => p.id === id)?.name ?? id;
-      const named = (next: string) => (ws: Workspace): Workspace => ({ ...ws, projects: ws.projects.map((p) => (p.id === id ? { ...p, name: next } : p)) });
-      setWorkspace(named(name));
-      void client.renameProject(id, name).then((ok) => {
-        if (!ok) revert(`Couldn’t rename “${before}”`, named(before));
-      });
-    },
-    [client, revert, workspace],
-  );
-
-  const createProject = useCallback(
-    (name: string) => {
-      void client.createProject(name).then((id) => {
-        if (id === null) revert("Couldn’t create project");
-        else void refresh();
-      });
-    },
-    [client, refresh, revert],
-  );
-
-  const createBoard = useCallback(
-    (projectId: string, name: string) => {
-      void client.createBoard(projectId, name).then((board) => {
-        if (!board) {
-          toasts.show({ text: "Couldn’t create board", ms: UNDO_MS });
-          return;
-        }
-        setWorkspace((ws) => ({ ...ws, boards: [...ws.boards.filter((b) => b.id !== board.id), board] }));
-        selectBoard(board.id);
-        void refresh();
-      });
-    },
-    [client, refresh, selectBoard, toasts],
-  );
-
-  const deleteBoard = useCallback(
-    (id: string) => deleteLater(id, nameOf(id), () => client.deleteBoard(id)),
-    [client, deleteLater, nameOf],
-  );
-
-  const deleteProject = useCallback(
-    (id: string) => {
-      const name = workspace.projects.find((p) => p.id === id)?.name ?? id;
-      deleteLater(`project:${id}`, name, () => client.deleteProject(id));
-    },
-    [client, deleteLater, workspace],
-  );
+  const { settle, renameBoard, renameProject, createProject, createBoard, deleteBoard, deleteProject } = useWorkspaceEdits({
+    client,
+    toasts,
+    workspace,
+    setWorkspace,
+    setHidden,
+    pendingRef,
+    refresh,
+    selectBoard,
+  });
 
   const nav = useMemo<WorkspaceNav>(
     () => ({

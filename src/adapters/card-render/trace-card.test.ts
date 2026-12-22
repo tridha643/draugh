@@ -4,7 +4,7 @@ import { TRACE_CARD_CSS, formatTraceDuration, renderTraceCard } from "./trace-ca
 const MAIN = "http://127.0.0.1:4242";
 const render = (doc: unknown) => renderTraceCard(JSON.stringify(doc), MAIN);
 
-describe("adapters/http/trace-card", () => {
+describe("adapters/card-render/trace-card", () => {
   it("formats durations as milliseconds under a second and seconds after", () => {
     expect([0, 849.6, 999, 1000, 2540, 61_000].map(formatTraceDuration)).toEqual([
       "0ms",

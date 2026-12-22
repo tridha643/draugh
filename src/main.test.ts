@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -85,13 +85,16 @@ const recordingFetch = (reply: () => Response = () => Response.json({ added: 2, 
   return { sent, fetchImpl };
 };
 
+/** 100 ports per process, below the range the kernel hands out, so parallel test runs never race for one. */
+const FIRST_PORT = 10_000 + (process.pid % 200) * 100;
+let portsTried = 0;
+
 const freePort = (): Promise<number> =>
   new Promise((done) => {
+    const port = FIRST_PORT + (portsTried++ % 100);
     const probe = createServer();
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => done(port));
-    });
+    probe.once("error", () => done(freePort()));
+    probe.listen(port, "127.0.0.1", () => probe.close(() => done(port)));
   });
 
 describe("main parseCliArgs", () => {
@@ -166,9 +169,11 @@ describe("main startCli", () => {
     const name = randomUUID();
     url.searchParams.set("application_name", name);
     const sessions = () => observer`select pid from pg_stat_activity where application_name=${name}`;
+    // Postgres drops a session shortly after its client disconnects.
+    const expectNoSessions = () => vi.waitFor(async () => expect(await sessions()).toHaveLength(0));
     try {
       expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(0);
-      expect(await sessions()).toHaveLength(0);
+      await expectNoSessions();
       const watcher = makeCli({ DESK_DATABASE_URL: url.href });
       expect((await watcher.run(["test"])).code).toBe(0);
       await Effect.runPromise(eventLog(observer, watcher.env.DESK_BOARD_DIR).append(makeEvent(2)));
@@ -181,10 +186,10 @@ describe("main startCli", () => {
           })
         ).code,
       ).toBe(0);
-      expect(await sessions()).toHaveLength(0);
+      await expectNoSessions();
       url.searchParams.set("options", "-c default_transaction_read_only=on");
       expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(1);
-      expect(await sessions()).toHaveLength(0);
+      await expectNoSessions();
     } finally {
       await observer.end();
     }

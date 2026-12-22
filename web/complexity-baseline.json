@@ -7,18 +7,12 @@
       }
     },
     "src/components/BoardHud.tsx": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
+      "complexity_moderate": {
         "count": 1
       }
     },
     "src/components/CanvasStage.tsx": {
       "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -36,14 +30,6 @@
       },
       "crap_high": {
         "count": 1
-      }
-    },
-    "src/components/DeepDiveModal.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
       }
     },
     "src/components/FrameShortcut.tsx": {
@@ -88,9 +74,6 @@
     },
     "src/components/WorkspaceSidebar.tsx": {
       "complexity_moderate": {
-        "count": 2
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -337,10 +320,10 @@
     },
     "src/primitives/ArtifactCard.tsx": {
       "complexity_high": {
-        "count": 2
+        "count": 1
       },
       "crap_high": {
-        "count": 2
+        "count": 1
       }
     },
     "src/primitives/ImageCard.tsx": {
@@ -349,13 +332,7 @@
       }
     },
     "src/primitives/InkLayer.tsx": {
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 3
-      },
-      "crap_high": {
         "count": 1
       }
     },
@@ -366,10 +343,13 @@
     },
     "src/primitives/MarkNote.tsx": {
       "complexity_high": {
-        "count": 2
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
       },
       "crap_high": {
-        "count": 2
+        "count": 1
       }
     },
     "src/primitives/TraceCard.tsx": {
@@ -407,18 +387,12 @@
       }
     },
     "src/components/BoardHud.tsx\u0000BoardHud": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
+      "complexity_moderate": {
         "count": 1
       }
     },
     "src/components/CanvasStage.tsx\u0000CanvasStage": {
       "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -437,19 +411,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/DeepDiveModal.tsx\u0000Stage": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/DeepDiveModal.tsx\u0000onKey": {
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -494,14 +455,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/WorkspaceSidebar.tsx\u0000BoardRow": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -852,14 +805,6 @@
         "count": 1
       }
     },
-    "src/primitives/ArtifactCard.tsx\u0000<arrow>": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
     "src/primitives/ArtifactCard.tsx\u0000ArtifactCard": {
       "complexity_high": {
         "count": 1
@@ -878,34 +823,13 @@
         "count": 1
       }
     },
-    "src/primitives/InkLayer.tsx\u0000InkShapeView": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkLayer.tsx\u0000outlinePath": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkLayer.tsx\u0000renderPreviewSlot": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
     "src/primitives/InkText.tsx\u0000textLayout": {
       "complexity_moderate": {
         "count": 1
       }
     },
     "src/primitives/MarkNote.tsx\u0000MarkNote": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
+      "complexity_moderate": {
         "count": 1
       }
     },

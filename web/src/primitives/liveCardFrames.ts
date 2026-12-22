@@ -1,0 +1,110 @@
+import type { PropValues } from "../engine/cardProps";
+import { paletteTarget } from "../host";
+import { moveNodePreserving, supportsMoveBefore } from "../engine/moveNode";
+import type { ResolvedAnchor } from "../engine/bridge";
+import type { AnchorRect } from "../engine/elementCaps";
+import type { WatchedAnchor } from "../engine/sectionAnchor";
+import type { Card } from "../types";
+import type { Palette } from "../../../src/domain/board-values";
+import type { Point } from "../../../src/domain/geo";
+
+// why: an iframe reloads when it is re-parented, so React never owns these and only `moveBefore` may move them.
+export const liveFrames = new Map<string, HTMLIFrameElement>();
+
+export const contentHeights = new Map<string, number>();
+export const heightKey = (boardId: string, cardId: string): string => `${boardId}/${cardId}`;
+export const scrollStates = new Map<string, { top: number; max: number }>();
+export const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | null>>>();
+export const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
+const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
+export const previewingCards = new Set<string>();
+export const propsDrafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
+
+export function restorePropsPreview(card: Card, frame: HTMLIFrameElement | null) {
+  const draft = propsDrafts.get(card.id);
+  if (draft?.rev === card.rev) frame?.contentWindow?.postMessage({ type: "desk:props", ...draft }, "*");
+}
+let nextAnchorReqId = 1;
+
+export let currentPalette: Palette = "night";
+
+export function currentCardScrollTop(cardId: string): number {
+  return scrollStates.get(cardId)?.top ?? 0;
+}
+
+export const cardScrollState = (cardId: string): { readonly top: number; readonly max: number } | undefined => scrollStates.get(cardId);
+
+export const maxCardScroll = (cardId: string): number => scrollStates.get(cardId)?.max ?? 0;
+
+export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
+  const frame = liveFrames.get(cardId);
+  const win = frame?.contentWindow;
+  if (!win) return Promise.resolve(null);
+  const requestId = `anc-${nextAnchorReqId++}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingAnchorResolvers.delete(requestId);
+      resolve(null);
+    }, timeoutMs);
+    pendingAnchorResolvers.set(requestId, (res) => {
+      clearTimeout(timer);
+      resolve(res);
+    });
+    win.postMessage({ type: "desk:resolve-anchor", requestId, x: point.x, y: point.y }, "*");
+  });
+}
+
+export function settleAnchorRequest(msg: ResolvedAnchor): void {
+  const done = pendingAnchorResolvers.get(msg.requestId);
+  if (done) {
+    pendingAnchorResolvers.delete(msg.requestId);
+    done(msg);
+  }
+}
+
+export function watchCardAnchors(cardId: string, anchors: readonly WatchedAnchor[]): void {
+  if (anchors.length === 0) watchedAnchorsByCard.delete(cardId);
+  else watchedAnchorsByCard.set(cardId, anchors);
+  liveFrames.get(cardId)?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors }, "*");
+}
+
+export function scrollCard(cardId: string, dy: number): void {
+  const frame = liveFrames.get(cardId);
+  const state = scrollStates.get(cardId);
+  if (!frame || !state || state.max <= 0 || dy === 0) return;
+  const nextTop = Math.max(0, Math.min(state.max, state.top + dy));
+  if (nextTop === state.top) return;
+  state.top = nextTop;
+  frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
+}
+
+export function postPalette(palette: Palette): void {
+  currentPalette = palette;
+  for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
+}
+
+export function markCardPreviewing(cardId: string, previewing: boolean): void {
+  if (previewing) previewingCards.add(cardId);
+  else previewingCards.delete(cardId);
+}
+
+export function canBorrowLiveFrame(cardId: string): boolean {
+  const frame = liveFrames.get(cardId);
+  return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
+}
+
+export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void) | null {
+  const frame = liveFrames.get(cardId);
+  const home = frame?.parentElement;
+  if (!frame || !home || !supportsMoveBefore() || previewingCards.has(cardId)) return null;
+  const pointer = frame.style.pointerEvents;
+  moveNodePreserving(host, frame, null);
+  frame.style.pointerEvents = "auto";
+  return () => {
+    frame.style.pointerEvents = pointer;
+    if (home.isConnected && frame.isConnected) moveNodePreserving(home, frame, home.firstChild);
+  };
+}
+
+export const livePalette = (): Palette =>
+  (typeof document !== "undefined" ? (paletteTarget().dataset.palette as Palette | undefined) : undefined) ?? currentPalette;

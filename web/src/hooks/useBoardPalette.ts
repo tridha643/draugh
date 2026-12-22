@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import { applyPalette } from "../host";
-import { postPalette } from "../primitives/ArtifactCard";
+import { postPalette } from "../primitives/liveCardFrames";
 import { PALETTES, type Palette } from "../../../src/domain/board-values";
 
 const PALETTE_KEY = "desk.palette";

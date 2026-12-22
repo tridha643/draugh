@@ -6,7 +6,7 @@ import { markRef } from "../engine/notes";
 import { createSnapTargetIndex, SNAP_RADIUS_PX, type SnapHit, type SnapTargetIndex } from "../engine/snap";
 import { snapTargets } from "../engine/snapTargets";
 import { translateShape } from "../engine/translateSelection";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, InkShape, Mark } from "../types";
 import { inkElementsOf, queryLeaderEl, queryNoteEl } from "./canvasElements";
 import { moveNoteDom } from "./dragNotes";

@@ -29,7 +29,7 @@ import {
   type PageRenderer,
   type RenderJob,
 } from "./capture.ts";
-import { TRACE_CARD_CSS } from "../http/trace-card.ts";
+import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 import { X_PROFILE_FILES, copyXProfile, type XShot } from "./x-snapshot.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);

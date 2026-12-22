@@ -11,7 +11,7 @@ import { openNoteBoxes, targetLookup } from "../engine/noteTargetBounds";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { isClosedShape } from "../engine/rigShapes";
 import type { SnapHit } from "../engine/snap";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Frame, InkShape } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 import { queryCardEl, queryInkEl } from "./canvasElements";

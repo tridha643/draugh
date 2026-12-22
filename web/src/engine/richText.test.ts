@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { InkShapeView } from "../primitives/InkLayer";
+import { InkShapeView } from "../primitives/InkShapeView";
 import { editRuns, toggleFormat } from "./richText";
 import { restyleShape } from "./inkStyle";
 

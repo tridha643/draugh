@@ -8,6 +8,21 @@ const preset = gdp({
 const testOnly =
   "Test-only: product code under src/ must not import vitest. Shared test helpers live under test/, so `fallow mutation` scores only product code.";
 
+const noVitest = { regex: "^vitest(/|$)", message: testOnly };
+
+const postgresClient = {
+  name: "postgres",
+  message:
+    "Only src/adapters/kyber talks to Postgres. Add the query there behind a method on a port in src/ports, then call the port.",
+};
+
+const processEnv = {
+  object: "process",
+  property: "env",
+  message:
+    "Only src/main.ts reads the environment. Decode the variable in src/domain/env.ts, then pass the value in as an option from src/main.ts.",
+};
+
 const shapeless =
   "Shapeless: says 'some object' while telling readers nothing. Name the domain type, or take `unknown` and decode where you read it.";
 
@@ -41,7 +56,24 @@ export default {
     ...preset.overrides,
     {
       files: ["src/**/*.ts"],
-      rules: { "no-restricted-imports": ["error", { patterns: [{ regex: "^vitest(/|$)", message: testOnly }] }] },
+      rules: {
+        "no-restricted-imports": ["error", { paths: [postgresClient], patterns: [noVitest] }],
+        "no-restricted-properties": ["error", processEnv],
+      },
+    },
+    {
+      files: ["src/adapters/kyber/**"],
+      rules: { "no-restricted-imports": ["error", { patterns: [noVitest] }] },
+    },
+    {
+      files: ["src/main.ts"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          { paths: [{ ...postgresClient, allowTypeImports: true }], patterns: [noVitest] },
+        ],
+        "no-restricted-properties": "off",
+      },
     },
     {
       files: ["src/**/*.test.ts", "test/**"],
@@ -51,6 +83,7 @@ export default {
         "anti-slop/no-unknown-returns": "off",
         "typescript/no-restricted-types": "off",
         "no-restricted-imports": "off",
+        "no-restricted-properties": "off",
       },
     },
     {

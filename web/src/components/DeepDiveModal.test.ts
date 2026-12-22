@@ -5,7 +5,8 @@ import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Revision } from "../engine/server-sync/cardRevisions";
-import { ArtifactCard, canBorrowLiveFrame } from "../primitives/ArtifactCard";
+import { ArtifactCard } from "../primitives/ArtifactCard";
+import { canBorrowLiveFrame } from "../primitives/liveCardFrames";
 import type { Card } from "../types";
 import { DeepDiveModal } from "./DeepDiveModal";
 

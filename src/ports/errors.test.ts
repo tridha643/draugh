@@ -10,6 +10,7 @@ import {
   PayloadTooLargeError,
   UnauthorizedError,
   UnavailableError,
+  isDeskError,
   toApiErrorEnvelope,
 } from "./errors.ts";
 
@@ -59,5 +60,15 @@ describe("ports/errors", () => {
     const error = new ForbiddenError({ message: "only humans resolve marks" });
     expect(error._tag).toBe("ForbiddenError");
     expect(error.message).toBe("only humans resolve marks");
+  });
+});
+
+describe("ports/errors isDeskError", () => {
+  it("recognizes tagged port errors only", () => {
+    expect(isDeskError(new NotFoundError({ message: "x" }))).toBe(true);
+    expect(isDeskError(new ConflictError({ message: "x", currentBaseVersion: null }))).toBe(true);
+    expect(isDeskError(new Error("x"))).toBe(false);
+    expect(isDeskError({ _tag: "SomethingElse" })).toBe(false);
+    expect(isDeskError(null)).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
 import type { TargetLookup } from "../engine/noteTargetBounds";
 import type { SnapTargetIndex } from "../engine/snap";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Card, Frame, InkShape, Tool } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import type { Gesture } from "./gestureTypes";

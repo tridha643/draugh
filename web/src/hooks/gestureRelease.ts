@@ -1,6 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { moveToFrame } from "../engine/frameShortcut";
-import { contentHeights, heightKey } from "../primitives/ArtifactCard";
+import { contentHeights, heightKey } from "../primitives/liveCardFrames";
 import { patchEdge } from "./edgePatch";
 import { NO_HITS } from "./emptyCollections";
 import { commitLassoGesture, commitMarqueeGesture } from "./gestureAreaSelect";

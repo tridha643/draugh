@@ -1,6 +1,7 @@
 import type { Camera } from "../engine/camera";
 import { hasScrollRoom, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
-import { cardScrollState, LOD_ZOOM, scrollCard } from "../primitives/ArtifactCard";
+import { LOD_ZOOM } from "../primitives/ArtifactCard";
+import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
 import type { RootRect } from "./rootRect";
 
 function readScrollRoom(

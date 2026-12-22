@@ -1,48 +1,16 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
-import { type ConnectionStatus, type Tool } from "../types";
-import { PALETTES, type Palette } from "../../../src/domain/board-values";
+import type { Tool } from "../types";
 import { Icon, IconButton } from "./icons";
-import type { IconName } from "../engine/iconPaths";
-import { ALL_PINS, CORE_PINS, DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
+import { DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
-import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
+import { TooltipBubble, useTooltipGroup } from "./Tooltip";
+import { DockToolButton, DockActionButton, DockLockBadge, DockKeyHint } from "./DockButtons";
+import { CORE_IDS, PIN_BY_ID, TOOL_SPECS, SELECT_SPEC, CORE_TOOLS, dockToolOf } from "./dockTools";
 
 const loadOverflowMenu = () => import("./OverflowMenu").then((m) => ({ default: m.OverflowMenu }));
 const OverflowMenu = lazy(loadOverflowMenu);
-
-interface ToolSpec {
-  readonly tool: Tool;
-  readonly icon: IconName;
-  readonly label: string;
-  readonly key: string;
-}
-
-const SELECT_SPEC: ToolSpec = { tool: "select", icon: "select", label: "Select", key: "V" };
-const toolSpecOf = (pin: PinSpec): ToolSpec | null => (pin.tool ? { tool: pin.tool, icon: pin.icon, label: pin.label, key: pin.key ?? "" } : null);
-const TOOL_SPECS: readonly ToolSpec[] = [SELECT_SPEC, ...ALL_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
-const CORE_TOOLS: readonly ToolSpec[] = [SELECT_SPEC, ...CORE_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
-const CORE_IDS: ReadonlySet<string> = new Set(CORE_PINS.map((p) => p.id));
-
-const NUMBER_TOOL_KEYS: readonly (readonly [string, Tool])[] = [
-  ["1", "select"],
-  ["2", "rect"],
-  ["3", "diamond"],
-  ["4", "oval"],
-  ["5", "arrow"],
-  ["6", "line"],
-  ["7", "pen"],
-  ["8", "text"],
-  ["0", "erase"],
-];
-
-export const TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([
-  ...TOOL_SPECS.filter((t) => t.key.length === 1).map((t) => [t.key.toLowerCase(), t.tool] as const),
-  ...NUMBER_TOOL_KEYS,
-]);
-
-const PIN_BY_ID: ReadonlyMap<PinId, PinSpec> = new Map(ALL_PINS.map((p) => [p.id, p]));
 
 const pinStorage = (): Storage | null => {
   try {
@@ -62,69 +30,6 @@ function useDockPins() {
   const reset = useCallback(() => update([...DEFAULT_PINS]), [update]);
   return { pins, toggle, reset };
 }
-
-interface ToolButtonProps {
-  readonly spec: ToolSpec;
-  readonly active: boolean;
-  readonly locked: boolean;
-  readonly instant: boolean;
-  readonly onTool: (t: Tool) => void;
-  readonly tip: TooltipGroup;
-}
-
-const LockBadge = (): ReactElement => (
-  <span className="dock-lock" aria-hidden="true">
-    <Icon name="lock" size={10} />
-  </span>
-);
-
-const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | null =>
-  shortcut.length === 1 ? (
-    <span className="dock-key" aria-hidden="true">
-      {shortcut}
-    </span>
-  ) : null;
-
-const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onTool, tip }: ToolButtonProps): ReactElement {
-  return (
-    <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
-      <IconButton
-        icon={spec.icon}
-        label={`${spec.label} (${shortcutLabel(spec.key)})`}
-        active={active}
-        instant={instant}
-        suppressTitle
-        onClick={() => {
-          tip.dismiss();
-          onTool(spec.tool);
-        }}
-        onTooltipEnter={() => (locked ? tip.enter(spec.tool, `${spec.label} · locked`, "Q unlocks") : tip.enter(spec.tool, spec.label, shortcutLabel(spec.key)))}
-        onTooltipLeave={() => tip.leave(spec.tool)}
-      />
-      {locked ? <LockBadge /> : <KeyHint shortcut={spec.key} />}
-      <TooltipBubble id={spec.tool} />
-    </span>
-  );
-});
-
-const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: TooltipGroup }): ReactElement {
-  return (
-    <span className="dock-slot" data-pinned-action={spec.id}>
-      <IconButton
-        icon={spec.icon}
-        label={spec.key ? `${spec.label} (${shortcutLabel(spec.key)})` : spec.label}
-        suppressTitle
-        onClick={() => {
-          tip.dismiss();
-          onAction(spec.id as OverflowAction);
-        }}
-        onTooltipEnter={() => tip.enter(spec.id, spec.label, spec.key && shortcutLabel(spec.key))}
-        onTooltipLeave={() => tip.leave(spec.id)}
-      />
-      <TooltipBubble id={spec.id} />
-    </span>
-  );
-});
 
 interface Glide {
   target: number;
@@ -203,12 +108,12 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
       <div ref={dockRef} className={`dock${tucked ? " dock--hidden" : ""}`} role="toolbar" aria-label="Tools" aria-hidden={tucked || undefined} inert={tucked}>
         <span ref={pillRef} className="dock-indicator" data-tone={tool === "pen" ? "pen" : undefined} aria-hidden="true" />
         {CORE_TOOLS.map((spec) => (
-          <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
+          <DockToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
         ))}
         {extras.map((pin) => {
-          const spec = toolSpecOf(pin);
-          if (!spec) return <ActionButton key={pin.id} spec={pin} onAction={onAction} tip={tip} />;
-          return <ToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
+          const spec = dockToolOf(pin);
+          if (!spec) return <DockActionButton key={pin.id} spec={pin} onAction={onAction} tip={tip} />;
+          return <DockToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
         })}
         {armed && (
           <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool} data-dock-tool={armed.tool} data-locked={locked || undefined}>
@@ -225,7 +130,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, shortcutLabel(armed.key) || undefined))}
               onTooltipLeave={() => tip.leave("armed")}
             />
-            {locked ? <LockBadge /> : <KeyHint shortcut={armed.key} />}
+            {locked ? <DockLockBadge /> : <DockKeyHint shortcut={armed.key} />}
             <TooltipBubble id="armed" />
           </span>
         )}
@@ -315,162 +220,6 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
           <TooltipBubble id="untuck" />
         </span>
       </div>
-    </div>
-  );
-});
-
-interface ViewControlsProps {
-  readonly zoom: string;
-  readonly zoomRef?: RefObject<HTMLButtonElement | null>;
-  readonly instant?: boolean;
-  readonly onZoomIn: () => void;
-  readonly onZoomOut: () => void;
-  readonly onZoomReset: () => void;
-  readonly onFit: () => void;
-  readonly onUndo: () => void;
-  readonly onRedo: () => void;
-  readonly canUndo: boolean;
-  readonly canRedo: boolean;
-}
-
-export const ViewControls = memo(function ViewControls(p: ViewControlsProps): ReactElement {
-  const tip = useTooltipGroup();
-  return (
-    <div className="view-controls" role="toolbar" aria-label="View">
-      <span className="dock-slot" data-zoom-step="">
-        <IconButton
-          icon="minus"
-          label={`Zoom out (${shortcutLabel("⌘−")})`}
-          suppressTitle
-          onClick={p.onZoomOut}
-          onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", shortcutLabel("⌘−"))}
-          onTooltipLeave={() => tip.leave("zoom-out")}
-        />
-        <TooltipBubble id="zoom-out" />
-      </span>
-      <span className="dock-slot">
-        <button
-          ref={p.zoomRef}
-          type="button"
-          className="zoom-readout"
-          aria-label={`Zoom ${p.zoom}, reset to 100%`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            tip.dismiss();
-            p.onZoomReset();
-          }}
-          onPointerEnter={() => tip.enter("zoom-reset", "Reset zoom", shortcutLabel("⌘0"))}
-          onPointerLeave={() => tip.leave("zoom-reset")}
-          onFocus={() => tip.enter("zoom-reset", "Reset zoom", shortcutLabel("⌘0"))}
-          onBlur={() => tip.leave("zoom-reset")}
-        >
-          {p.zoom}
-        </button>
-        <TooltipBubble id="zoom-reset" />
-      </span>
-      <span className="dock-slot" data-zoom-step="">
-        <IconButton
-          icon="plus"
-          label={`Zoom in (${shortcutLabel("⌘=")})`}
-          suppressTitle
-          onClick={p.onZoomIn}
-          onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", shortcutLabel("⌘+"))}
-          onTooltipLeave={() => tip.leave("zoom-in")}
-        />
-        <TooltipBubble id="zoom-in" />
-      </span>
-      <span className="dock-slot">
-        <IconButton
-          icon="fit"
-          label={`Fit board (${shortcutLabel("⇧1")})`}
-          suppressTitle
-          onClick={p.onFit}
-          onTooltipEnter={() => tip.enter("fit", "Fit board", shortcutLabel("⇧1"))}
-          onTooltipLeave={() => tip.leave("fit")}
-        />
-        <TooltipBubble id="fit" />
-      </span>
-      <span className="dock-rule" aria-hidden="true" />
-      <span className="dock-slot">
-        <IconButton
-          icon="undo"
-          label={`Undo (${shortcutLabel("⌘Z")})`}
-          instant={p.instant}
-          suppressTitle
-          onClick={p.onUndo}
-          disabled={!p.canUndo}
-          onTooltipEnter={() => tip.enter("undo", "Undo", shortcutLabel("⌘Z"))}
-          onTooltipLeave={() => tip.leave("undo")}
-        />
-        <TooltipBubble id="undo" />
-      </span>
-      <span className="dock-slot">
-        <IconButton
-          icon="redo"
-          label={`Redo (${shortcutLabel("⌘⇧Z")})`}
-          instant={p.instant}
-          suppressTitle
-          onClick={p.onRedo}
-          disabled={!p.canRedo}
-          onTooltipEnter={() => tip.enter("redo", "Redo", shortcutLabel("⌘⇧Z"))}
-          onTooltipLeave={() => tip.leave("redo")}
-        />
-        <TooltipBubble id="redo" />
-      </span>
-    </div>
-  );
-});
-
-export const PALETTE_LABELS: Record<Palette, string> = { light: "Light", peach: "Cream Peach", black: "Pure Black", night: "Night Indigo" };
-const STATUS_LABELS: Record<ConnectionStatus, string> = {
-  live: "Live — synced with Draugh",
-  connecting: "Connecting to Draugh…",
-  reconnecting: "Reconnecting to Draugh…",
-  offline: "Offline — local sample board",
-  denied: "No access — sign in with an account this server allows",
-};
-const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", reconnecting: "Retrying", offline: "Offline", denied: "No access" };
-
-export const PaletteSwitcher = memo(function PaletteSwitcher({
-  palette,
-  onPalette,
-  status,
-}: {
-  palette: Palette;
-  onPalette: (p: Palette) => void;
-  status: ConnectionStatus;
-}): ReactElement {
-  const tip = useTooltipGroup();
-  return (
-    <div className="palette-switcher" data-toolbar-avoid="">
-      <div className="palette-dots" role="radiogroup" aria-label="Surface palette">
-        {PALETTES.map((p) => (
-          <span key={p} className="dock-slot">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={palette === p}
-              className={`palette-dot palette-dot--${p}`}
-              aria-label={PALETTE_LABELS[p]}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                tip.dismiss();
-                onPalette(p);
-              }}
-              onPointerEnter={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
-              onPointerLeave={() => tip.leave(`pal-${p}`)}
-              onFocus={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
-              onBlur={() => tip.leave(`pal-${p}`)}
-            />
-            <TooltipBubble id={`pal-${p}`} />
-          </span>
-        ))}
-      </div>
-      <span className="dock-rule" aria-hidden="true" />
-      <span className="status" data-status={status} title={STATUS_LABELS[status]} role="status" aria-label={STATUS_LABELS[status]}>
-        <span className={`status-dot status-dot--${status}`} />
-        {STATUS_WORDS[status]}
-      </span>
     </div>
   );
 });

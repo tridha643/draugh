@@ -428,14 +428,6 @@ export type MarkRecord = typeof MarkRecord.Type;
 /** What delivery cursors compare, so only a human's change delivers a mark again. */
 export const markFeedbackSeq = (mark: Pick<MarkRecord, "seq" | "feedbackSeq">): number => mark.feedbackSeq ?? mark.seq;
 
-export const isRetryOf = (
-  request: Pick<MarkRecord, "author" | "idempotencyKey">,
-  mark: Pick<MarkRecord, "author" | "idempotencyKey">,
-): boolean =>
-  request.idempotencyKey !== undefined &&
-  request.idempotencyKey === mark.idempotencyKey &&
-  request.author === mark.author;
-
 export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
 
 export const CardRecord = Schema.Struct({

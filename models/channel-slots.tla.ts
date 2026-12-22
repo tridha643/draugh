@@ -1,8 +1,8 @@
 /**
  * Models `followReviews` in `src/adapters/mcp/channel.ts` while other clients share the `MAX_HOLD_CONNECTIONS` slots in
- * `src/adapters/http/server.ts`. The channel holds one stream that announces reviews on any board, and reads each board's
- * reviews with short `events/poll` requests that need no slot. It also polls on a timer, so an older server that announces
- * nothing, or one with no free slot, still delivers.
+ * `src/adapters/http/held-connections.ts`. The channel holds one stream that announces reviews on any board, and reads
+ * each board's reviews with short `events/poll` requests that need no slot. It also polls on a timer, so an older
+ * server that announces nothing, or one with no free slot, still delivers.
  *
  * Left out: dropped links and board changes (see `channel-recreate.tla.ts`).
  */
