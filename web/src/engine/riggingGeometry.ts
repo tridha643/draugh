@@ -97,6 +97,10 @@ export const NUDGE_STEP_SHIFT = 10;
 
 export const EMPTY_BOUNDS: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 
+export function onlyShape<S extends RigShape>(cards: readonly RigItem[], shapes: readonly S[]): S | undefined {
+  return cards.length === 0 && shapes.length === 1 ? shapes[0] : undefined;
+}
+
 const TAU = Math.PI * 2;
 const CURVE_SAMPLES = 24;
 const MAX_SWEEP_SAMPLES = 256;
@@ -161,13 +165,22 @@ export function isLineShape(shape: RigShape): shape is RigLineShape {
   return shape.kind === "line" || shape.kind === "arrow";
 }
 
+function definedTextStyle({ fontFamily, align, verticalAlign, labelColor, richText, autoSize }: TextStyle): TextStyle {
+  return Object.fromEntries(
+    Object.entries({ fontFamily, align, verticalAlign, labelColor, richText, autoSize }).filter(([, v]) => v !== undefined),
+  );
+}
+
+const definedArrowheads = ({ arrowheadStart, arrowheadEnd }: LineStyle): LineStyle => ({
+  ...(arrowheadStart && { arrowheadStart }),
+  ...(arrowheadEnd && { arrowheadEnd }),
+});
+
 export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch): S {
   const { fillStyle, arrowheadStart, arrowheadEnd, highlighter, label, fontFamily, align, verticalAlign, labelColor, richText, autoSize, ...shared } = patch;
   const styled = { ...shape, ...shared };
   if (styled.kind === "stroke") return highlighter === undefined ? styled : { ...styled, highlighter };
-  const textStyle = Object.fromEntries(
-    Object.entries({ fontFamily, align, verticalAlign, labelColor, richText, autoSize }).filter(([, v]) => v !== undefined),
-  );
+  const textStyle = definedTextStyle(patch);
   if (styled.kind === "text") return { ...styled, ...textStyle };
   const rough: RigRoughShape = styled;
   const updated = {
@@ -175,7 +188,7 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
     ...((rough.label || label !== undefined) && textStyle),
     ...(label !== undefined && { label }),
   };
-  if (isLineShape(rough)) return { ...styled, ...updated, ...(arrowheadStart && { arrowheadStart }), ...(arrowheadEnd && { arrowheadEnd }) };
+  if (isLineShape(rough)) return { ...styled, ...updated, ...definedArrowheads(patch) };
   return { ...styled, ...growLabel({ ...updated, ...(fillStyle && { fillStyle }) }) };
 }
 
@@ -235,27 +248,30 @@ export function arrowHeadLength(shape: RigRoughShape, atStart = false): number {
   return Math.min(18, Math.hypot(tip.x - adjacent.x, tip.y - adjacent.y) * 0.35);
 }
 
-export function smoothLinePaths(shape: RigLineShape) {
+function smoothShaft(shape: RigLineShape): string {
   const routing = lineRouting(shape);
-  const control = curveControl(shape);
-  const start = { x: shape.x1, y: shape.y1 };
-  const end = { x: shape.x2, y: shape.y2 };
-  const moveCmd = "M " + pathPoint(start);
-  let shaft = moveCmd + " L " + pathPoint(end);
   if (shape.waypoints?.length) {
     const knots = lineKnots(shape);
-    shaft = routing === "curved" ? cubicPath(knots) : "M " + knots.map(pathPoint).join(" L ");
-  } else if (routing === "elbow") {
-    const midX = round2((shape.x1 + shape.x2) / 2);
-    shaft = `${moveCmd} H ${midX} V ${round2(shape.y2)} H ${round2(shape.x2)}`;
-  } else if (control) {
-    shaft = `${moveCmd} Q ${pathPoint(control)} ${pathPoint(end)}`;
+    return routing === "curved" ? cubicPath(knots) : "M " + knots.map(pathPoint).join(" L ");
   }
+  const moveCmd = "M " + pathPoint({ x: shape.x1, y: shape.y1 });
+  if (routing === "elbow") {
+    const midX = round2((shape.x1 + shape.x2) / 2);
+    return `${moveCmd} H ${midX} V ${round2(shape.y2)} H ${round2(shape.x2)}`;
+  }
+  const control = curveControl(shape);
+  const end = pathPoint({ x: shape.x2, y: shape.y2 });
+  return control ? `${moveCmd} Q ${pathPoint(control)} ${end}` : `${moveCmd} L ${end}`;
+}
+
+export function smoothLinePaths(shape: RigLineShape) {
+  const start = { x: shape.x1, y: shape.y1 };
+  const end = { x: shape.x2, y: shape.y2 };
   const endStyle = shape.arrowheadEnd ?? (shape.kind === "arrow" ? "arrow" : "none");
   const head = endStyle === "none" ? "" : markerPath(endStyle, end, arrowTangentFrom(shape), arrowHeadLength(shape));
   const tail = !shape.arrowheadStart || shape.arrowheadStart === "none" ? "" :
     markerPath(shape.arrowheadStart, start, arrowTangentFrom(shape, true), arrowHeadLength(shape, true));
-  return { shaft, head, tail };
+  return { shaft: smoothShaft(shape), head, tail };
 }
 
 export function linePolyline(shape: RigRoughShape): readonly Point[] {
@@ -371,10 +387,8 @@ export function selectionBounds(
 }
 
 export function rigFrame(cards: readonly RigItem[], shapes: readonly RigShape[]): RigFrame | null {
-  if (cards.length === 0 && shapes.length === 1) {
-    const loneShape = shapes[0]!;
-    return { bounds: inkShapeBounds(loneShape), rotation: loneShape.rotation ?? 0 };
-  }
+  const loneShape = onlyShape(cards, shapes);
+  if (loneShape) return { bounds: inkShapeBounds(loneShape), rotation: loneShape.rotation ?? 0 };
   const bounds = selectionBounds(cards, shapes);
   return bounds ? { bounds, rotation: 0 } : null;
 }
@@ -436,53 +450,42 @@ export function hitTestInkSegment(
   tolerance: number,
 ): boolean {
   const bounds = inkShapeBounds(shape);
-  const rotation = shape.rotation ?? 0;
   const center = boundsCenter(bounds);
-  const localFrom = rotation === 0 ? from : rotatePoint(from, center, -rotation);
-  const localTo = rotation === 0 ? to : rotatePoint(to, center, -rotation);
+  const unrotate = -(shape.rotation ?? 0);
+  const localFrom = rotatePoint(from, center, unrotate);
+  const localTo = rotatePoint(to, center, unrotate);
   const padding = tolerance + (shape.kind === "stroke" ? shape.size / 2 : 0);
   if (segmentOutsidePaddedBounds(localFrom, localTo, bounds, padding)) return false;
+  if (shape.kind === "stroke") return hitPolyline(shape.points, localFrom, localTo, padding);
+  if (shape.kind === "text") return hitTextBounds(bounds, localFrom, localTo, tolerance);
+  if (isClosedShape(shape)) return hitClosedShape(shape, bounds, localFrom, localTo, tolerance);
+  return hitPointPolyline(linePolyline(shape), localFrom, localTo, tolerance);
+}
 
-  switch (shape.kind) {
-    case "stroke":
-      return hitPolyline(shape.points, localFrom, localTo, padding);
-    case "text":
-      return hitTextBounds(bounds, localFrom, localTo, tolerance);
-    case "rect":
-      return hitPolygon(
-        [bounds.x, bounds.x + bounds.w, bounds.x + bounds.w, bounds.x],
-        [bounds.y, bounds.y, bounds.y + bounds.h, bounds.y + bounds.h],
-        localFrom,
-        localTo,
-        tolerance,
-        isFilled(shape) || !!shape.label,
-      );
-    case "diamond":
-      return hitPolygon(
-        [center.x, bounds.x + bounds.w, center.x, bounds.x],
-        [bounds.y, center.y, bounds.y + bounds.h, center.y],
-        localFrom,
-        localTo,
-        tolerance,
-        isFilled(shape) || !!shape.label,
-      );
-    case "ellipse":
-      return hitEllipseAlong(bounds, localFrom, localTo, tolerance, isFilled(shape) || !!shape.label);
-    case "line":
-    case "arrow":
-      return hitPointPolyline(linePolyline(shape), localFrom, localTo, tolerance);
-    default: {
-      const points = geoPoints(shape.kind, bounds);
-      return hitPolygon(
-        points.map(([x]) => x),
-        points.map(([, y]) => y),
-        localFrom,
-        localTo,
-        tolerance,
-        isFilled(shape) || !!shape.label || shape.kind === "check-box" || shape.kind === "x-box",
-      );
-    }
+function hitClosedShape(
+  shape: RigRoughShape & { kind: Outline },
+  bounds: Bounds,
+  from: Point,
+  to: Point,
+  tolerance: number,
+): boolean {
+  const { x, y, w, h } = bounds;
+  const { kind } = shape;
+  const solid = isFilled(shape) || !!shape.label || kind === "check-box" || kind === "x-box";
+  if (kind === "ellipse") return hitEllipseAlong(bounds, from, to, tolerance, solid);
+  if (kind === "rect") return hitPolygon([x, x + w, x + w, x], [y, y, y + h, y + h], from, to, tolerance, solid);
+  if (kind === "diamond") {
+    return hitPolygon([x + w / 2, x + w, x + w / 2, x], [y, y + h / 2, y + h, y + h / 2], from, to, tolerance, solid);
   }
+  const points = geoPoints(kind, bounds);
+  return hitPolygon(
+    points.map(([px]) => px),
+    points.map(([, py]) => py),
+    from,
+    to,
+    tolerance,
+    solid,
+  );
 }
 
 export function hitTestInkShape(shape: RigShape, worldPoint: Point, tolerance: number): boolean {
@@ -548,8 +551,7 @@ function strokeBounds(points: readonly InkPoint[]): Bounds {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (let index = 0; index < points.length; index++) {
-    const point = points[index];
-    if (!point) continue;
+    const point = points[index]!;
     if (point[0] < minX) minX = point[0];
     if (point[0] > maxX) maxX = point[0];
     if (point[1] < minY) minY = point[1];

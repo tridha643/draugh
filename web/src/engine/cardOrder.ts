@@ -225,6 +225,9 @@ function orderedStop(
   return card ? cardToStop(card) : null;
 }
 
+const farthestStop = (stops: readonly BoardNavStop[], dir: NavDirection): BoardNavStop | undefined =>
+  dir === "left" || dir === "up" ? stops.at(-1) : stops[0];
+
 export function findDirectionalStop(
   cards: readonly Card[],
   edges: readonly Edge[],
@@ -233,17 +236,17 @@ export function findDirectionalStop(
   dir: NavDirection,
 ): BoardNavStop | null {
   const stops = orderBoardStops(cards, edges, frames);
-  const edgeStop = (dir === "left" || dir === "up" ? stops.at(-1) : stops[0]) ?? null;
-  if (!edgeStop || !active) return edgeStop;
+  const entryStop = farthestStop(stops, dir) ?? null;
+  if (!entryStop || !active) return entryStop;
 
   const activeIdx = stops.findIndex((s) => sameStop(s, active));
   const from = stops[activeIdx] ?? frames.map(frameToStop).find((f) => sameStop(f, active));
-  if (!from) return edgeStop;
+  if (!from) return entryStop;
 
   const tree = cardNeighborhood(orderCards(cards, edges), from.kind === "card" ? from.id : null);
   const nearest = nearestStop(stops, from, dir, tree);
   if (nearest) return nearest;
-  return activeIdx >= 0 ? orderedStop(stops, activeIdx, dir, tree) : edgeStop;
+  return activeIdx >= 0 ? orderedStop(stops, activeIdx, dir, tree) : entryStop;
 }
 
 export function branchCardIds(cards: readonly Card[], edges: readonly Edge[], activeId: string | null): ReadonlySet<string> | null {

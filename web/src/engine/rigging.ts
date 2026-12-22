@@ -14,6 +14,7 @@ import {
   MIN_SHAPE_SIZE,
   MIN_TEXT_SIZE,
   normalizeRadians,
+  onlyShape,
   rigFrame,
   rotatedShapeBounds,
   rotatePoint,
@@ -189,11 +190,8 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(
     altKey: input.altKey,
     shiftKey: locksAspect(selectedCards, selectedShapes, input.shiftKey),
   };
-  const firstShape: RigShape | undefined = selectedShapes[0];
-  const loneText =
-    selectedCards.length === 0 && selectedShapes.length === 1 && firstShape?.kind === "text"
-      ? firstShape
-      : null;
+  const loneShape: RigShape | undefined = onlyShape(selectedCards, selectedShapes);
+  const loneText = loneShape?.kind === "text" ? loneShape : null;
   const minBox = minimumResizeBox(start, selectedCards, loneText);
   const rawNext = resizeBounds(start, handle, localDelta.x, localDelta.y, modifiers, minBox);
   const textFit = loneText
@@ -207,22 +205,7 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(
   const nextCards =
     selectedCards.length === 0
       ? cards
-      : cards.map((card) => {
-          if (!selectedCardIds.has(card.id)) return card;
-          const cardFrame = card.frame;
-          const x = mapX(affine, cardFrame.x);
-          const y = mapY(affine, cardFrame.y);
-          return {
-            ...card,
-            frame: {
-              ...cardFrame,
-              x,
-              y,
-              w: mapX(affine, cardFrame.x + cardFrame.w) - x,
-              h: mapY(affine, cardFrame.y + cardFrame.h) - y,
-            },
-          };
-        });
+      : cards.map((card) => (selectedCardIds.has(card.id) ? scaleCard(card, affine) : card));
   const nextShapes =
     selectedShapes.length === 0
       ? shapes
@@ -245,9 +228,8 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
     return { cards, shapes, angle: 0, center: bounds ? boundsCenter(bounds) : { x: 0, y: 0 } };
   }
 
-  const loneShape =
-    selectedCards.length === 0 && selectedShapes.length === 1 ? selectedShapes[0] : undefined;
-  const center = loneShape ? boundsCenter(inkShapeBounds(loneShape)) : boundsCenter(bounds);
+  const loneShape = onlyShape(selectedCards, selectedShapes);
+  const center = boundsCenter(loneShape ? inkShapeBounds(loneShape) : bounds);
   const sweep =
     Math.atan2(pointer.y - center.y, pointer.x - center.x) -
     Math.atan2(startPointer.y - center.y, startPointer.x - center.x);
@@ -260,8 +242,14 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
     );
     return { cards, shapes: nextShapes, angle, center };
   }
+  return orbitSelection(input, center, shiftKey ? snapAngle(sweep) : sweep);
+}
 
-  const delta = shiftKey ? snapAngle(sweep) : sweep;
+function orbitSelection<C extends RigItem, S extends RigShape>(
+  { cards, shapes, selectedCardIds, selectedInkIds }: RotateSelectionInput<C, S>,
+  center: Point,
+  delta: number,
+): RotateSelectionResult<C, S> {
   const orbitDelta = (itemBounds: Bounds): Point => {
     const itemCenter = boundsCenter(itemBounds);
     const rotated = rotatePoint(itemCenter, center, delta);
@@ -275,14 +263,13 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
       rotation: normalizeRadians((shape.rotation ?? 0) + delta),
     };
   });
-  const nextCards =
-    selectedCards.length === 0
-      ? cards
-      : cards.map((card) => {
-          if (!selectedCardIds.has(card.id)) return card;
-          const offset = orbitDelta(card.frame);
-          return translateCard(card, offset.x, offset.y);
-        });
+  const nextCards = cards.some((card) => selectedCardIds.has(card.id))
+    ? cards.map((card) => {
+        if (!selectedCardIds.has(card.id)) return card;
+        const offset = orbitDelta(card.frame);
+        return translateCard(card, offset.x, offset.y);
+      })
+    : cards;
   return { cards: nextCards, shapes: nextShapes, angle: normalizeRadians(delta), center };
 }
 
@@ -294,11 +281,6 @@ export function moveEndpoint<S extends RigLineShape>(
 ): S {
   if (isWaypoint(handle)) return editWaypoint(shape, handle, pointer);
   const { start, end } = lineEndpoints(shape);
-  const rotation = shape.rotation ?? 0;
-  const curve =
-    shape.curve && rotation !== 0
-      ? rotatePoint(shape.curve, boundsCenter(inkShapeBounds(shape)), rotation)
-      : shape.curve;
   if (handle === "mid") {
     return {
       ...shape,
@@ -312,17 +294,20 @@ export function moveEndpoint<S extends RigLineShape>(
     };
   }
   const knots = worldWaypoints(shape);
-  const anchorEnd = handle === "start" ? end : start;
-  const adjacent = handle === "start" ? knots[0] : knots.at(-1);
-  const draggedPoint = shiftKey ? snapEndpointAngle(adjacent ?? anchorEnd, pointer) : pointer;
-  const nextStart = handle === "start" ? draggedPoint : anchorEnd;
-  const nextEnd = handle === "start" ? anchorEnd : draggedPoint;
+  const draggedFrom = (neighbor: Point): Point => (shiftKey ? snapEndpointAngle(neighbor, pointer) : pointer);
+  return handle === "start"
+    ? withWorldEndpoints(shape, draggedFrom(knots[0] ?? end), end, knots)
+    : withWorldEndpoints(shape, start, draggedFrom(knots.at(-1) ?? start), knots);
+}
+
+function withWorldEndpoints<S extends RigLineShape>(shape: S, start: Point, end: Point, knots: readonly Point[]): S {
+  const curve = shape.curve && rotatePoint(shape.curve, boundsCenter(inkShapeBounds(shape)), shape.rotation ?? 0);
   return {
     ...shape,
-    x1: nextStart.x,
-    y1: nextStart.y,
-    x2: nextEnd.x,
-    y2: nextEnd.y,
+    x1: start.x,
+    y1: start.y,
+    x2: end.x,
+    y2: end.y,
     rotation: 0,
     ...(curve ? { curve } : {}),
     ...(knots.length ? { waypoints: knots } : {}),
@@ -342,24 +327,36 @@ export function lineVertices(shape: RigLineShape): Point[] {
   return [start, ...worldWaypoints(shape), end];
 }
 
+function editedWaypoints(
+  shape: RigLineShape,
+  handle: EndpointHandle,
+  pointer: Point | null,
+  insert: boolean,
+): readonly Point[] | null {
+  const points = [...worldWaypoints(shape)];
+  const index = isWaypoint(handle) ? Number(handle.slice("waypoint-".length)) : -1;
+  if (insert) {
+    if (!pointer || points.length >= 4096) return null;
+    points.splice(handle === "end" ? points.length : index + 1, 0, pointer);
+    return points;
+  }
+  if (!points[index]) return null;
+  if (pointer) points[index] = pointer;
+  else points.splice(index, 1);
+  return points;
+}
+
 export function editWaypoint<S extends RigLineShape>(
   shape: S,
   handle: EndpointHandle,
   pointer: Point | null,
   insert = false,
 ): S {
-  const points = [...worldWaypoints(shape)];
-  const index = isWaypoint(handle) ? Number(handle.slice("waypoint-".length)) : -1;
-  if (insert) {
-    if (!pointer || points.length >= 4096) return shape;
-    points.splice(handle === "end" ? points.length : index + 1, 0, pointer);
-  } else {
-    if (!points[index]) return shape;
-    if (pointer) points[index] = pointer;
-    else points.splice(index, 1);
-  }
+  const points = editedWaypoints(shape, handle, pointer, insert);
+  if (!points) return shape;
   const { start, end } = lineEndpoints(shape);
-  const routing = points.length ? lineRouting(shape) : "straight";
+  const waypoints = points.length ? points : undefined;
+  const routing = waypoints ? lineRouting(shape) : "straight";
   return {
     ...shape,
     x1: start.x,
@@ -368,9 +365,9 @@ export function editWaypoint<S extends RigLineShape>(
     y2: end.y,
     rotation: 0,
     curve: undefined,
-    waypoints: points.length ? points : undefined,
+    waypoints,
     routing,
-    spline: points.length ? (routing === "curved" ? "cubic" : "line") : undefined,
+    spline: waypoints && (routing === "curved" ? "cubic" : "line"),
   };
 }
 
@@ -412,29 +409,21 @@ export function duplicateInkShapes<S extends RigShape>(
   return copies.length === 0 ? { shapes, newIds } : { shapes: [...shapes, ...copies], newIds };
 }
 
-export function reorderInkShapes<S extends RigShape>(
-  shapes: readonly S[],
-  selectedInkIds: ReadonlySet<string>,
-  direction: ReorderDirection,
-): readonly S[] {
-  if (selectedInkIds.size === 0) return shapes;
-  if (direction === "front" || direction === "back") {
-    const picked = shapes.filter((shape) => selectedInkIds.has(shape.id));
-    const unselected = shapes.filter((shape) => !selectedInkIds.has(shape.id));
-    return direction === "front" ? [...unselected, ...picked] : [...picked, ...unselected];
-  }
+function stepForward<S extends RigShape>(shapes: readonly S[], selectedInkIds: ReadonlySet<string>): readonly S[] {
   const reordered = shapes.slice();
-  if (direction === "forward") {
-    for (let index = reordered.length - 2; index >= 0; index--) {
-      const current = reordered[index]!;
-      const next = reordered[index + 1]!;
-      if (selectedInkIds.has(current.id) && !selectedInkIds.has(next.id)) {
-        reordered[index] = next;
-        reordered[index + 1] = current;
-      }
+  for (let index = reordered.length - 2; index >= 0; index--) {
+    const current = reordered[index]!;
+    const next = reordered[index + 1]!;
+    if (selectedInkIds.has(current.id) && !selectedInkIds.has(next.id)) {
+      reordered[index] = next;
+      reordered[index + 1] = current;
     }
-    return reordered;
   }
+  return reordered;
+}
+
+function stepBackward<S extends RigShape>(shapes: readonly S[], selectedInkIds: ReadonlySet<string>): readonly S[] {
+  const reordered = shapes.slice();
   for (let index = 1; index < reordered.length; index++) {
     const previous = reordered[index - 1]!;
     const current = reordered[index]!;
@@ -444,6 +433,19 @@ export function reorderInkShapes<S extends RigShape>(
     }
   }
   return reordered;
+}
+
+export function reorderInkShapes<S extends RigShape>(
+  shapes: readonly S[],
+  selectedInkIds: ReadonlySet<string>,
+  direction: ReorderDirection,
+): readonly S[] {
+  if (selectedInkIds.size === 0) return shapes;
+  if (direction === "forward") return stepForward(shapes, selectedInkIds);
+  if (direction === "backward") return stepBackward(shapes, selectedInkIds);
+  const picked = shapes.filter((shape) => selectedInkIds.has(shape.id));
+  const unselected = shapes.filter((shape) => !selectedInkIds.has(shape.id));
+  return direction === "front" ? [...unselected, ...picked] : [...picked, ...unselected];
 }
 
 export function alignSelection<C extends RigItem, S extends RigShape>(
@@ -460,9 +462,7 @@ export function alignSelection<C extends RigItem, S extends RigShape>(
   const moves = new Map<string, Point>();
   for (const item of items) {
     const offset = alignOffsetForMode(item.bounds, extents, mode);
-    if (offset.x !== 0 || offset.y !== 0) {
-      moves.set(item.isCard ? `c:${item.id}` : `s:${item.id}`, offset);
-    }
+    if (offset.x !== 0 || offset.y !== 0) moves.set(item.key, offset);
   }
   return applyOffsets(cards, shapes, moves);
 }
@@ -477,32 +477,27 @@ export function distributeSelection<C extends RigItem, S extends RigShape>(
   const items = collectPlacedItems(cards, shapes, selectedCardIds, selectedInkIds);
   if (items.length < 3) return { cards, shapes };
   const horizontal = axis === "horizontal";
-  const axisStart = (bounds: Bounds): number => (horizontal ? bounds.x : bounds.y);
-  const axisSize = (bounds: Bounds): number => (horizontal ? bounds.w : bounds.h);
-  const axisCenter = (bounds: Bounds): number => axisStart(bounds) + axisSize(bounds) / 2;
+  const start = horizontal ? "x" : "y";
+  const size = horizontal ? "w" : "h";
+  const axisCenter = (bounds: Bounds): number => bounds[start] + bounds[size] / 2;
 
   items.sort((left, right) => axisCenter(left.bounds) - axisCenter(right.bounds));
   let spanMin = Infinity;
   let spanMax = -Infinity;
   let totalSize = 0;
-  for (const item of items) {
-    spanMin = Math.min(spanMin, axisStart(item.bounds));
-    spanMax = Math.max(spanMax, axisStart(item.bounds) + axisSize(item.bounds));
-    totalSize += axisSize(item.bounds);
+  for (const { bounds } of items) {
+    spanMin = Math.min(spanMin, bounds[start]);
+    spanMax = Math.max(spanMax, bounds[start] + bounds[size]);
+    totalSize += bounds[size];
   }
 
   const gap = (spanMax - spanMin - totalSize) / (items.length - 1);
   const moves = new Map<string, Point>();
   let cursor = spanMin;
-  for (const item of items) {
-    const delta = cursor - axisStart(item.bounds);
-    if (delta !== 0) {
-      moves.set(
-        item.isCard ? `c:${item.id}` : `s:${item.id}`,
-        horizontal ? { x: delta, y: 0 } : { x: 0, y: delta },
-      );
-    }
-    cursor += axisSize(item.bounds) + gap;
+  for (const { key, bounds } of items) {
+    const delta = cursor - bounds[start];
+    if (delta !== 0) moves.set(key, horizontal ? { x: delta, y: 0 } : { x: 0, y: delta });
+    cursor += bounds[size] + gap;
   }
   return applyOffsets(cards, shapes, moves);
 }
@@ -523,8 +518,7 @@ interface Affine {
 }
 
 interface PlacedItem {
-  readonly isCard: boolean;
-  readonly id: string;
+  readonly key: string;
   readonly bounds: Bounds;
 }
 
@@ -544,6 +538,16 @@ function makeAffine(from: Bounds, to: Bounds): Affine {
 
 const mapX = (affine: Affine, x: number): number => affine.to.x + (x - affine.from.x) * affine.sx;
 const mapY = (affine: Affine, y: number): number => affine.to.y + (y - affine.from.y) * affine.sy;
+
+function scaleCard<C extends RigItem>(card: C, affine: Affine): C {
+  const { frame } = card;
+  const x = mapX(affine, frame.x);
+  const y = mapY(affine, frame.y);
+  return {
+    ...card,
+    frame: { ...frame, x, y, w: mapX(affine, frame.x + frame.w) - x, h: mapY(affine, frame.y + frame.h) - y },
+  };
+}
 
 function scaleShape<S extends RigShape>(shape: S, affine: Affine, textScale: number): S {
   switch (shape.kind) {
@@ -705,12 +709,10 @@ function collectPlacedItems(
 ): PlacedItem[] {
   const items: PlacedItem[] = [];
   for (const card of cards) {
-    if (cardIds.has(card.id)) items.push({ isCard: true, id: card.id, bounds: card.frame });
+    if (cardIds.has(card.id)) items.push({ key: `c:${card.id}`, bounds: card.frame });
   }
   for (const shape of shapes) {
-    if (inkIds.has(shape.id)) {
-      items.push({ isCard: false, id: shape.id, bounds: rotatedShapeBounds(shape) });
-    }
+    if (inkIds.has(shape.id)) items.push({ key: `s:${shape.id}`, bounds: rotatedShapeBounds(shape) });
   }
   return items;
 }

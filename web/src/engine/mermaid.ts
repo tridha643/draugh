@@ -273,6 +273,33 @@ function textShape(f: InkFactory, label: string, c: Point, size: number): InkSha
   return { id: f.id(), seed: f.seed(), kind: "text", x: c.x - (label.length * size * CHAR_W) / 2, y: c.y + size * 0.35, text: label, size };
 }
 
+type Port = "n" | "e" | "s" | "w";
+
+const OPPOSITE_PORT: Record<Port, Port> = { n: "s", e: "w", s: "n", w: "e" };
+
+function facingPort(ux: number, uy: number): Port {
+  if (Math.abs(ux) > Math.abs(uy)) return ux > 0 ? "e" : "w";
+  return uy > 0 ? "s" : "n";
+}
+
+function edgeInk(e: DiagramEdge, a: PlacedNode, b: PlacedNode, shapeIds: ReadonlyMap<string, string>, f: InkFactory, scale: number): InkShape {
+  const ca = center(a);
+  const cb = center(b);
+  const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1;
+  const ux = (cb.x - ca.x) / len;
+  const uy = (cb.y - ca.y) / len;
+  const ra = boundaryReach(a, ux, uy) + EDGE_GAP * scale;
+  const rb = boundaryReach(b, -ux, -uy) + EDGE_GAP * scale;
+  const port = facingPort(ux, uy);
+  return {
+    id: f.id(), seed: f.seed(), kind: e.arrow ? "arrow" : "line",
+    x1: ca.x + ux * ra, y1: ca.y + uy * ra, x2: cb.x - ux * rb, y2: cb.y - uy * rb,
+    ...(e.label ? { label: e.label } : {}),
+    startBinding: { targetKind: "shape", targetId: shapeIds.get(a.id)!, anchor: port },
+    endBinding: { targetKind: "shape", targetId: shapeIds.get(b.id)!, anchor: OPPOSITE_PORT[port] },
+  };
+}
+
 export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 1): InkShape[] {
   const layout = layoutDiagram(g);
   const nodes = layout.nodes.map((n) => ({ ...n, x: at.x + n.x * scale, y: at.y + n.y * scale, w: n.w * scale, h: n.h * scale }));
@@ -290,23 +317,7 @@ export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 
   for (const e of g.edges) {
     const a = byId.get(e.from);
     const b = byId.get(e.to);
-    if (!a || !b || a === b) continue;
-    const ca = center(a);
-    const cb = center(b);
-    const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1;
-    const ux = (cb.x - ca.x) / len;
-    const uy = (cb.y - ca.y) / len;
-    const ra = boundaryReach(a, ux, uy) + EDGE_GAP * scale;
-    const rb = boundaryReach(b, -ux, -uy) + EDGE_GAP * scale;
-    const p1 = { x: ca.x + ux * ra, y: ca.y + uy * ra };
-    const p2 = { x: cb.x - ux * rb, y: cb.y - uy * rb };
-    const horizontal = Math.abs(ux) > Math.abs(uy);
-    shapes.push({
-      id: f.id(), seed: f.seed(), kind: e.arrow ? "arrow" : "line", x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
-      ...(e.label ? { label: e.label } : {}),
-      startBinding: { targetKind: "shape", targetId: shapeIds.get(a.id)!, anchor: horizontal ? (ux > 0 ? "e" : "w") : (uy > 0 ? "s" : "n") },
-      endBinding: { targetKind: "shape", targetId: shapeIds.get(b.id)!, anchor: horizontal ? (ux > 0 ? "w" : "e") : (uy > 0 ? "n" : "s") },
-    });
+    if (a && b && a !== b) shapes.push(edgeInk(e, a, b, shapeIds, f, scale));
   }
   return shapes;
 }

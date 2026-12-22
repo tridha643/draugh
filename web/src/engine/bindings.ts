@@ -271,11 +271,11 @@ function sketchyOpts(seed: number): Options {
   return { seed, roughness: 1.1, bowing: 1.2, stroke: "currentColor" };
 }
 
-function sketchyShaftFromKnots(pts: [number, number][], curved: boolean, seed: number): string {
+function sketchyShaft(knots: readonly Point[], curved: boolean, seed: number): string {
   const g = roughGen();
   const opts = sketchyOpts(seed);
-  const shaft = curved ? g.curve(pts, opts) : g.linearPath(pts, opts);
-  return roughD(g, [shaft]);
+  const pts = knots.map((p): [number, number] => [p.x, p.y]);
+  return roughD(g, [curved ? g.curve(pts, opts) : g.linearPath(pts, opts)]);
 }
 
 function sketchyHead(end: Point, tangentFrom: Point, seed: number, chevron: number): string {
@@ -290,87 +290,30 @@ function sketchyHead(end: Point, tangentFrom: Point, seed: number, chevron: numb
   return roughD(g, barbs);
 }
 
-export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook): EdgeShaft {
-  const routing = edge.routing ?? "curved";
-  const style = edge.style;
-  const sketchy = style === "sketchy";
-  const hidden = style === "none";
-  const seed = sketchy ? edgeSeed(edge.id) : 0;
-
-  let shaft: string;
-  let end: Point;
-  let tangentFrom: Point;
-  let mid: Point;
-
-  if (routing === "straight") {
-    const geo = straightEdge(from, to);
-    end = geo.end;
-    tangentFrom = geo.tangentFrom;
-    mid = geo.mid;
-    shaft = hidden
-      ? ""
-      : sketchy
-        ? sketchyShaftFromKnots(
-            [
-              [geo.start.x, geo.start.y],
-              [geo.end.x, geo.end.y],
-            ],
-            false,
-            seed,
-          )
-        : geo.d;
-  } else if (routing === "elbow") {
-    const geo = elbowEdge(from, to, edge.bend ?? { x: 0, y: 0 });
-    end = geo.end;
-    tangentFrom = geo.tangentFrom;
-    mid = geo.mid;
-    shaft = hidden
-      ? ""
-      : sketchy
-        ? sketchyShaftFromKnots(
-            geo.samples.map((p): [number, number] => [p.x, p.y]),
-            false,
-            seed,
-          )
-        : geo.d;
-  } else if (edge.bend) {
-    const core = bentEdgeCore(from, to, edge.bend);
-    end = core.end;
-    tangentFrom = core.tangentFrom;
-    mid = core.mid;
-    shaft = hidden
-      ? ""
-      : sketchy
-        ? sketchyShaftFromKnots(
-            CURVE_KNOTS.map((t): [number, number] => {
-              const p = quadAt(core.start, core.control, core.end, t);
-              return [p.x, p.y];
-            }),
-            true,
-            seed,
-          )
-        : core.d;
-  } else {
-    const c = lineagePath(from, to);
-    end = c.end;
-    tangentFrom = c.c2;
-    mid = cubicAt(c, 0.5);
-    shaft = hidden
-      ? ""
-      : sketchy
-        ? sketchyShaftFromKnots(
-            CURVE_KNOTS.map((t): [number, number] => {
-              const p = cubicAt(c, t);
-              return [p.x, p.y];
-            }),
-            true,
-            seed,
-          )
-        : c.d;
-  }
-
+function finishShaft(d: string, end: Point, tangentFrom: Point, mid: Point, style: Edge["style"], seed: number): EdgeShaft {
+  const shaft = style === "none" ? "" : d;
   const length = style === "dashed" || style === "dotted" ? pathLength(shaft) : 0;
   return { shaft, end, tangentFrom, mid, style, seed, length };
+}
+
+function lineShaft(line: EdgeGeometry, style: Edge["style"], seed: number): EdgeShaft {
+  const d = seed === 0 ? line.d : sketchyShaft(line.samples, false, seed);
+  return finishShaft(d, line.end, line.tangentFrom, line.mid, style, seed);
+}
+
+export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook): EdgeShaft {
+  const { routing, style, bend } = edge;
+  const seed = style === "sketchy" ? edgeSeed(edge.id) : 0;
+  if (routing === "straight") return lineShaft(straightEdge(from, to), style, seed);
+  if (routing === "elbow") return lineShaft(elbowEdge(from, to, bend ?? { x: 0, y: 0 }), style, seed);
+  if (bend) {
+    const bent = bentEdgeCore(from, to, bend);
+    const d = seed === 0 ? bent.d : sketchyShaft(CURVE_KNOTS.map((t) => quadAt(bent.start, bent.control, bent.end, t)), true, seed);
+    return finishShaft(d, bent.end, bent.tangentFrom, bent.mid, style, seed);
+  }
+  const c = lineagePath(from, to);
+  const d = seed === 0 ? c.d : sketchyShaft(CURVE_KNOTS.map((t) => cubicAt(c, t)), true, seed);
+  return finishShaft(d, c.end, c.c2, cubicAt(c, 0.5), style, seed);
 }
 
 export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {

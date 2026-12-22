@@ -13,7 +13,7 @@ import { unionBoundsOrNull } from "./camera";
 import { isObj, type Loose } from "./loose";
 import { translateShape } from "./rigging";
 import { boundsCenter, rotatedShapeBounds, rotatePoint, inkShapeBounds } from "./riggingGeometry";
-import { isLineInk, lineEnd, snapTargets } from "./snap";
+import { isLineInk, lineEnd, snapTargets, type SnapTarget } from "./snap";
 import { TLDRAW_COLORS } from "./tldrawColors";
 import { isFiniteNumber, optionalString, readString, toArray } from "./server-sync/wireFields";
 import { toInkShape } from "./server-sync/wireDecode";
@@ -43,27 +43,54 @@ function float16FromBits(bits: number): number {
   return (bits & 32768 ? -1 : 1) * (e === 31 ? NaN : e === 0 ? m * 2 ** -24 : (1024 + m) * 2 ** (e - 25));
 }
 
-function strokePoints(segment: Loose): InkPoint[] {
-  if (Array.isArray(segment.points))
-    return list(segment.points).map((p) => [number(p.x), number(p.y), number(p.z, 0.5)]);
-  const delta = optionalString(segment.path) !== undefined;
-  const dim = segment.dim === 2 ? 2 : 3;
-  const bytes = Uint8Array.from(atob(str(segment.path ?? segment.points)), (c) => c.charCodeAt(0));
-  const view = new DataView(bytes.buffer);
+function unpackPenPoints(view: DataView, delta: boolean, dim: 2 | 3): InkPoint[] {
   const points: InkPoint[] = [];
   const values = [0, 0, 0.5];
   let cursor = 0;
-  while (cursor < bytes.length) {
-    const first = delta && cursor === 0;
+  if (delta && view.byteLength > 0) {
+    for (let i = 0; i < dim; i++) values[i] = number(view.getFloat32(i * 4, true));
+    points.push([values[0]!, values[1]!, values[2]!]);
+    cursor = dim * 4;
+  }
+  while (cursor < view.byteLength) {
     for (let i = 0; i < dim; i++) {
-      values[i] = number(
-        first ? view.getFloat32(cursor, true) : (delta ? values[i]! : 0) + float16FromBits(view.getUint16(cursor, true)),
-      );
-      cursor += first ? 4 : 2;
+      const previous = delta ? values[i]! : 0;
+      values[i] = number(previous + float16FromBits(view.getUint16(cursor, true)));
+      cursor += 2;
     }
     points.push([values[0]!, values[1]!, values[2]!]);
   }
   return points;
+}
+
+function strokePoints(segment: Loose): InkPoint[] {
+  if (Array.isArray(segment.points))
+    return list(segment.points).map((p) => [number(p.x), number(p.y), number(p.z, 0.5)]);
+  const bytes = Uint8Array.from(atob(str(segment.path ?? segment.points)), (c) => c.charCodeAt(0));
+  const delta = optionalString(segment.path) !== undefined;
+  return unpackPenPoints(new DataView(bytes.buffer), delta, segment.dim === 2 ? 2 : 3);
+}
+
+const TEXT_FLAGS: ReadonlySet<unknown> = new Set(["bold", "italic", "strike", "underline", "code"]);
+const LIST_TYPES: ReadonlySet<unknown> = new Set(["bulletList", "orderedList", "taskList"]);
+const BLOCK_TYPES: ReadonlySet<unknown> = new Set(["paragraph", "heading", "codeBlock", ...LIST_TYPES]);
+
+function flaggedRun(text: string, marks: Loose[], warnings: Set<string>): RichTextRun {
+  const flags: Loose = {};
+  for (const { type } of marks) {
+    if (TEXT_FLAGS.has(type)) flags[str(type)] = true;
+    else warnings.add("Some text formatting was simplified");
+  }
+  return { text, ...flags };
+}
+
+function listMarker({ type, attrs }: Loose, item: Loose, index: number): string {
+  if (type === "orderedList") {
+    const start = isObj(attrs) && isFiniteNumber(attrs.start) ? attrs.start : 1;
+    return `${start + index}. `;
+  }
+  if (type !== "taskList") return "• ";
+  return isObj(item.attrs) && item.attrs.checked === true ? "☑ " : "☐ ";
 }
 
 function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
@@ -78,26 +105,11 @@ function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
     if (depth > 32) throw Error("Text is nested too deeply");
     if (node.type === "hardBreak") append({ text: "\n" });
     const text = str(node.text);
-    if (text) {
-      const flags: Loose = {};
-      for (const mark of list(node.marks)) {
-        const key = str(mark.type);
-        if (["bold", "italic", "strike", "underline", "code"].includes(key)) flags[key] = true;
-        else warnings.add("Some text formatting was simplified");
-      }
-      append({ text, ...flags });
-    }
-    const ordered = node.type === "orderedList";
-    const isList = ordered || node.type === "bulletList" || node.type === "taskList";
-    const start = isObj(node.attrs) && isFiniteNumber(node.attrs.start) ? node.attrs.start : 1;
+    if (text) append(flaggedRun(text, list(node.marks), warnings));
+    const isList = LIST_TYPES.has(node.type);
     list(node.content).forEach((child, i) => {
-      if (i && (isList || ["paragraph", "heading", "codeBlock", "bulletList", "orderedList", "taskList"].includes(str(child.type))))
-        append({ text: "\n" + indent });
-      if (isList) {
-        const checked = isObj(child.attrs) && child.attrs.checked === true;
-        const marker = ordered ? `${start + i}. ` : node.type === "taskList" ? (checked ? "☑ " : "☐ ") : "• ";
-        append({ text: marker });
-      }
+      if (i && (isList || BLOCK_TYPES.has(child.type))) append({ text: "\n" + indent });
+      if (isList) append({ text: listMarker(node, child, i) });
       visit(child, depth + 1, isList ? indent + "  " : indent);
     });
   }
@@ -362,7 +374,7 @@ function readFrame(r: Loose, at: Transform & { id: string }, warnings: Set<strin
   return { id, groupId, parentId, locked, name, x, y, w: number(p.w), h: number(p.h), clip: clip && !at.rotation };
 }
 
-function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<string>): InkShape | null {
+function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<string>): InkShape[] {
   const { id, groupId, parentId, locked, rotation, x, y } = at;
   const props = inkProps(str(r.type), isObj(r.props) ? r.props : {}, isObj(r.meta) ? r.meta : {}, warnings);
   const shape =
@@ -370,11 +382,30 @@ function readShape(r: Loose, at: Transform & { id: string }, warnings: Set<strin
     toInkShape({ id, groupId, parentId, locked, ...props, seed: seedOf(id), rotation, opacity: number(r.opacity, 1) });
   if (!shape) {
     warnings.add("Skipped " + str(r.type).slice(0, 32));
-    return null;
+    return [];
   }
   const center = boundsCenter(inkShapeBounds(shape)),
     adjusted = rotatePoint(center, origin, rotation);
-  return translateShape(shape, x + adjusted.x - center.x, y + adjusted.y - center.y);
+  return [translateShape(shape, x + adjusted.x - center.x, y + adjusted.y - center.y)];
+}
+
+function placeRecord(r: Loose, id: string, within: Transform) {
+  const local = rotatePoint(point(r), origin, within.rotation);
+  return {
+    ...within,
+    id,
+    x: within.x + local.x,
+    y: within.y + local.y,
+    rotation: within.rotation + number(r.rotation, 0),
+    locked: within.locked || r.isLocked === true,
+  };
+}
+
+function transformInside(r: Loose, at: Transform & { id: string }, within: Transform, warnings: Set<string>): Transform | null {
+  if (r.type === "frame") return { x: at.x, y: at.y, rotation: at.rotation, parentId: at.id };
+  if (r.type !== "group") return null;
+  if (within.groupId) warnings.add("Nested groups were flattened");
+  return { ...at, groupId: within.groupId ?? at.id };
 }
 
 function readPages(records: Loose[], prefix: string, warnings: Set<string>): Page[] {
@@ -382,30 +413,15 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
   const bindings = indexBindings(records, ids);
   const pages = records.filter((r) => r.typeName === "page").sort(byIndex);
   let seen = 0;
-  function visit(page: Page, parent: string, transform: Transform, depth: number) {
+  function visit(page: Page, parent: string, within: Transform, depth: number) {
     if (depth > 128) throw Error("Frames or groups are nested too deeply");
     for (const r of (children.get(parent) ?? []).sort(byIndex)) {
       if (++seen > ids.size) throw Error("Invalid .tldr shape hierarchy");
-      const id = ids.get(str(r.id))!;
-      const local = rotatePoint(point(r), origin, transform.rotation);
-      const at = {
-        ...transform,
-        id,
-        x: transform.x + local.x,
-        y: transform.y + local.y,
-        rotation: transform.rotation + number(r.rotation, 0),
-        locked: transform.locked || r.isLocked === true,
-      };
-      if (r.type === "group") {
-        if (transform.groupId) warnings.add("Nested groups were flattened");
-        visit(page, str(r.id), { ...at, groupId: transform.groupId ?? id }, depth + 1);
-      } else if (r.type === "frame") {
-        page.frames.push(readFrame(r, at, warnings));
-        visit(page, str(r.id), { x: at.x, y: at.y, rotation: at.rotation, parentId: id }, depth + 1);
-      } else {
-        const shape = readShape(r, at, warnings);
-        if (shape) page.ink.push(shape);
-      }
+      const at = placeRecord(r, ids.get(str(r.id))!, within);
+      if (r.type === "frame") page.frames.push(readFrame(r, at, warnings));
+      const inside = transformInside(r, at, within, warnings);
+      if (inside) visit(page, str(r.id), inside, depth + 1);
+      else page.ink.push(...readShape(r, at, warnings));
     }
   }
   const result = pages.map((p) => {
@@ -416,6 +432,15 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
   });
   if (seen !== ids.size) throw Error("Unresolved parents in .tldr file");
   return result;
+}
+
+function bindingAnchor(props: Loose, target: SnapTarget, toward: Point): Point {
+  const anchor = point(props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
+  const isPrecise = props.isPrecise !== false && (anchor.x !== 0.5 || anchor.y !== 0.5);
+  if (isPrecise) return anchor;
+  const b = target.bounds;
+  const local = rotatePoint(toward, boundsCenter(b), -target.rotation);
+  return { x: (local.x - b.x) / (b.w || 1), y: (local.y - b.y) / (b.h || 1) };
 }
 
 function bindArrows(
@@ -432,13 +457,7 @@ function bindArrows(
       warnings.add("Some connectors were imported unbound");
       return;
     }
-    let anchor = point(r.props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
-    if (r.props.isPrecise === false || (anchor.x === 0.5 && anchor.y === 0.5)) {
-      const b = target.bounds;
-      const local = rotatePoint(toward, boundsCenter(b), -target.rotation);
-      anchor = { x: (local.x - b.x) / (b.w || 1), y: (local.y - b.y) / (b.h || 1) };
-    }
-    return { targetId: target.id, targetKind: target.kind, anchor: port(anchor)! };
+    return { targetId: target.id, targetKind: target.kind, anchor: port(bindingAnchor(r.props, target, toward))! };
   }
   return page.ink.map((s) => {
     const ends = bindings.get(s.id);

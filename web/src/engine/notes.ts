@@ -513,19 +513,23 @@ export function elementBadge(selector: string): string {
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
 }
 
+function elementPasteLines({ selector, textSnippet, view }: MarkElement, cardRev: number | undefined): string[] {
+  const lines = [`Element: ${selector}${textSnippet ? ` — “${textSnippet}”` : ""}`];
+  if (!view) return lines;
+  const { rev, props } = view;
+  lines.push(`Picked at v${rev}${cardRev !== undefined && cardRev !== rev ? `, now v${cardRev}` : ""}`);
+  if (Object.keys(props).length) lines.push(`Visible props at v${rev}: ${JSON.stringify(props)}`);
+  return lines;
+}
+
 export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" | "note" | "element">, cardTitle: string | null, cardRev?: number): string {
   const ref = markRef(mark);
   const target = ref ? `Target: ${ref.kind} ${ref.id}` : "Target: free-floating note";
   const where = mark.cardId === null ? target : `Card: ${cardTitle ?? mark.cardId} (card id: ${mark.cardId})`;
-  const el = mark.element;
-  const snippet = el?.textSnippet ? ` — “${el.textSnippet}”` : "";
-  const lines = [`Draugh mark ${mark.id}`, where];
-  if (el) lines.push(`Element: ${el.selector}${snippet}`);
-  if (el?.view) {
-    const { rev, props } = el.view;
-    lines.push(`Picked at v${rev}${cardRev !== undefined && cardRev !== rev ? `, now v${cardRev}` : ""}`);
-    if (Object.keys(props).length) lines.push(`Visible props at v${rev}: ${JSON.stringify(props)}`);
-  }
-  lines.push(`Note:\n${(mark.note?.text ?? "").trim()}`);
-  return lines.join("\n");
+  return [
+    `Draugh mark ${mark.id}`,
+    where,
+    ...(mark.element ? elementPasteLines(mark.element, cardRev) : []),
+    `Note:\n${(mark.note?.text ?? "").trim()}`,
+  ].join("\n");
 }

@@ -1,6 +1,7 @@
 import { apiBase } from "../host";
 import type { MarkElement } from "../types";
 import { parseCardProps, type CardProps } from "./cardProps";
+import { zoomShortcut } from "./interaction";
 import { isObj } from "./loose";
 
 export interface AnchorRect {
@@ -62,14 +63,11 @@ export interface ForwardedKey {
   readonly altKey: boolean;
 }
 
-const ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
-const ZOOM_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
-
 export function isForwardedShortcut(k: ForwardedKey): boolean {
   const mod = k.metaKey || k.ctrlKey;
   if (k.code === "Space") return !mod && !k.altKey;
   if (k.phase === "up") return false;
-  if (mod && !k.altKey) return ZOOM_KEYS.has(k.key) || ZOOM_CODES.has(k.code) || k.key.toLowerCase() === "k";
+  if (mod && !k.altKey) return zoomShortcut(k) !== null || k.key.toLowerCase() === "k";
   if (mod || k.altKey) return false;
   return (k.shiftKey && k.code === "Digit1") || k.key === "?";
 }
@@ -230,16 +228,10 @@ export function isOpaqueSandboxFrame(frame: HTMLIFrameElement): boolean {
 
 export function frameExpectedOrigin(frame: HTMLIFrameElement, configuredSandboxOrigin: string): string | null {
   const src = frame.getAttribute("src");
-  if (src) {
-    try {
-      const origin = new URL(src, typeof location !== "undefined" ? location.href : undefined).origin;
-      if (origin === "null") return null;
-      return configuredSandboxOrigin !== "" && origin !== configuredSandboxOrigin ? null : origin;
-    } catch {
-      return null;
-    }
-  }
-  return frame.hasAttribute("srcdoc") ? "null" : null;
+  if (!src) return frame.hasAttribute("srcdoc") ? "null" : null;
+  const origin = URL.parse(src, typeof location !== "undefined" ? location.href : undefined)?.origin;
+  if (origin === undefined || origin === "null") return null;
+  return configuredSandboxOrigin !== "" && origin !== configuredSandboxOrigin ? null : origin;
 }
 
 export function isTrustedBridgeOrigin(origin: string, expectedSandboxOrigin: string, opaqueSandbox = false): boolean {
