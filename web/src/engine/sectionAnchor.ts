@@ -263,6 +263,23 @@ export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
   return card.kind !== "x-post" && card.kind !== "image" && card.kind !== "trace";
 }
 
+type CardAtPoint = (cards: readonly Card[], p: Point) => Card | null | undefined;
+
+/** The card under a shape's center, when the shape lives inside it. */
+function cardHolding(shape: InkShape, cards: readonly Card[], cardAtPoint: CardAtPoint): Card | null {
+  const b = shapeBounds(shape);
+  const hit = cardAtPoint(cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  return hit && shapeLivesInsideCard(shape, hit.frame) ? hit : null;
+}
+
+/** A shape dropped where no section can hold it: bake in its visual position if it had an anchor or card, and link it to `card` if any. */
+function dropAnchor(moved: InkShape, orig: InkShape, visual: InkShape, card: Card | null): InkShape {
+  const link = card ? { cardId: card.id } : {};
+  if (!orig.sectionAnchor && !orig.cardId) return card ? { ...moved, ...link } : moved;
+  const { cardId: _c, sectionAnchor: _a, ...rest } = visual;
+  return { ...rest, ...link } as InkShape;
+}
+
 /**
  * Reconciles `cardId` and `sectionAnchor` for shapes explicitly dragged by `(dx, dy)` on the canvas.
  * - Shapes dragged along with their own card keep their anchor unchanged.
@@ -279,7 +296,7 @@ export function reconcileMovedAnchors(
   dx: number,
   dy: number,
   layouts: ReadonlyMap<string, CardAnchorLayout>,
-  cardAtPoint: (cards: readonly Card[], p: Point) => Card | null | undefined,
+  cardAtPoint: CardAtPoint,
 ): { readonly shapes: readonly InkShape[]; readonly reanchor: readonly { readonly shape: InkShape; readonly card: Card }[] } {
   if (movedInkIds.size === 0) return { shapes, reanchor: [] };
   const baseById = new Map(baseShapes.map((s) => [s.id, s]));
@@ -293,27 +310,18 @@ export function reconcileMovedAnchors(
 
     const prevCard = orig.cardId ? cardById.get(orig.cardId) : undefined;
     const visualBefore = orig.sectionAnchor && prevCard ? resolveAnchoredShape(orig, prevCard.frame, layouts.get(prevCard.id)).shape : orig;
-    const visualAfter = translateShape(visualBefore, dx, dy);
-    const vb = shapeBounds(visualAfter);
-    const hit = cardAtPoint(cards, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
+    const visual = translateShape(visualBefore, dx, dy);
+    const card = cardHolding(visual, cards, cardAtPoint);
+    if (!card || !supportsSectionAnchor(card)) return dropAnchor(s, orig, visual, card);
 
-    if (hit && supportsSectionAnchor(hit) && shapeLivesInsideCard(visualAfter, hit.frame)) {
-      if (orig.cardId === hit.id && orig.sectionAnchor) {
-        const updated: InkShape = { ...s, sectionAnchor: shiftSectionAnchor(orig.sectionAnchor, dx, dy) };
-        reanchor.push({ shape: visualAfter, card: hit });
-        return updated;
-      }
-      const scrollTop = layouts.get(hit.id)?.scrollTop ?? 0;
-      const updated: InkShape = { ...visualAfter, cardId: hit.id, sectionAnchor: buildDocumentAnchor(visualAfter, hit.frame, scrollTop) };
-      reanchor.push({ shape: updated, card: hit });
-      return updated;
+    if (orig.cardId === card.id && orig.sectionAnchor) {
+      reanchor.push({ shape: visual, card });
+      return { ...s, sectionAnchor: shiftSectionAnchor(orig.sectionAnchor, dx, dy) };
     }
-
-    if (orig.sectionAnchor || orig.cardId) {
-      const { cardId: _c, sectionAnchor: _a, ...rest } = visualAfter;
-      return hit && shapeLivesInsideCard(visualAfter, hit.frame) ? ({ ...rest, cardId: hit.id } as InkShape) : (rest as InkShape);
-    }
-    return hit && shapeLivesInsideCard(visualAfter, hit.frame) ? { ...s, cardId: hit.id } : s;
+    const scrollTop = layouts.get(card.id)?.scrollTop ?? 0;
+    const updated: InkShape = { ...visual, cardId: card.id, sectionAnchor: buildDocumentAnchor(visual, card.frame, scrollTop) };
+    reanchor.push({ shape: updated, card });
+    return updated;
   });
 
   return { shapes: next, reanchor };
