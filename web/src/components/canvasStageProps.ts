@@ -1,7 +1,8 @@
 import type { TargetLookup } from "../engine/noteTargetBounds";
-import type { TextDraft } from "../hooks/canvasHelpers";
+import type { TextDraft } from "../hooks/textDraft";
 import type { CameraController } from "../hooks/useCameraController";
-import type { CanvasGesturesController, CanvasRefs } from "../hooks/useCanvasGestures";
+import type { CanvasRefs } from "../hooks/canvasGestureOptions";
+import type { CanvasGesturesController } from "../hooks/useCanvasGestures";
 import type { CardInsertionsController } from "../hooks/useCardInsertions";
 import type { NoteActionsController } from "../hooks/useNoteActions";
 import type { SectionAnchorsController } from "../hooks/useSectionAnchors";

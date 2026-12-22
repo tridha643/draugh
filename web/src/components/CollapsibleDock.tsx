@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { Tool } from "../types";
 import { Icon, IconButton } from "./icons";
 import { DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
-import { shortcutLabel } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/shortcutLabels";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";

@@ -1,4 +1,4 @@
-import { ENGAGED_HINT, INSPECT_HINT, RESIZE_HINT, RIG_HINTS, TOOL_HINTS } from "./hooks/canvasHelpers";
+import { ENGAGED_HINT, INSPECT_HINT, RESIZE_HINT, RIG_HINTS, TOOL_HINTS } from "./hooks/toolHints";
 import type { useCanvasGestures } from "./hooks/useCanvasGestures";
 import type { Tool } from "./types";
 

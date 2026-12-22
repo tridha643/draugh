@@ -3,10 +3,9 @@ import { anchorSamplePoint, buildSectionAnchor, supportsSectionAnchor, watchList
 import { fitSectionShapes, resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
 import { resolveCardAnchor, watchCardAnchors } from "../primitives/liveCardFrames";
 import type { Board, Card, InkShape, SectionAnchor } from "../types";
-import type { useBoardState } from "../useBoardState";
-import { DIVE_MARK_SETTLE_MS } from "./canvasHelpers";
+import type { BoardStateHandle } from "./boardStateHandle";
 
-type BoardStateHandle = ReturnType<typeof useBoardState>;
+const DIVE_MARK_SETTLE_MS = 320;
 
 export interface SectionAnchorsController {
   readonly anchorLayouts: ReadonlyMap<string, CardAnchorLayout>;

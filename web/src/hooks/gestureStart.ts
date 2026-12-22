@@ -1,113 +1,21 @@
-import { editableInk, expandGroups, parentState } from "../engine/structure";
-import { isInsideBox, containsPoint } from "../engine/planeGeometry";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { edgeAt } from "../engine/edgeGeometry";
 import { frameEdgeAt } from "../engine/canvasFrames";
+import { edgeAt } from "../engine/edgeGeometry";
 import { findTopInkAt } from "../engine/inkHitTest";
 import { selectionBounds } from "../engine/inkShapeBounds";
-import { createSnapTargetIndex, findSnapIndexed, SNAP_RADIUS_PX } from "../engine/snap";
-import { snapTargets } from "../engine/snapTargets";
+import { containsPoint, isInsideBox } from "../engine/planeGeometry";
+import { expandGroups, parentState } from "../engine/structure";
 import type { InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import {
-  EDGE_HIT_PX,
-  FRAME_EDGE_HIT_PX,
-  INK_HIT_PX,
-  newId,
-  newSeed,
-  NO_HITS,
-  NO_NOTES,
-  patchEdge,
-  PEN_PX,
-  sameSet,
-  SHAPE_TOOLS,
-  visibleInk,
-  type SelectionSnapshot,
-} from "./canvasHelpers";
-import { queryEdgeGroupEl } from "./gestureDom";
-import { materializeDraw, type Gesture, type GestureContext } from "./gestureTypes";
-
-function beginMove(
-  ctx: GestureContext,
-  cardIds: ReadonlySet<string>,
-  inkIds: ReadonlySet<string>,
-  origin: Point,
-): void {
-  if (inkIds.size && editableInk(ctx.board, inkIds).size !== inkIds.size) return;
-  ctx.beginGesture({
-    kind: "move",
-    ids: cardIds,
-    inkIds,
-    origin,
-    moved: false,
-    session: null,
-    lastDx: 0,
-    lastDy: 0,
-    lastGuides: [],
-  });
-}
-
-function startFrameDrag(
-  ctx: GestureContext,
-  event: ReactPointerEvent,
-  frameId: string,
-  world: Point,
-): void {
-  const present = ctx.state.present();
-  const frame = present.frames.find((candidate) => candidate.id === frameId);
-  if (!frame) return;
-  const lock = parentState(present.frames, frame).lock;
-  if (frame.locked || lock) {
-    ctx.selection.selectOnlyFrame(lock ?? frameId);
-    return;
-  }
-  if (ctx.isDoubleTap(`frame:${frameId}`)) {
-    event.preventDefault();
-    ctx.selection.setEditingFrame(frameId);
-    return;
-  }
-  ctx.selection.selectOnlyFrame(frameId);
-  ctx.beginGesture({
-    kind: "frame-move",
-    id: frameId,
-    origin: world,
-    base: present,
-    frameBase: frame,
-    moved: false,
-    dx: 0,
-    dy: 0,
-    session: null,
-    frameEls: [],
-    inkEls: [],
-    notes: [],
-    follow: null,
-  });
-}
-
-function startEdgeBend(ctx: GestureContext, id: string): void {
-  if (ctx.isDoubleTap(`edge-mid:${id}`)) {
-    const next = patchEdge(ctx.state.present(), id, { bend: undefined });
-    if (next) ctx.selection.commitEdge(next, id);
-    return;
-  }
-  const base = ctx.state.present();
-  const edge = base.edges.find((candidate) => candidate.id === id);
-  const from = edge && ctx.frames.get(edge.from);
-  const to = edge && ctx.frames.get(edge.to);
-  if (!edge || !from || !to) return;
-  const groupEl = queryEdgeGroupEl(ctx.worldEl, id);
-  ctx.beginGesture({
-    kind: "edge-bend",
-    id,
-    edge,
-    from,
-    to,
-    shaftEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-shaft]") ?? null,
-    arrowEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-arrow]") ?? null,
-    midEl: groupEl?.querySelector<SVGCircleElement>("circle[data-edge-mid]") ?? null,
-    patch: null,
-  });
-}
+import { NO_NOTES } from "./emptyCollections";
+import { startEdgeBend } from "./gestureEdgeBend";
+import { startFrameDrag } from "./gestureFrames";
+import { beginMove } from "./gestureMove";
+import type { GestureContext } from "./gestureTypes";
+import { newId } from "./newIds";
+import { EDGE_HIT_PX, FRAME_EDGE_HIT_PX, INK_HIT_PX } from "./pointerThresholds";
+import { sameSet, type SelectionSnapshot } from "./selectionSnapshot";
+import { visibleInk } from "./visibleInk";
 
 function handleSelectInk(
   ctx: GestureContext,
@@ -260,45 +168,4 @@ export function startSelectGesture(
     baseNotes,
     prev: previous,
   });
-}
-
-export function startDrawGesture(
-  ctx: GestureContext,
-  event: ReactPointerEvent,
-  world: Point,
-): void {
-  const roughKind = SHAPE_TOOLS[ctx.tool];
-  const isLinear = roughKind === "line" || roughKind === "arrow";
-  const targetIndex = isLinear ? createSnapTargetIndex(snapTargets(ctx.state.present())) : null;
-  const startHit = targetIndex
-    ? findSnapIndexed(world, targetIndex, SNAP_RADIUS_PX / ctx.camera.z)
-    : null;
-  const start = startHit?.point ?? world;
-  const pressure = event.pointerType === "pen" ? event.pressure : 0.5;
-  const drawGesture: Extract<Gesture, { kind: "draw" }> = {
-    kind: "draw",
-    id: newId("ink"),
-    seed: newSeed(),
-    drawKind: roughKind ?? "stroke",
-    recognize: ctx.tool === "autoshape",
-    highlighter: ctx.tool === "highlighter",
-    size: (ctx.tool === "highlighter" ? 18 : PEN_PX) / ctx.camera.z,
-    points: roughKind ? [] : [[world.x, world.y, pressure]],
-    x1: start.x,
-    y1: start.y,
-    x2: start.x,
-    y2: start.y,
-    fill: Boolean(
-      roughKind &&
-        event.altKey &&
-        (roughKind === "rect" || roughKind === "ellipse" || roughKind === "diamond"),
-    ),
-    fromCard: roughKind === "arrow" && startHit?.target.kind === "card" ? startHit.target.id : null,
-    targetIndex,
-    startHit,
-    endHit: null,
-  };
-  ctx.showSnap(startHit ? [startHit] : NO_HITS);
-  ctx.activeInk?.setDraft(materializeDraw(drawGesture, ctx.arrowPrefs));
-  ctx.beginGesture(drawGesture);
 }

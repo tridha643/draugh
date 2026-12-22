@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
-import { IMAGE_ACCEPT, MOD_KEY } from "../hooks/canvasHelpers";
+import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
+import { MOD_KEY } from "../hooks/shortcutLabels";
 import { CollapsibleDock } from "./CollapsibleDock";
 import { PaletteSwitcher } from "./PaletteSwitcher";
 import { ViewControls } from "./ViewControls";

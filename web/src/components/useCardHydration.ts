@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { screenToWorld } from "../engine/camera";
 import { normalizeRect } from "../engine/planeGeometry";
-import { nextHydrationBatch } from "../hooks/canvasHelpers";
+import { nextHydrationBatch } from "../hooks/cardHydration";
 import type { CameraController } from "../hooks/useCameraController";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card } from "../types";

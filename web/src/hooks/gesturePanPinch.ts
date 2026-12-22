@@ -1,0 +1,107 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { prefersReducedMotion } from "../components/motion";
+import { MIN_FLING_PX_PER_S } from "../engine/cameraMotion";
+import { panBy, pinchCamera } from "../engine/camera";
+import { trackVelocity } from "../engine/spring";
+import type { Point } from "../../../src/domain/geo";
+import { NO_HITS } from "./emptyCollections";
+import { PINCH_PREEMPTS, type GestureOf } from "./gestureTypes";
+import { FLING_STALE_MS } from "./pointerThresholds";
+import type { GestureRuntime } from "./gestureRuntime";
+
+export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): boolean {
+  const {
+    gestureRef,
+    touchesRef,
+    panFrame,
+    capturePointer,
+    beginGesture,
+    showSnap,
+    activeInkRef,
+    selectionOverlayRef,
+    cameraRef,
+  } = run;
+  const current = gestureRef.current;
+  const touches = [...touchesRef.current];
+  const [first, second] = touches;
+  const canPreempt =
+    !current || PINCH_PREEMPTS.has(current.kind) || (current.kind === "move" && !current.moved);
+  if (touches.length !== 2 || !first || !second || !canPreempt) return false;
+  capturePointer(event.pointerId);
+  event.preventDefault();
+  panFrame.cancel();
+  activeInkRef.current?.setDraft(null);
+  selectionOverlayRef.current?.setMarquee(null);
+  selectionOverlayRef.current?.setLasso(null);
+  showSnap(NO_HITS);
+  beginGesture({
+    kind: "pinch",
+    start: cameraRef.current,
+    ids: [first[0], second[0]],
+    from: [first[1], second[1]],
+  });
+  return true;
+}
+
+export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point): void {
+  event.preventDefault();
+  run.beginGesture({
+    kind: "pan",
+    last: screen,
+    xs: [{ t: event.timeStamp, x: screen.x }],
+    ys: [{ t: event.timeStamp, x: screen.y }],
+    velocity: { x: 0, y: 0 },
+    at: event.timeStamp,
+  });
+}
+
+export function movePinch(run: GestureRuntime, gesture: GestureOf["pinch"]): void {
+  const { touchesRef, panFrame, cameraRef } = run;
+  const [idA, idB] = gesture.ids;
+  const pointA = touchesRef.current.get(idA);
+  const pointB = touchesRef.current.get(idB);
+  if (!pointA || !pointB) return;
+  cameraRef.current = pinchCamera(gesture.start, gesture.from, [pointA, pointB]);
+  panFrame.schedule();
+}
+
+export function movePan(
+  run: GestureRuntime,
+  gesture: GestureOf["pan"],
+  event: ReactPointerEvent<HTMLDivElement>,
+  screen: Point,
+): void {
+  const { cameraRef } = run;
+  cameraRef.current = panBy(
+    cameraRef.current,
+    screen.x - gesture.last.x,
+    screen.y - gesture.last.y,
+  );
+  run.panFrame.schedule();
+  gesture.last = screen;
+  const vx = trackVelocity(gesture.xs, { t: event.timeStamp, x: screen.x });
+  const vy = trackVelocity(gesture.ys, { t: event.timeStamp, x: screen.y });
+  gesture.xs = vx.samples;
+  gesture.ys = vy.samples;
+  gesture.velocity = { x: vx.velocity, y: vy.velocity };
+  gesture.at = event.timeStamp;
+}
+
+export function finishPan(
+  run: GestureRuntime,
+  gesture: GestureOf["pan"],
+  event: ReactPointerEvent<HTMLDivElement>,
+): void {
+  const { cameraRef, applyCamera, runCameraMotion } = run;
+  run.panFrame.cancel();
+  const shouldCoast =
+    event.timeStamp - gesture.at <= FLING_STALE_MS &&
+    Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_PX_PER_S &&
+    !prefersReducedMotion();
+  if (shouldCoast) {
+    applyCamera(cameraRef.current, "hold");
+    runCameraMotion({ kind: "inertia", velocity: gesture.velocity });
+  } else {
+    applyCamera(cameraRef.current, true);
+  }
+}

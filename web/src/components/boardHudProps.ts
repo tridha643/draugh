@@ -1,6 +1,7 @@
 import type { OrderedCard } from "../engine/cardOrder";
 import type { TargetLookup } from "../engine/noteTargetBounds";
-import type { Drawer, TextDraft } from "../hooks/canvasHelpers";
+import type { Drawer } from "../hooks/boardPanels";
+import type { TextDraft } from "../hooks/textDraft";
 import type { BoardChromeController } from "../hooks/useBoardChrome";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasGesturesController } from "../hooks/useCanvasGestures";

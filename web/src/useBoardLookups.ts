@@ -3,7 +3,7 @@ import { orderCards } from "./engine/cardOrder";
 import { targetLookup, type TargetLookup } from "./engine/noteTargetBounds";
 import { createSnapTargetIndex } from "./engine/snap";
 import { snapTargets } from "./engine/snapTargets";
-import { NO_PRIMITIVES } from "./hooks/canvasHelpers";
+import { NO_PRIMITIVES } from "./hooks/emptyCollections";
 import type { SectionAnchorsController } from "./hooks/useSectionAnchors";
 import type { SelectionController } from "./hooks/useSelectionState";
 import type { Tool } from "./types";

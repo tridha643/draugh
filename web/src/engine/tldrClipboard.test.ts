@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { clipboardRecords, isTldrCopy } from "./tldrClipboard";
+import { clipboardRecords } from "./tldrClipboard";
+import { isTldrCopy } from "./tldrCopyCheck";
 
 const wrap = (payload: string) => `<div data-tldraw="">${payload}</div>`;
 const v3 = (otherCompressed: string) =>

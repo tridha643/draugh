@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { ToastStore } from "./engine/toasts";
-import { AUTO_SELECT } from "./hooks/canvasHelpers";
+import { AUTO_SELECT } from "./hooks/drawingTools";
 import type { Tool } from "./types";
 
 export function useToolMode(toasts: ToastStore) {

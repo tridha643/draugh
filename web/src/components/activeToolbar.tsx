@@ -8,7 +8,8 @@ import { notePosition, openNoteBoxes, type TargetLookup } from "../engine/noteTa
 import { noteSizeOf } from "../engine/notePlacement";
 import { sharedNoteTone } from "../engine/noteTone";
 import { selectionBounds } from "../engine/inkShapeBounds";
-import { EDGE_TOOLBAR_GAP_PX, NO_SHAPES, worldToScreenBox } from "../hooks/canvasHelpers";
+import { NO_SHAPES } from "../hooks/emptyCollections";
+import { EDGE_TOOLBAR_GAP_PX, worldToScreenBox } from "../hooks/screenScale";
 import { CARD_CHROME_PX } from "../engine/sizing";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasGesturesController } from "../hooks/useCanvasGestures";

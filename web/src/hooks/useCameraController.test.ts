@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MinimapHandle } from "../components/Minimap";
 import { IDENTITY, type Camera } from "../engine/camera";
 import type { Board } from "../types";
-import { CAMERA_SETTLE_MS } from "./canvasHelpers";
+import { CAMERA_SETTLE_MS } from "./useAppliedCamera";
 import type { Gesture } from "./gestureTypes";
 import { type CameraController, useCameraController } from "./useCameraController";
 

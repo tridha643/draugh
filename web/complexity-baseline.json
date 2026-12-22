@@ -275,48 +275,14 @@
         "count": 1
       }
     },
-    "src/hooks/canvasHelpers.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureActive.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/hooks/gestureDom.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "complexity_moderate": {
-        "count": 4
-      }
-    },
-    "src/hooks/gestureFinish.ts": {
-      "complexity_moderate": {
-        "count": 3
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/hooks/gestureStart.ts": {
       "complexity_high": {
         "count": 2
       },
       "complexity_moderate": {
-        "count": 3
+        "count": 1
       },
       "crap_high": {
-        "count": 2
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureTypes.ts": {
-      "complexity_moderate": {
         "count": 2
       }
     },
@@ -330,58 +296,11 @@
         "count": 1
       },
       "complexity_moderate": {
-        "count": 2
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
-    "src/hooks/useCameraController.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "complexity_moderate": {
-        "count": 2
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
-    "src/hooks/useCanvasGestures.ts": {
-      "complexity_high": {
-        "count": 3
-      },
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 3
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCardInsertions.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "complexity_moderate": {
         "count": 1
       },
       "crap_high": {
         "count": 1
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useKeyboardShortcuts.ts": {
       "crap_moderate": {
         "count": 1
       }
@@ -396,14 +315,6 @@
     },
     "src/hooks/useSectionAnchors.ts": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useSelectionState.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
         "count": 1
       }
     },
@@ -831,64 +742,6 @@
         "count": 1
       }
     },
-    "src/hooks/canvasHelpers.ts\u0000nextHydrationBatch": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureActive.ts\u0000applyFrameMove": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureActive.ts\u0000applyRigFrame": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureDom.ts\u0000buildRigDomBindings": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureDom.ts\u0000computeRigStep": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureDom.ts\u0000flushEdgeBindingsDom": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureDom.ts\u0000flushRigPinnedNotes": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureDom.ts\u0000previewFollow": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureFinish.ts\u0000commitFinishedShape": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureFinish.ts\u0000commitTextDraft": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureFinish.ts\u0000tryDoubleTapRigHandle": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/hooks/gestureStart.ts\u0000handleSelectCard": {
       "complexity_high": {
         "count": 1
@@ -905,44 +758,13 @@
         "count": 1
       }
     },
-    "src/hooks/gestureStart.ts\u0000startDrawGesture": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureStart.ts\u0000startEdgeBend": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/hooks/gestureStart.ts\u0000startSelectGesture": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureTypes.ts\u0000collectEdgeBindings": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureTypes.ts\u0000planFollow": {
       "complexity_moderate": {
         "count": 1
       }
     },
     "src/hooks/selectionClipboard.ts\u0000makeCopies": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useBoardChrome.ts\u0000canvasFile": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -959,83 +781,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000applyCamera": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000handleCardWheel": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000onFrameMessage": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000beginGesture": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000flushGestureMove": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000onPointerMove": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCanvasGestures.ts\u0000updateIdleHover": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCardInsertions.ts\u0000pasteSelection": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCardInsertions.ts\u0000pasteTldr": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useKeyboardShortcuts.ts\u0000runNavShortcut": {
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -1057,14 +802,6 @@
     },
     "src/hooks/useSectionAnchors.ts\u0000<arrow>": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useSelectionState.ts\u0000deleteSelection": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
         "count": 1
       }
     },

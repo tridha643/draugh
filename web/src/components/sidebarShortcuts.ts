@@ -1,4 +1,4 @@
-import { MOD_KEY } from "../hooks/canvasHelpers";
+import { MOD_KEY } from "../hooks/shortcutLabels";
 
 const APPLE = MOD_KEY === "⌘";
 const shortcutHint = (modifier: string, key: string): string => (APPLE ? `${modifier}${key}` : `${modifier === "⌘" ? "Ctrl" : "Alt"}+${key}`);

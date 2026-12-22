@@ -1,36 +1,26 @@
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
-import { applyArrowPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
+import type { Guide, SnapIndex } from "../engine/alignmentGuides";
+import type { CardAnchorLayout } from "../engine/anchoredInk";
+import type { ArrowPrefs } from "../engine/arrowPrefs";
 import type { Camera } from "../engine/camera";
 import type { PanVelocity } from "../engine/cameraMotion";
 import type { DomJournal } from "../engine/gesture";
-import type { Guide, SnapIndex } from "../engine/alignmentGuides";
-import { markRef } from "../engine/notes";
 import type { NoteResizeEdge, NoteSize } from "../engine/notePlacement";
 import type { TargetLookup } from "../engine/noteTargetBounds";
-import { TLDRAW_COLORS } from "../engine/tldrawColors";
 import type { RigHandle } from "../engine/rigHandles";
-import type { CardAnchorLayout } from "../engine/anchoredInk";
-import { bindingFor, isLineInk, type LineInk } from "../engine/lineBindings";
-import { boundFollowers } from "../engine/followBindings";
-import { createSnapTargetIndex, type SnapHit, type SnapTargetIndex } from "../engine/snap";
-import { snapTargets } from "../engine/snapTargets";
+import type { SnapHit, SnapTargetIndex } from "../engine/snap";
 import type { PointerSample } from "../engine/spring";
 import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
-import type {
-  Board,
-  Card,
-  Edge,
-  Frame,
-  InkPoint,
-  InkShape,
-  Mark,
-  RoughKind,
-  Tool,
-} from "../types";
+import type { Board, Card, Edge, Frame, InkPoint, InkShape, RoughKind, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
-import type { SelectionSnapshot, TextDraft } from "./canvasHelpers";
+import type { FollowPlan } from "./dragFollowers";
+import type { DragNoteBinding } from "./dragNotes";
+import type { MoveSession } from "./moveSession";
+import type { RigDomBindings } from "./rigDomBindings";
+import type { SelectionSnapshot } from "./selectionSnapshot";
+import type { TextDraft } from "./textDraft";
 import type { SectionAnchorsController } from "./useSectionAnchors";
 import type { SelectionController } from "./useSelectionState";
 
@@ -60,74 +50,6 @@ export interface GestureContext {
   readonly afterCreate: () => boolean;
   readonly connectCards: (from: string, to: string) => void;
   readonly resolveAndPatchAnchor: (shape: InkShape, card: Card) => void;
-}
-
-export interface DragCardBinding {
-  readonly id: string;
-  readonly el: HTMLElement;
-  readonly base: Frame;
-}
-
-export interface DragNoteBinding {
-  readonly mark: Mark;
-  readonly el: HTMLElement | null;
-  readonly leaderEl: SVGPathElement | null;
-  readonly boundsAt: (dx: number, dy: number) => Bounds;
-}
-
-export interface DragEdgeBinding {
-  readonly edge: Edge;
-  readonly fromMoved: boolean;
-  readonly toMoved: boolean;
-  readonly fromBase: Frame;
-  readonly toBase: Frame;
-  readonly shaftEl: SVGPathElement | null;
-  readonly arrowEl: SVGPathElement | null;
-  readonly midEl: SVGCircleElement | null;
-}
-
-export interface PinnedShapeNote {
-  readonly shapeId: string;
-  readonly mark: Mark;
-  readonly el: HTMLElement | null;
-  readonly leaderEl: SVGPathElement | null;
-}
-
-export interface FollowPlan {
-  readonly targetIndex: SnapTargetIndex;
-  readonly carried: ReadonlySet<string>;
-  readonly followers: readonly LineInk[];
-  readonly loneLine: LineInk | null;
-  readonly hiddenEls: readonly SVGElement[];
-  readonly pinnedNotes: readonly PinnedShapeNote[];
-}
-
-export interface RigPinnedNote {
-  readonly mark: Mark;
-  readonly ref: NonNullable<ReturnType<typeof markRef>>;
-  readonly el: HTMLElement | null;
-  readonly leaderEl: SVGPathElement | null;
-}
-
-export interface RigDomBindings {
-  readonly targetIndex: SnapTargetIndex;
-  readonly cardEls: ReadonlyMap<string, HTMLElement>;
-  readonly edgeBindings: readonly DragEdgeBinding[];
-  readonly followers: readonly LineInk[];
-  readonly hiddenInkEls: readonly SVGElement[];
-  readonly pinnedNotes: readonly RigPinnedNote[];
-}
-
-export interface MoveSession {
-  readonly base: Board;
-  readonly movingBounds: Bounds;
-  readonly snapIndex: SnapIndex;
-  readonly cards: DragCardBinding[];
-  readonly notes: DragNoteBinding[];
-  readonly edges: DragEdgeBinding[];
-  readonly ink: SVGElement[];
-  readonly carryRig: boolean;
-  readonly follow: FollowPlan | null;
 }
 
 export type Gesture =
@@ -259,6 +181,8 @@ export type Gesture =
       size: NoteSize;
     };
 
+export type GestureOf = { readonly [K in Gesture["kind"]]: Extract<Gesture, { kind: K }> };
+
 export interface PendingMove {
   readonly world: Point;
   readonly altKey: boolean;
@@ -284,122 +208,3 @@ export const PINCH_PREEMPTS: ReadonlySet<Gesture["kind"]> = new Set([
   "laser",
   "draw",
 ]);
-
-export function materializeDraw(
-  gesture: Extract<Gesture, { kind: "draw" }>,
-  prefs: ArrowPrefs,
-): InkShape {
-  if (gesture.snapped) return gesture.snapped;
-  if (gesture.drawKind === "stroke") {
-    return {
-      id: gesture.id,
-      seed: gesture.seed,
-      kind: "stroke",
-      size: gesture.size,
-      points: gesture.points,
-      ...(gesture.highlighter ? { highlighter: true, color: TLDRAW_COLORS.yellow } : {}),
-    };
-  }
-  const bindings = {
-    ...(gesture.startHit ? { startBinding: bindingFor(gesture.startHit) } : {}),
-    ...(gesture.endHit ? { endBinding: bindingFor(gesture.endHit) } : {}),
-  };
-  return applyArrowPrefs(
-    {
-      id: gesture.id,
-      seed: gesture.seed,
-      kind: gesture.drawKind,
-      x1: gesture.x1,
-      y1: gesture.y1,
-      x2: gesture.x2,
-      y2: gesture.y2,
-      ...(gesture.fill ? { fillStyle: "hachure" as const } : {}),
-      ...bindings,
-    },
-    prefs,
-  );
-}
-
-export function collectEdgeBindings(
-  world: HTMLElement | null,
-  edges: readonly Edge[],
-  movingCardIds: ReadonlySet<string>,
-  frameMap: ReadonlyMap<string, Frame>,
-): DragEdgeBinding[] {
-  if (!world || movingCardIds.size === 0) return [];
-  const bindings: DragEdgeBinding[] = [];
-  for (const edge of edges) {
-    const fromMoved = movingCardIds.has(edge.from);
-    const toMoved = movingCardIds.has(edge.to);
-    if (!fromMoved && !toMoved) continue;
-    const fromBase = frameMap.get(edge.from);
-    const toBase = frameMap.get(edge.to);
-    if (!fromBase || !toBase) continue;
-    const groupEl = world.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(edge.id)}"]`);
-    if (!groupEl) continue;
-    bindings.push({
-      edge,
-      fromMoved,
-      toMoved,
-      fromBase,
-      toBase,
-      shaftEl: groupEl.querySelector<SVGPathElement>("path[data-edge-shaft]"),
-      arrowEl: groupEl.querySelector<SVGPathElement>("path[data-edge-arrow]"),
-      midEl: groupEl.querySelector<SVGCircleElement>("circle[data-edge-mid]"),
-    });
-  }
-  return bindings;
-}
-
-export function planFollow(
-  world: HTMLElement | null,
-  base: Board,
-  carried: ReadonlySet<string>,
-  skip: ReadonlySet<string>,
-  loneLineId: string | null,
-): FollowPlan | null {
-  const followerIds = new Set(boundFollowers(base.ink, carried, skip));
-  const loneLine =
-    loneLineId === null
-      ? null
-      : ((base.ink.find((shape) => shape.id === loneLineId && isLineInk(shape)) as
-          | LineInk
-          | undefined) ?? null);
-  if (loneLine === null && followerIds.size === 0) return null;
-
-  const followers = base.ink.filter(
-    (shape): shape is LineInk => followerIds.has(shape.id) && isLineInk(shape),
-  );
-  const hiddenIds = new Set(followerIds);
-  if (loneLine) hiddenIds.add(loneLine.id);
-
-  const hiddenEls: SVGElement[] = [];
-  if (world) {
-    for (const id of hiddenIds) {
-      const element = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
-      if (element) hiddenEls.push(element);
-    }
-  }
-
-  const pinnedNotes: PinnedShapeNote[] = [];
-  for (const mark of base.marks) {
-    if (!mark.note || mark.status === "resolved") continue;
-    const ref = markRef(mark);
-    if (!ref || ref.kind !== "shape" || !hiddenIds.has(ref.id)) continue;
-    pinnedNotes.push({
-      shapeId: ref.id,
-      mark,
-      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(mark.id)}"]`) ?? null,
-      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(mark.id)}"]`) ?? null,
-    });
-  }
-
-  return {
-    targetIndex: createSnapTargetIndex(snapTargets(base)),
-    carried,
-    followers,
-    loneLine,
-    hiddenEls,
-    pinnedNotes,
-  };
-}

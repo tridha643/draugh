@@ -11,9 +11,9 @@ import { rotatedShapeBounds } from "../engine/inkShapeBounds";
 import { autoGrow } from "../primitives/MarkNote";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import { DRAG_SLOP_PX } from "./canvasHelpers";
-import { queryLeaderEl, queryNoteEl } from "./gestureDom";
-import type { Gesture } from "./gestureTypes";
+import { queryLeaderEl, queryNoteEl } from "./canvasElements";
+import type { Gesture, GestureContext } from "./gestureTypes";
+import { DRAG_SLOP_PX } from "./pointerThresholds";
 
 export function buildNoteMoveGesture(
   present: Board,
@@ -90,6 +90,36 @@ export function applyNoteMoveFrame(
     );
   }
   selectionOverlay?.setGuides(snap.guides);
+}
+
+export function commitNoteMoveGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "note-move" }>,
+): void {
+  ctx.selectionOverlay?.setGuides([]);
+  if (!gesture.moved) {
+    const mark = ctx.state.present().marks.find((candidate) => candidate.id === gesture.id);
+    const key = mark ? noteKey(mark) : gesture.id;
+    if (gesture.shift) {
+      const next = new Set(ctx.selection.selectionRef.current.selectedNotes);
+      if (!next.delete(key)) next.add(key);
+      ctx.selection.setSelectedNotes(next);
+      return;
+    }
+    ctx.selection.selectOnlyNote(key);
+    gesture.el?.focus({ preventScroll: true });
+    return;
+  }
+  const present = ctx.state.present();
+  const offset = noteOffsetAt(gesture.frame, gesture.at);
+  ctx.state.commitBoard({
+    ...present,
+    marks: present.marks.map((mark) =>
+      mark.id === gesture.id && mark.note
+        ? { ...mark, note: { ...mark.note, ...offset } }
+        : mark,
+    ),
+  });
 }
 
 export function buildNoteResizeGesture(

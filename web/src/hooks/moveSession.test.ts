@@ -2,7 +2,7 @@
 import { expect, it } from "vitest";
 import { createDomJournal } from "../engine/gesture";
 import type { Board, InkShape } from "../types";
-import { createMoveSession, type CreateMoveSessionInput } from "./gestureDom";
+import { createMoveSession, type CreateMoveSessionInput } from "./moveSession";
 
 const sectionAnchor = { selector: "body", offsetX: 0, offsetY: 0, fallbackDocX: 0, fallbackDocY: 0 };
 const ink: InkShape[] = [

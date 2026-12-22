@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { App } from "./App";
-import type { WorkspaceNav } from "./hooks/canvasHelpers";
+import type { WorkspaceNav } from "./hooks/boardPanels";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";

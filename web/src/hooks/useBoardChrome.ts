@@ -1,73 +1,25 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../components/panelLoaders";
-import { prefersReducedMotion } from "../components/motion";
-import { loadRiggingBox } from "../components/CanvasStage";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { WelcomeAction } from "../components/BoardWelcome";
-import { PALETTE_LABELS } from "../components/PaletteSwitcher";
 import type { BoardSnapshot } from "../engine/activity";
-import { primitiveFrames } from "../engine/agentCanvas";
-import { criticallyDampedGlide, GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
-import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { floatCanvas } from "../engine/floatingCanvas";
 import { DRAWER_MAX_PX } from "../engine/workspace";
-import { filterCardIds, type OrderedCard } from "../engine/cardOrder";
-import { orderBoardStops } from "../engine/boardNavigation";
-import {
-  bottomRowStacks,
-  connectionNotice,
-  stageCramped,
-  type ConnectionNotice,
-} from "../engine/chrome";
+import { filterCardIds } from "../engine/cardOrder";
+import { stageCramped, type ConnectionNotice } from "../engine/chrome";
 import type { CommandAction, CommandContext } from "../engine/commands";
 import type { OverflowAction } from "../engine/dockPins";
-import type { ToastStore } from "../engine/toasts";
-import { queryCardEl } from "./gestureDom";
-import { type Tool } from "../types";
+import type { OverlayModal, Popover } from "./boardPanels";
 import { PALETTES } from "../../../src/domain/board-values";
-import type { useBoardState } from "../useBoardState";
-import {
-  CONNECTION_GRACE_MS,
-  MOD_KEY,
-  newId,
-  NO_PRIMITIVES,
-  TIDY_SPRING_MS,
-  type Drawer,
-  type OverlayModal,
-  type Popover,
-  type WorkspaceNav,
-} from "./canvasHelpers";
-import type { CameraController } from "./useCameraController";
-import type { CardInsertionsController } from "./useCardInsertions";
-import type { SelectionController } from "./useSelectionState";
+import type { UseBoardChromeOptions } from "./boardChromeOptions";
+import { useBottomRowStack } from "./useBottomRowStack";
+import { useTldrFile } from "./useTldrFile";
+import { useCommandContext } from "./useCommandContext";
+import { useConnectionNotice } from "./useConnectionNotice";
+import { usePanelPreload } from "./usePanelPreload";
+import { useSearchActions, type SearchActions } from "./useSearchActions";
+import { useTidyTree } from "./useTidyTree";
+import { usePanelToggles, type PanelToggles } from "./usePanelToggles";
 
-type BoardStateHandle = ReturnType<typeof useBoardState>;
-
-export interface UseBoardChromeOptions {
-  readonly boardId: string;
-  readonly sidebarOpen: boolean;
-  readonly state: BoardStateHandle;
-  readonly stateRef: React.RefObject<BoardStateHandle>;
-  readonly appRef: React.RefObject<HTMLDivElement | null>;
-  readonly worldRef: React.RefObject<HTMLDivElement | null>;
-  readonly camera: CameraController;
-  readonly selection: SelectionController;
-  readonly insertions: CardInsertionsController;
-  readonly orderedCards: readonly OrderedCard[];
-  readonly focusCard: (cardId: string) => void;
-  readonly focusFrame: (frameId: string) => void;
-  readonly toasts: ToastStore;
-  readonly showToast: (text: string) => void;
-  readonly nav?: WorkspaceNav;
-  readonly openImagePicker: () => void;
-  readonly setToolFromPointer: (tool: Tool) => void;
-  readonly setInstantUi: (instant: boolean) => void;
-  readonly drawer: Drawer | null;
-  readonly setDrawer: React.Dispatch<React.SetStateAction<Drawer | null>>;
-  readonly toolLockedRef: React.RefObject<boolean>;
-  readonly setLock: (locked: boolean) => void;
-}
-
-export interface BoardChromeController {
+export interface BoardChromeController extends PanelToggles, SearchActions {
   readonly stacked: boolean;
   readonly stageFree: boolean;
   readonly popover: Popover | null;
@@ -83,17 +35,8 @@ export interface BoardChromeController {
   readonly tidyTreeRef: React.RefObject<() => void>;
   readonly onAction: (action: OverflowAction) => void;
   readonly toggleLock: () => void;
-  readonly onToggleDrawer: (drawer: Drawer) => void;
-  readonly closeActivity: () => void;
-  readonly closeTimeline: () => void;
-  readonly closeDialog: () => void;
-  readonly onMenuOpenChange: (open: boolean) => void;
-  readonly closeOverlay: () => void;
   readonly onRestoreSnapshot: (snapshot: BoardSnapshot) => Promise<void>;
   readonly onWelcome: (action: WelcomeAction) => void;
-  readonly onSearchChange: (query: string) => void;
-  readonly onSearchSubmit: () => void;
-  readonly onSearchClose: () => void;
 }
 
 export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeController {
@@ -103,14 +46,11 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     state,
     stateRef,
     appRef,
-    worldRef,
     camera,
     selection,
     insertions,
-    orderedCards,
     focusCard,
     focusFrame,
-    toasts,
     showToast,
     nav,
     openImagePicker,
@@ -131,106 +71,8 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     [state.board.cards, searchOpen, searchQuery],
   );
   const [stacked, setStacked] = useState(false);
-  const tidyAnimRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
-    },
-    [],
-  );
-
-  const tidyTree = useCallback(() => {
-    void import("../engine/treeLayout").then(({ computeTreeLayout }) => {
-      const boardState = stateRef.current;
-      const present = boardState.present();
-      if (present.cards.length < 2) return;
-      const layoutTargets = computeTreeLayout(present.cards, present.edges);
-      const movedCards = present.cards.filter((card) => {
-        const next = layoutTargets.get(card.id);
-        return (
-          next !== undefined &&
-          (Math.abs(next.x - card.frame.x) > 1 || Math.abs(next.y - card.frame.y) > 1)
-        );
-      });
-      if (movedCards.length === 0) {
-        showToast("Tree already tidy");
-        return;
-      }
-      const finish = (): void => {
-        tidyAnimRef.current = null;
-        const latest = boardState.present();
-        const nextCards = latest.cards.map((card) => {
-          const target = layoutTargets.get(card.id);
-          return target ? { ...card, frame: { ...card.frame, x: target.x, y: target.y } } : card;
-        });
-        boardState.commitBoard({ ...latest, cards: nextCards });
-        const bounds = unionBoundsOrNull(nextCards.map((card) => card.frame));
-        if (bounds) camera.glideToBounds(bounds, 80, GLIDE_OMEGA_AUTO);
-        showToast("Tidied into tree");
-      };
-      if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
-      if (prefersReducedMotion()) {
-        finish();
-        return;
-      }
-      const entries = movedCards.flatMap((card) => {
-        const element = queryCardEl(worldRef.current, card.id);
-        const targetFrame = layoutTargets.get(card.id);
-        return element && targetFrame
-          ? [{ element, fromX: card.frame.x, fromY: card.frame.y, toX: targetFrame.x, toY: targetFrame.y }]
-          : [];
-      });
-      const startedAt = performance.now();
-      const tick = (now: number): void => {
-        const progress = Math.min(1, (now - startedAt) / TIDY_SPRING_MS);
-        const eased = criticallyDampedGlide(progress);
-        for (const entry of entries) {
-          const x = entry.fromX + (entry.toX - entry.fromX) * eased;
-          const y = entry.fromY + (entry.toY - entry.fromY) * eased;
-          entry.element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-        }
-        if (progress >= 1) {
-          finish();
-          return;
-        }
-        tidyAnimRef.current = requestAnimationFrame(tick);
-      };
-      tidyAnimRef.current = requestAnimationFrame(tick);
-    });
-  }, [camera, showToast, stateRef, worldRef]);
-  const tidyTreeRef = useRef(tidyTree);
-  tidyTreeRef.current = tidyTree;
-
-  const canvasFile = useCallback(async (file?: File) => {
-    const root = appRef.current;
-    const notify = (text: string, warnings: string[]) =>
-      toasts.show({ text: [text, ...warnings].join(". "), ms: warnings.length ? 8500 : 3000 });
-    try {
-      if (file) {
-        const [{ importTldr }, json] = await Promise.all([import("../engine/tldrImport"), file.text()]);
-        const current = stateRef.current;
-        if (!root || appRef.current !== root || current.readonly || !current.loaded) return;
-        const { next, bounds, warnings } = importTldr(current.present(), json, newId("tldr"));
-        current.commitBoard(next);
-        selection.clearAllSelections({ includeEngaged: true });
-        setToolFromPointer("select");
-        camera.glideToBounds(bounds, 80, GLIDE_OMEGA_AUTO);
-        notify("Imported canvas", warnings);
-      } else {
-        const { exportTldr } = await import("../engine/tldrExport");
-        if (!root || appRef.current !== root) return;
-        const { json, warnings } = exportTldr(stateRef.current.present());
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-        link.download = boardId + ".tldr";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        notify("Exported canvas", warnings);
-      }
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "Could not process .tldr file");
-    }
-  }, [appRef, boardId, camera, selection, setToolFromPointer, showToast, stateRef, toasts]);
+  const tidyTreeRef = useTidyTree(options);
+  const canvasFile = useTldrFile(options);
 
   const onAction = useCallback(
     (action: OverflowAction) => {
@@ -283,32 +125,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     setLock(!toolLockedRef.current);
   }, [setInstantUi, setLock, toolLockedRef]);
 
-  const onToggleDrawer = useCallback(
-    (target: Drawer) => setDrawer((current) => (current === target ? null : target)),
-    [setDrawer],
-  );
-  const closeActivity = useCallback(
-    () => setDrawer((current) => (current === "activity" ? null : current)),
-    [setDrawer],
-  );
-  const closeTimeline = useCallback(
-    () => setDrawer((current) => (current === "timeline" ? null : current)),
-    [setDrawer],
-  );
-  const closeDialog = useCallback(
-    () => setPopover((current) => (current === "search" || current === "overflow" ? current : null)),
-    [setPopover],
-  );
-  const onMenuOpenChange = useCallback(
-    (open: boolean) => {
-      setPopover((current) => {
-        if (open) return "overflow";
-        return current === "overflow" ? null : current;
-      });
-    },
-    [setPopover],
-  );
-  const closeOverlay = useCallback(() => setOverlay(null), [setOverlay]);
+  const panelToggles = usePanelToggles(setDrawer, setPopover, setOverlay);
 
   const onRestoreSnapshot = useCallback(
     async (snapshot: BoardSnapshot) => {
@@ -394,126 +211,11 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     [camera, focusCard, focusFrame, nav, setDrawer, setOverlay, setPopover, state.choosePalette],
   );
 
-  const commandContext = useMemo<CommandContext | null>(() => {
-    if (overlay !== "palette") return null;
-    const allFrames = [
-      ...state.board.frames,
-      ...primitiveFrames(state.board.primitives ?? NO_PRIMITIVES),
-    ];
-    const layerFrames = orderBoardStops(state.board.cards, state.board.edges, allFrames)
-      .filter((stop) => stop.kind === "frame")
-      .map((stop) => ({ id: stop.id, name: stop.title }));
-    return {
-      readonly: state.readonly,
-      mod: MOD_KEY,
-      activeCardId: selection.engaged ?? (selection.selection.size === 1 ? [...selection.selection][0] ?? null : null),
-      cards: orderedCards.map(({ card: { id, title, kind }, parentId }) => ({ id, title, kind, parentId })),
-      frames: layerFrames,
-      boards: nav?.boards ?? null,
-      boardId,
-      palettes: PALETTES.map((id) => ({ id, label: PALETTE_LABELS[id] })),
-      palette: state.palette,
-      run: runCommand,
-    };
-  }, [
-    boardId,
-    nav,
-    orderedCards,
-    overlay,
-    runCommand,
-    selection.engaged,
-    selection.selection,
-    state.board.cards,
-    state.board.edges,
-    state.board.frames,
-    state.board.primitives,
-    state.palette,
-    state.readonly,
-  ]);
-
-  const onSearchChange = useCallback(
-    (nextQuery: string) => {
-      setSearchQuery(nextQuery);
-      const cards = stateRef.current.present().cards;
-      const hits = filterCardIds(cards, nextQuery);
-      if (!hits || hits.size === 0) return;
-      const bounds = unionBoundsOrNull(cards.filter((card) => hits.has(card.id)).map((card) => card.frame));
-      if (bounds) camera.glideToBounds(bounds, 72, GLIDE_OMEGA_AUTO);
-    },
-    [camera, setSearchQuery, stateRef],
-  );
-
-  const onSearchSubmit = useCallback(() => {
-    const hits = filterCardIds(stateRef.current.present().cards, searchQuery);
-    if (hits?.size === 0) return;
-    const firstCard = hits
-      ? orderedCards.find((entry) => hits.has(entry.card.id))?.card
-      : orderedCards[0]?.card;
-    setPopover(null);
-    setSearchQuery("");
-    if (firstCard) focusCard(firstCard.id);
-  }, [focusCard, orderedCards, searchQuery, setPopover, setSearchQuery, stateRef]);
-
-  const onSearchClose = useCallback(() => {
-    setPopover((current) => (current === "search" ? null : current));
-    setSearchQuery("");
-  }, [setPopover, setSearchQuery]);
-
-  const link = connectionNotice(state.status, state.pendingWrites);
-  const [linkShown, setLinkShown] = useState(false);
-  const linkShownRef = useRef(false);
-  const linkDown = link !== null;
-  useEffect(() => {
-    if (!linkDown) {
-      if (linkShownRef.current) toasts.show({ text: "Back online", key: "connection" });
-      linkShownRef.current = false;
-      setLinkShown(false);
-      return;
-    }
-    const timer = setTimeout(() => {
-      linkShownRef.current = true;
-      setLinkShown(true);
-    }, CONNECTION_GRACE_MS);
-    return () => clearTimeout(timer);
-  }, [linkDown, toasts]);
-  const notice = linkShown ? link : null;
-
-  useLayoutEffect(() => {
-    const app = appRef.current;
-    if (!app) return;
-    const parts = [".dock:not(.dock--tucked)", ".view-controls", ".palette-switcher"].map(
-      (selector) => app.querySelector<HTMLElement>(selector),
-    );
-    const measure = (): void => {
-      const [dock = 0, left = 0, right = 0] = parts.map((element) => element?.offsetWidth ?? 0);
-      setStacked(bottomRowStacks(app.clientWidth, dock, left, right));
-    };
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(app);
-    for (const element of parts) {
-      if (element) resizeObserver.observe(element);
-    }
-    measure();
-    return () => resizeObserver.disconnect();
-  }, [appRef, state.readonly]);
-
-  useEffect(() => {
-    if (!state.loaded) return;
-    const warm = (): void => {
-      void loadCommandPalette();
-      void loadSelectionToolbar();
-      void loadSearchBar();
-      void loadRiggingBox();
-    };
-    const requestIdle =
-      typeof window.requestIdleCallback === "function" ? window.requestIdleCallback : null;
-    if (requestIdle) {
-      const handle = requestIdle(warm, { timeout: 1500 });
-      return () => window.cancelIdleCallback?.(handle);
-    }
-    const timer = setTimeout(warm, 600);
-    return () => clearTimeout(timer);
-  }, [state.loaded]);
+  const commandContext = useCommandContext(options, overlay, runCommand);
+  const searchActions = useSearchActions(options, searchQuery, setSearchQuery, setPopover);
+  const notice = useConnectionNotice(options);
+  useBottomRowStack(appRef, state.readonly, setStacked);
+  usePanelPreload(state.loaded);
 
   return {
     stacked,
@@ -531,16 +233,9 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     tidyTreeRef,
     onAction,
     toggleLock,
-    onToggleDrawer,
-    closeActivity,
-    closeTimeline,
-    closeDialog,
-    onMenuOpenChange,
-    closeOverlay,
+    ...panelToggles,
     onRestoreSnapshot,
     onWelcome,
-    onSearchChange,
-    onSearchSubmit,
-    onSearchClose,
+    ...searchActions,
   };
 }

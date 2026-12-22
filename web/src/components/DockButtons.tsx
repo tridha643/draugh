@@ -2,7 +2,7 @@ import { memo, type ReactElement } from "react";
 import type { Tool } from "../types";
 import { Icon, IconButton } from "./icons";
 import type { OverflowAction, PinSpec } from "../engine/dockPins";
-import { shortcutLabel } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/shortcutLabels";
 import { TooltipBubble, type TooltipGroup } from "./Tooltip";
 import type { DockToolSpec } from "./dockTools";
 

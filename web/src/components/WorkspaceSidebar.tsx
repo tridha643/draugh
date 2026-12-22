@@ -1,7 +1,7 @@
 import { AccountButton } from "./LoginGate";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
-import { isEditableTarget } from "../hooks/canvasHelpers";
+import { isEditableTarget } from "../hooks/editableTarget";
 import { isNewBoardKey, settledBoards, type ProjectGroup } from "../engine/workspace";
 import { Icon } from "./icons";
 import { usePresence, useSwipeDismiss } from "./motion";
