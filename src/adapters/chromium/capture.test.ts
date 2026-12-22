@@ -452,6 +452,43 @@ describe("adapters/chromium/capture", () => {
     expect(requested).toHaveLength(80);
   });
 
+  it("closes a page after 100 pictures, so the requests Playwright keeps for it are freed, and closes extra pages", async () => {
+    let opened = 0;
+    const closed: number[] = [];
+    const browser: CaptureBrowser = {
+      newContext: async () => {
+        const id = ++opened;
+        return {
+          newPage: async () => ({
+            route: async () => undefined,
+            setViewportSize: async () => undefined,
+            goto: async () => undefined,
+            setContent: async () => undefined,
+            screenshot: async () => bytes("shot"),
+          }),
+          clearCookies: async () => undefined,
+          close: async () => void closed.push(id),
+        };
+      },
+      once: () => undefined,
+    };
+    const renderer = createPooledPageRenderer(browser, new Set());
+    const renderMany = async (count: number) => {
+      for (let i = 0; i < count; i++) await renderer.render({ html: "", width: 1, height: 1 });
+    };
+    await renderMany(99);
+    expect([opened, closed]).toEqual([1, []]);
+    await renderMany(1);
+    expect([opened, closed]).toEqual([1, [1]]);
+    await renderMany(100);
+    expect([opened, closed]).toEqual([2, [1, 2]]);
+
+    await Promise.all([renderMany(1), renderMany(1), renderMany(1), renderMany(1)]);
+    expect([opened, closed]).toEqual([6, [1, 2]]);
+    await renderMany(1);
+    expect([opened, closed.length]).toEqual([6, 3]);
+  });
+
   it("installs the SSRF route guard on every pooled page and recycles, resizes, and cleans up contexts", async () => {
     const allowed = new Set(["http://127.0.0.1:4242"]);
     const events: string[] = [];
