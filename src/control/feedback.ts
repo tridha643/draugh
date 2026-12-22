@@ -1,15 +1,9 @@
 import { Clock, Effect } from "effect";
 import type { Caller, DeskEvent } from "../domain/api.ts";
-import {
-  markAuthorKind,
-  markFeedbackSeq,
-  type BoardState,
-  type CardId,
-  type MarkId,
-  type MarkRecord,
-  type Scope,
-} from "../domain/board.ts";
-import { markSummaryView } from "../domain/views.ts";
+import { markAuthorKind, markFeedbackSeq, type MarkRecord } from "../domain/mark-record.ts";
+import type { BoardState, Scope } from "../domain/board.ts";
+import type { CardId, MarkId } from "../domain/board-ids.ts";
+import { markSummaryView } from "../domain/mark-views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, type MutationEvent } from "../ports/board-store.ts";

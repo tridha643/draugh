@@ -1,7 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { resolve } from "node:path";
 import { Schema } from "effect";
-import { InstanceId } from "./board.ts";
+import { InstanceId } from "./board-ids.ts";
 
 const Port = Schema.NumberFromString.pipe(
   Schema.check(Schema.isInt()),

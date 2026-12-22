@@ -1,4 +1,5 @@
-import { OUTLINES, type GeoKind, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
+import { OUTLINES } from "../../../src/domain/shape-outlines";
+import type { GeoKind, Outline, Bounds, Point } from "../../../src/domain/geo";
 
 export function geoPoints(kind: GeoKind, b: Bounds): [number, number][] {
   return OUTLINES[kind].map(([x, y]) => [b.x + (x * b.w) / 100, b.y + (y * b.h) / 100]);

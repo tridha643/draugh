@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { agentCaller, makeCard, makeFakeBoardStore, makeMark } from "../../../test/fakes.ts";
-import type { CanvasShape } from "../../domain/board.ts";
+import type { CanvasShape } from "../../domain/canvas-shapes.ts";
 import { MAX_BODY_BYTES } from "../../domain/limits.ts";
 import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
-import { cardMarkup, installCaptureRouteGuard, makeCaptureService, markCropJob, type CaptureRoute } from "./capture.ts";
+import { cardMarkup, markCropJob } from "./mark-crop.ts";
+import { installCaptureRouteGuard, type CaptureRoute } from "./page-renderer.ts";
+import { makeCaptureService } from "./capture.ts";
 
 const snapshot = (seed: Parameters<typeof makeFakeBoardStore>[0]) =>
   Effect.runPromise(makeFakeBoardStore(seed).shape.snapshot());

@@ -1,37 +1,30 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { lookup as dnsLookup } from "node:dns/promises";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
-import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { Effect, Layer, PubSub, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
-import type { InstanceId } from "../../domain/board.ts";
-import { eventData, matchesEventCard, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
+import type { InstanceId } from "../../domain/board-ids.ts";
+import { publicEventOf } from "../../domain/events.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
-import {
-  DEFAULT_SELF_PORTS,
-  classifyIp,
-  isAllowedResolvedWebhookIp,
-  isAllowedWebhookUrl,
-  webhookHostOf,
-} from "../../domain/webhooks.ts";
+import { DEFAULT_SELF_PORTS, isAllowedWebhookUrl } from "../../domain/webhooks.ts";
 import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
+import {
+  type HostLookup,
+  defaultLookup,
+  verifyWebhookTarget,
+  deliveryFor,
+  authorizationOf,
+  WEBHOOK_TIMEOUT_MS,
+  drainBoundedBody,
+  isExpired,
+  wantsEvent,
+} from "./webhook-delivery.ts";
+import { eventPath, loadBacklog, openLog, openCursors } from "./event-log-file.ts";
+import { createRingBuffer } from "./ring-buffer.ts";
 
 const DEFAULT_BUFFER_SIZE = 1_000;
 const MIN_PUBSUB_CAPACITY = 64;
-const WEBHOOK_TIMEOUT_MS = 5_000;
-
-export type HostLookup = (hostname: string) => Promise<ReadonlyArray<string>>;
-
-const defaultLookup: HostLookup = async (hostname) => {
-  const entries = await dnsLookup(hostname, { all: true });
-  return entries.map((entry) => entry.address);
-};
-
-const Cursors = Schema.Record(Schema.String, Schema.Int);
-const decodeEventLine = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
 
 export interface EventBusOptions {
   readonly eventLog?: {
@@ -51,167 +44,6 @@ export interface EventBusOptions {
   readonly now?: () => number;
 }
 
-const drainBoundedBody = async (res: Response, maxBytes: number): Promise<void> => {
-  const reader = res.body?.getReader();
-  if (reader === undefined) return;
-  let seen = 0;
-  try {
-    while (seen < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      seen += value.byteLength;
-    }
-    await reader.cancel();
-  } finally {
-    reader.releaseLock();
-  }
-};
-
-const verifyWebhookTarget = async (
-  rawUrl: string,
-  allowedHosts: ReadonlySet<string>,
-  lookupIp: HostLookup,
-): Promise<boolean> => {
-  const host = webhookHostOf(rawUrl);
-  if (classifyIp(host) !== "invalid") return true;
-  const addresses = await lookupIp(host);
-  return addresses.length !== 0 && addresses.every((ip) => isAllowedResolvedWebhookIp(host, ip, allowedHosts));
-};
-
-export const signWebhookBody = (secret: string, body: string): string =>
-  `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-
-export const signStandardWebhook = (secret: string, id: string, timestamp: number, body: string): string => {
-  const key = Buffer.from(secret.slice("whsec_".length), "base64");
-  return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
-};
-
-interface Delivery {
-  readonly body: string;
-  readonly headers: Readonly<Record<string, string>>;
-}
-
-const deskDelivery = (hook: WebhookRecord, event: DeskEvent, body: string): Delivery => ({
-  body,
-  headers: {
-    "X-Desk-Event": event.type,
-    "X-Desk-Delivery": String(event.seq),
-    "X-Desk-Signature-256": signWebhookBody(hook.secret, body),
-  },
-});
-
-const mcpDelivery = (hook: WebhookRecord, event: DeskEvent, name: WebhookEvent, boardId: string, nowMs: number) => {
-  const body = JSON.stringify({ ...occurrenceOf(event, name, eventData(event, boardId)), cursor: null });
-  const id = `msg_${randomBytes(12).toString("hex")}`;
-  const timestamp = Math.floor(nowMs / 1_000);
-  return {
-    body,
-    headers: {
-      "webhook-id": id,
-      "webhook-timestamp": String(timestamp),
-      "webhook-signature": signStandardWebhook(hook.secret, id, timestamp, body),
-      "X-MCP-Subscription-Id": hook.id,
-    },
-  } satisfies Delivery;
-};
-
-const deliveryFor = (
-  hook: WebhookRecord,
-  event: DeskEvent,
-  name: WebhookEvent,
-  boardId: string,
-  nowMs: number,
-): Delivery => {
-  if (hook.format === "mcp-events") return mcpDelivery(hook, event, name, boardId, nowMs);
-  const payload = hook.format === "grok-routine" ? routinePayloadOf(event, name, boardId) : event;
-  return deskDelivery(hook, event, JSON.stringify(payload));
-};
-
-const authorizationOf = (hook: WebhookRecord): Record<string, string> =>
-  hook.bearerToken === null ? {} : { Authorization: `Bearer ${hook.bearerToken}` };
-
-const isExpired = (hook: WebhookRecord, nowMs: number): boolean =>
-  hook.expiresAt !== null && Date.parse(hook.expiresAt) <= nowMs;
-
-const wantsEvent = (hook: WebhookRecord, name: WebhookEvent, event: DeskEvent): boolean =>
-  hook.events.includes(name) && matchesEventCard(event, hook.cardId);
-
-const createLineAppender = (path: string) => {
-  let pending: string[] = [];
-  let handle: FileHandle | null = null;
-  let activeWrite: Promise<void> = Promise.resolve();
-  let queuedFlush: Promise<void> | null = null;
-
-  const flushBatch = async (): Promise<void> => {
-    queuedFlush = null;
-    if (pending.length === 0) return;
-    const batch = pending.length === 1 ? (pending[0] ?? "") : pending.join("");
-    pending = [];
-    handle ??= await open(path, "a");
-    await handle.write(batch, null, "utf8");
-  };
-
-  const append = (line: string): Promise<void> => {
-    pending.push(line);
-    if (queuedFlush === null) {
-      const next = activeWrite.then(flushBatch);
-      activeWrite = next.catch(() => undefined);
-      queuedFlush = next;
-    }
-    return queuedFlush;
-  };
-
-  const close = async (): Promise<void> => {
-    await activeWrite;
-    await handle?.close();
-  };
-
-  return { append, close };
-};
-
-export const parseBacklog = (text: string, size: number): DeskEvent[] =>
-  text
-    .split("\n")
-    .flatMap((line) => Option.toArray(decodeEventLine(line)))
-    .slice(-size);
-
-const legacyCursors = (boardDir: string | null): ReadonlyArray<readonly [string, number]> => {
-  const path = boardDir === null ? null : join(boardDir, "cursors.json");
-  if (path === null || !existsSync(path)) return [];
-  return Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8")));
-};
-
-const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
-  let items = initial;
-  let head = 0;
-
-  const push = (event: DeskEvent): void => {
-    items.push(event);
-    if (items.length - head > capacity) head += 1;
-    if (head >= capacity && head * 2 >= items.length) {
-      items = items.slice(head);
-      head = 0;
-    }
-  };
-
-  const after = (since: number): DeskEvent[] => {
-    const last = items[items.length - 1];
-    if (items.length <= head || last === undefined || last.seq <= since) return [];
-    const out: DeskEvent[] = [];
-    for (let i = head; i < items.length; i += 1) {
-      const event = items[i];
-      if (event !== undefined && event.seq > since) out.push(event);
-    }
-    return out;
-  };
-
-  const last = (): number => items.at(-1)?.seq ?? 0;
-
-  const floor = (): number => (items[head]?.seq ?? 1) - 1;
-
-  return { push, after, last, floor };
-};
-
 const webhookSettings = (options: EventBusOptions) => ({
   boardId: options.boardId ?? DEFAULT_BOARD_ID,
   allowedHosts: options.allowedWebhookHosts ?? new Set<string>(),
@@ -219,34 +51,6 @@ const webhookSettings = (options: EventBusOptions) => ({
   lookupIp: options.lookupIp ?? defaultLookup,
   now: options.now ?? Date.now,
 });
-
-const loadBacklog = (logPath: string | null, bufferSize: number) =>
-  logPath !== null && existsSync(logPath) ? parseBacklog(readFileSync(logPath, "utf8"), bufferSize) : [];
-
-const openLog = (logPath: string | null) =>
-  logPath === null
-    ? Effect.succeed(null)
-    : Effect.acquireRelease(
-        Effect.sync(() => createLineAppender(logPath)),
-        (appender) => Effect.promise(appender.close),
-      );
-
-const openCursors = Effect.fn(function* ({ boardDir, eventLog }: EventBusOptions) {
-  const cursors = new Map(legacyCursors(boardDir ?? null));
-  if (eventLog === undefined) return { cursors, save: () => undefined };
-  for (const [instance, seq] of yield* eventLog.cursors) {
-    cursors.set(instance, Math.max(seq, cursors.get(instance) ?? 0));
-  }
-  let saves: Promise<unknown> = Promise.resolve();
-  yield* Effect.addFinalizer(() => Effect.promise(() => saves));
-  const save = (instance: InstanceId, seq: number): void => {
-    saves = Promise.allSettled([saves, eventLog.saveCursor(instance, seq)]);
-  };
-  return { cursors, save };
-});
-
-const eventPath = (options: EventBusOptions) =>
-  options.eventLog || !options.boardDir ? null : join(options.boardDir, "events.ndjson");
 
 export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<EventBusShape, never, Scope.Scope> =>
   Effect.gen(function* () {

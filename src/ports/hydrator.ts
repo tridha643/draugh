@@ -1,5 +1,5 @@
 import { Context, type Effect } from "effect";
-import type { TweetId, TweetRef } from "../domain/board.ts";
+import type { TweetId, TweetRef } from "../domain/tweet-ref.ts";
 import type { NotFoundError, UnavailableError } from "./errors.ts";
 
 export interface XThreadPost {

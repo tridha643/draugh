@@ -9,9 +9,11 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import type { Sql } from "postgres";
-import { baseVersionOf, cardExtensionForKind, parseInstanceId, type Palette } from "../../domain/board.ts";
+import { baseVersionOf, parseInstanceId } from "../../domain/board-ids.ts";
+import { cardExtensionForKind } from "../../domain/card-meta.ts";
+import type { Palette } from "../../domain/board.ts";
 import { parseTraceContent } from "../../domain/trace.ts";
-import { parseBacklog } from "../events/bus.ts";
+import { parseBacklog } from "../events/event-log-file.ts";
 import {
   decodeBoardFile,
   decodeRetries,
@@ -21,7 +23,8 @@ import {
   type BoardFile,
   type StoredCard,
 } from "./records.ts";
-import { saveRevision, writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
+import { saveRevision, writeBoardRecords } from "./tables.ts";
+import { writeIdempotencyEntries } from "./idempotency-rows.ts";
 
 const execFileAsync = promisify(execFile);
 const GIT_ARGS_PREFIX = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] as const;

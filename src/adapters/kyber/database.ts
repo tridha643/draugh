@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import postgres, { type Sql } from "postgres";
 import { InternalError } from "../../ports/errors.ts";
 import { decodeBoardFile, decodeRetries, KEYFRAME_INTERVAL } from "./records.ts";
-import { writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
+import { writeBoardRecords } from "./tables.ts";
+import { writeIdempotencyEntries } from "./idempotency-rows.ts";
 
 export const runDatabaseCall = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({

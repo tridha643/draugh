@@ -1,15 +1,25 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import { AGENT_SCOPES } from "../../domain/permissions.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import { isGrantRequest, oauthDelivery } from "./enrollment.ts";
+import {
+  Consent,
+  type OAuthConfig,
+  validTarget,
+  oauthError,
+  queryParam,
+  parseRegistration,
+  openPayload,
+  sameCallback,
+  requestScopes,
+  sealPayload,
+  signValue,
+  challengeOf,
+  registerClient,
+} from "./oauth-client.ts";
 
-const Registration = Schema.Struct({
-  client_name: Schema.optionalKey(Schema.String),
-  redirect_uris: Schema.Array(Schema.String),
-  token_endpoint_auth_method: Schema.optionalKey(Schema.String),
-});
 const Review = Schema.Struct({
   request: Schema.String,
   action: Schema.Literals(["review", "approve", "deny"]),
@@ -17,104 +27,16 @@ const Review = Schema.Struct({
   scopes: Schema.optionalKey(Schema.Array(Schema.Literals(AGENT_SCOPES))),
   replace: Schema.optionalKey(Schema.String),
 });
-const Consent = Schema.Struct({
-  client: Schema.String,
-  redirect: Schema.String,
-  challenge: Schema.String,
-  state: Schema.String,
-  name: Schema.String,
-  label: Schema.String,
-  scopes: Schema.Array(Schema.Literals(AGENT_SCOPES)),
-  expires: Schema.Number,
-});
-type Consent = typeof Consent.Type;
 type Enrollment = Pick<AuthHandlers, "approveOAuth" | "pollEnrollment">;
-export type OAuthConfig = { resource: string; approvalBase: string; secret: string };
 
-const single = (params: URLSearchParams) => new Set(params.keys()).size === params.size;
-const param = (params: URLSearchParams, key: string) => params.get(key) ?? "";
-const hash = (text: string) => createHash("sha256").update(text).digest("base64url");
-const error = (error: string) => Response.json({ error }, { status: 400 });
-const parseRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Registration));
 const parseConsent = Schema.decodeUnknownOption(Schema.fromJsonString(Consent));
 
-// why: registration is public, so the client_id carries its own signed data instead of filling the database.
-const sign = (config: OAuthConfig, kind: string, value: string) =>
-  createHmac("sha256", config.secret)
-    .update(JSON.stringify(["draugh.oauth", config.resource, kind, value]))
-    .digest("base64url");
-
-const seal = (config: OAuthConfig, kind: string, data: typeof Registration.Type | Consent) => {
-  const payload = Buffer.from(JSON.stringify({ ...data, nonce: randomBytes(12).toString("base64url") })).toString(
-    "base64url",
-  );
-  return payload + "." + sign(config, kind, payload);
-};
-
-const open = (config: OAuthConfig, kind: string, value: string) => {
-  const [payload, sig, ...extra] = value.split(".");
-  if (!payload || !sig || extra.length) return null;
-  const expected = Buffer.from(sign(config, kind, payload));
-  const given = Buffer.from(sig);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  return Buffer.from(payload, "base64url").toString("utf8");
-};
-
-const isLoopback = (url: URL) => url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
-
-const validCallback = (raw: string) => {
-  const url = URL.parse(raw);
-  if (!url || !/^https?:\/\//.test(raw) || url.username || url.password || raw.length > 512) return false;
-  if (url.protocol !== "https:" && !isLoopback(url)) return false;
-  return !/[^!-~]|[\\#]/.test(raw) && !["code", "state", "error", "iss"].some((key) => url.searchParams.has(key));
-};
-
-// why: RFC 8252 lets a client pick a new port on a loopback IP for each run, but not on `localhost`.
-const sameCallback = (registered: string, requested: string) => {
-  if (registered === requested) return true;
-  const [a, b] = [new URL(registered), URL.parse(requested)];
-  if (!b || !validCallback(requested) || !isLoopback(a) || a.hostname === "localhost") return false;
-  a.port = b.port;
-  return a.href === b.href;
-};
-
-const register = (config: OAuthConfig, body: string) => {
-  const input = Option.getOrNull(parseRegistration(body));
-  if (!input) return error("invalid_client_metadata");
-  const { client_name = "MCP client", redirect_uris, token_endpoint_auth_method = "none" } = input;
-  if (redirect_uris.length < 1 || redirect_uris.length > 5 || !redirect_uris.every(validCallback))
-    return error("invalid_redirect_uri");
-  if (token_endpoint_auth_method !== "none" || client_name.length > 100) return error("invalid_client_metadata");
-  const client_id = seal(config, "client", { client_name, redirect_uris });
-  return Response.json(
-    {
-      client_id,
-      client_name,
-      redirect_uris,
-      token_endpoint_auth_method,
-      grant_types: ["authorization_code"],
-      response_types: ["code"],
-    },
-    { status: 201 },
-  );
-};
-
-const requestScopes = (scope: string | null) => {
-  if (!scope) return AGENT_SCOPES;
-  const requested = scope.trim().split(/ +/);
-  const allowed = AGENT_SCOPES.filter((s) => requested.includes(s));
-  return allowed.includes("read") && allowed.length === requested.length ? allowed : null;
-};
-
-const validTarget = (config: OAuthConfig, params: URLSearchParams) =>
-  single(params) && (!params.has("resource") || params.get("resource") === config.resource);
-
 const authorize = (config: OAuthConfig, params: URLSearchParams) => {
-  if (!validTarget(config, params) || params.get("response_type") !== "code") return error("invalid_request");
-  const client = param(params, "client_id");
-  const registration = Option.getOrNull(parseRegistration(open(config, "client", client)));
-  const redirect = param(params, "redirect_uri");
-  if (!registration?.redirect_uris.some((uri) => sameCallback(uri, redirect))) return error("invalid_client");
+  if (!validTarget(config, params) || params.get("response_type") !== "code") return oauthError("invalid_request");
+  const client = queryParam(params, "client_id");
+  const registration = Option.getOrNull(parseRegistration(openPayload(config, "client", client)));
+  const redirect = queryParam(params, "redirect_uri");
+  if (!registration?.redirect_uris.some((uri) => sameCallback(uri, redirect))) return oauthError("invalid_client");
   return redirectToReview(config, params, client, redirect, registration.client_name ?? "MCP client");
 };
 
@@ -125,14 +47,14 @@ const redirectToReview = (
   redirect: string,
   name: string,
 ) => {
-  const challenge = param(params, "code_challenge");
-  const state = param(params, "state");
+  const challenge = queryParam(params, "code_challenge");
+  const state = queryParam(params, "state");
   if (params.get("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(challenge) || state.length > 1024)
-    return error("invalid_request");
+    return oauthError("invalid_request");
   const scopes = requestScopes(params.get("scope"));
-  if (!scopes) return error("invalid_scope");
+  if (!scopes) return oauthError("invalid_scope");
   const label = params.get("label") ?? params.get("name") ?? "";
-  const request = seal(config, "consent", {
+  const request = sealPayload(config, "consent", {
     client,
     redirect,
     name,
@@ -146,17 +68,23 @@ const redirectToReview = (
 };
 
 const claimKey = (config: OAuthConfig, code: string, client: string, redirect: string, challenge: string) =>
-  oauthDelivery(sign(config, "claim", JSON.stringify([code, client, redirect, challenge])));
+  oauthDelivery(signValue(config, "claim", JSON.stringify([code, client, redirect, challenge])));
 
 const exchange = async (config: OAuthConfig, params: URLSearchParams, host: Pick<Enrollment, "pollEnrollment">) => {
   if (!validTarget(config, params) || params.get("grant_type") !== "authorization_code")
-    return error("invalid_request");
-  const verifier = param(params, "code_verifier");
-  const code = param(params, "code");
-  if (!/^[a-zA-Z0-9._~-]{43,128}$/.test(verifier) || !/^[\w-]{43}$/.test(code)) return error("invalid_grant");
-  const key = claimKey(config, code, param(params, "client_id"), param(params, "redirect_uri"), hash(verifier));
+    return oauthError("invalid_request");
+  const verifier = queryParam(params, "code_verifier");
+  const code = queryParam(params, "code");
+  if (!/^[a-zA-Z0-9._~-]{43,128}$/.test(verifier) || !/^[\w-]{43}$/.test(code)) return oauthError("invalid_grant");
+  const key = claimKey(
+    config,
+    code,
+    queryParam(params, "client_id"),
+    queryParam(params, "redirect_uri"),
+    challengeOf(verifier),
+  );
   const grant = await host.pollEnrollment(key).catch(() => null);
-  if (grant?.status !== "approved") return error("invalid_grant");
+  if (grant?.status !== "approved") return oauthError("invalid_grant");
   return Response.json({ access_token: grant.token, token_type: "Bearer", scope: grant.scopes.join(" ") });
 };
 
@@ -187,9 +115,9 @@ const grantAccess = async (
 };
 
 export const reviewOAuth = async (config: OAuthConfig, host: Enrollment, caller: Caller, body: unknown) => {
-  if (caller.kind !== "human" || !Schema.is(Review)(body)) return error("invalid_request");
-  const consent = Option.getOrNull(parseConsent(open(config, "consent", body.request)));
-  if (!consent || consent.expires <= Date.now()) return error("invalid_request");
+  if (caller.kind !== "human" || !Schema.is(Review)(body)) return oauthError("invalid_request");
+  const consent = Option.getOrNull(parseConsent(openPayload(config, "consent", body.request)));
+  if (!consent || consent.expires <= Date.now()) return oauthError("invalid_request");
   const { name, label, redirect, scopes, state } = consent;
   if (body.action === "review") return Response.json({ name, label, redirect, scopes });
   const url = new URL(redirect);
@@ -197,7 +125,7 @@ export const reviewOAuth = async (config: OAuthConfig, host: Enrollment, caller:
   if (body.action === "deny") url.searchParams.set("error", "access_denied");
   else {
     const code = await grantAccess(config, host, caller, consent, body);
-    if (!code) return error("invalid_scope");
+    if (!code) return oauthError("invalid_scope");
     url.searchParams.set("code", code);
   }
   return Response.json({ redirect: url.href });
@@ -246,13 +174,13 @@ export const publicOAuth = async (
         scopes_supported: AGENT_SCOPES,
       });
     case "POST /oauth/register":
-      return contentType === "application/json" ? register(config, body) : error("invalid_request");
+      return contentType === "application/json" ? registerClient(config, body) : oauthError("invalid_request");
     case "GET /oauth/authorize":
       return authorize(config, url.searchParams);
     case "POST /oauth/token":
       return contentType === "application/x-www-form-urlencoded"
         ? exchange(config, new URLSearchParams(body), host)
-        : error("invalid_request");
+        : oauthError("invalid_request");
     default:
       return new Response(null, { status: 405 });
   }

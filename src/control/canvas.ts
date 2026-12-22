@@ -10,20 +10,17 @@ import type {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
-import { agentColorOf, type AgentPrimitive, type BoardSummary, type CardId } from "../domain/board.ts";
+import { agentColorOf, type AgentPrimitive } from "../domain/canvas-shapes.ts";
+import type { BoardSummary } from "../domain/board.ts";
+import type { CardId } from "../domain/board-ids.ts";
 import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
 import { connectorWarnings, followBindings, boundsTouch } from "../domain/canvas.ts";
 import type { Bounds } from "../domain/geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
-import {
-  annotationsView,
-  type CanvasMutationView,
-  type CanvasView,
-  type EdgesView,
-  type FocusView,
-} from "../domain/views.ts";
+import { annotationsView } from "../domain/annotation-views.ts";
+import type { CanvasMutationView, CanvasView, EdgesView, FocusView } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type CanvasEdit } from "../ports/board-store.ts";

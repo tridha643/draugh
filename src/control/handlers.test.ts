@@ -18,7 +18,8 @@ import {
   webhookReg,
 } from "../../test/fakes.ts";
 import { DESIGN_GUIDE_MARKDOWN, httpStatusForError, type Caller, type DeskApiHandlers } from "../domain/api.ts";
-import { baseVersionOf, type CardRecord } from "../domain/board.ts";
+import { baseVersionOf } from "../domain/board-ids.ts";
+import type { CardRecord } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { toApiErrorEnvelope, type DeskError } from "../ports/errors.ts";
 import { makeAuthHandlers, makeDeskApiHandlers } from "./handlers.ts";

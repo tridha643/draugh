@@ -1,41 +1,29 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
+import { ACK_STATUSES, MARK_STATUSES, MarkRecord, MarkTarget, MarkTargetKind, MarkTargetRef } from "./mark-record.ts";
+import { AgentPrimitive, agentColorOf } from "./canvas-shapes.ts";
 import {
-  ACK_STATUSES,
-  AgentPrimitive,
   BaseVersion,
-  BoardState,
   CardId,
   InstanceId,
   MarkId,
-  TweetId,
-  CardMeta,
-  CardRecord,
-  DIFF_LAYOUTS,
-  EDGE_STYLES,
-  Edge,
-  HTML_KITS,
-  MARK_STATUSES,
-  MarkRecord,
-  MarkTarget,
-  MarkTargetKind,
-  MarkTargetRef,
-  SCOPES,
-  agentColorOf,
   baseVersionOf,
-  cardExtensionForKind,
-  forkCardId,
-  isAllowedXUrl,
   parseCardId,
   parseInstanceId,
   parseMarkId,
-  parseTweetRef,
+} from "./board-ids.ts";
+import { BoardState, CardRecord, SCOPES } from "./board.ts";
+import { TweetId, isAllowedXUrl, parseTweetRef } from "./tweet-ref.ts";
+import {
+  CardMeta,
+  DIFF_LAYOUTS,
+  HTML_KITS,
+  cardExtensionForKind,
+  forkCardId,
   resolveCardKits,
   resolveCardMeta,
-  replaceIncomingEdges,
-  toggledEdges,
-  validateTreeEdgeAdditions,
-} from "./board.ts";
+} from "./card-meta.ts";
+import { EDGE_STYLES, Edge, replaceIncomingEdges, toggledEdges, validateTreeEdgeAdditions } from "./card-edges.ts";
 import { AGENT_COLOR, CARD_KINDS, LINE_ROUTINGS, MARK_TARGET_KINDS, MARK_TONES, PALETTES } from "./board-values.ts";
 
 describe("domain/board", () => {

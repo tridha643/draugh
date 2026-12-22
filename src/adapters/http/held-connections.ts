@@ -1,5 +1,5 @@
 import type { Writable } from "node:stream";
-import type { InstanceId } from "../../domain/board.ts";
+import type { InstanceId } from "../../domain/board-ids.ts";
 import { UnavailableError } from "../../ports/errors.ts";
 
 const HOLD_RETRY_AFTER_SECONDS = 5;

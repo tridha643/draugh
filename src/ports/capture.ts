@@ -1,7 +1,9 @@
 import { Context, type Effect } from "effect";
 import type { CanvasShot, CaptureStatus } from "../domain/api.ts";
 import type { Bounds } from "../domain/geo.ts";
-import type { BoardState, CardRecord, MarkRecord, Palette, TweetId } from "../domain/board.ts";
+import type { BoardState, CardRecord, Palette } from "../domain/board.ts";
+import type { MarkRecord } from "../domain/mark-record.ts";
+import type { TweetId } from "../domain/tweet-ref.ts";
 import type { UnavailableError } from "./errors.ts";
 
 export type CssPx = number;

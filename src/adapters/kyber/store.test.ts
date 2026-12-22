@@ -32,7 +32,8 @@ import { deleteCard, editCard, forkCard, revertCard, writeCard } from "../../con
 import { BoardStore } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
-import { baseVersionOf, type BaseVersion, type Edge } from "../../domain/board.ts";
+import { baseVersionOf, type BaseVersion } from "../../domain/board-ids.ts";
+import type { Edge } from "../../domain/card-edges.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { isValidSha } from "./history.ts";
 import { makeBoardStore } from "./store.ts";

@@ -8,7 +8,7 @@ import {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../../../domain/api.ts";
-import type { AnnotationsView } from "../../../domain/views.ts";
+import type { AnnotationsView } from "../../../domain/annotation-views.ts";
 import { decodeRequestInput, readJsonRecord } from "../request-body.ts";
 import type { AuthedCtx } from "../request-context.ts";
 import { queryFlag, queryRecord } from "../request-params.ts";

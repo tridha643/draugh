@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { httpStatusForError } from "../domain/api.ts";
-import { baseVersionOf } from "../domain/board.ts";
+import { baseVersionOf } from "../domain/board-ids.ts";
 import {
   BadRequestError,
   ConflictError,

@@ -10,7 +10,7 @@ import { Effect } from "effect";
 import { startKyber } from "./kyber.mjs";
 import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { makeBoardStore } from "../src/adapters/kyber/store.ts";
-import { renderSandboxDocument } from "../src/adapters/http/sandbox.ts";
+import { renderSandboxDocument } from "../src/adapters/http/sandbox-document.ts";
 
 const COMMANDS = {
   typecheck: ["pnpm", "typecheck"],

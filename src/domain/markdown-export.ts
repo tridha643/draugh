@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import type { CardKind } from "./board.ts";
+import type { CardKind } from "./card-meta.ts";
 
 export interface MarkdownCard {
   readonly kind: CardKind;

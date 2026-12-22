@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import { splitSseChunk } from "../../domain/events.ts";
+import { splitSseChunk } from "../../domain/sse-chunks.ts";
 import type { CreateBoardRequest } from "../../domain/workspace.ts";
 import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
 

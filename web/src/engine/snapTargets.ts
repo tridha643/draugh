@@ -1,4 +1,5 @@
-import { portReach, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
+import { portReach } from "../../../src/domain/shape-outlines";
+import type { Outline, Bounds, Point } from "../../../src/domain/geo";
 import type { Board, CanvasFrame, Card, InkShape } from "../types";
 import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
 import { boundsCenter, rotatePoint } from "./planeGeometry";

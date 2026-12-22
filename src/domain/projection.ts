@@ -1,5 +1,6 @@
 import type { TraceStep } from "./trace.ts";
-import type { BoardListView, CardDetailView, MarkSummaryView } from "./views.ts";
+import type { BoardListView, CardDetailView } from "./views.ts";
+import type { MarkSummaryView } from "./mark-views.ts";
 import type { FeedItem, WorkspaceView } from "./workspace.ts";
 
 export const BOARD_FIELDS: ReadonlySet<string> = new Set([

@@ -18,16 +18,11 @@ import {
   makeMark,
 } from "../../../test/fakes.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
-import {
-  MCP_PROTOCOL_VERSION,
-  TOOL_LIST,
-  handleMcpLineJson,
-  localMcpHandler,
-  runStdioMcp,
-  serveLines,
-  withMcpBoard,
-  type JsonRpcResponse,
-} from "./server.ts";
+import { MCP_PROTOCOL_VERSION } from "./initialize.ts";
+import { TOOL_LIST, handleMcpLineJson, localMcpHandler, runStdioMcp } from "./server.ts";
+import { serveLines } from "./line-reader.ts";
+import { withMcpBoard } from "./board-calls.ts";
+import type { JsonRpcResponse } from "./json-rpc.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const card = makeCard("hero");
@@ -129,7 +124,7 @@ describe("adapters/mcp/server JSON-RPC messages", () => {
     expect((await rpc("tools/call", { arguments: {} }))?.error?.code).toBe(-32602);
     expect((await rpc("resources/list"))?.error).toEqual({ code: -32601, message: "Method not found: resources/list" });
     expect(await notify("resources/list")).toBeNull();
-    expect((await send([1, 2]))?.error?.code).toBe(-32600);
+    expect((await send([1, 2]))?.error).toEqual({ code: -32600, message: "Invalid Request" });
   });
 });
 

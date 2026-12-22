@@ -1,21 +1,12 @@
 import { createHash } from "node:crypto";
 import { Result, Schema } from "effect";
 import type { ApiErrorCode, Caller, DeskApiHandlers, DeskEvent, WebhookEvent } from "../../domain/api.ts";
-import { CardId } from "../../domain/board.ts";
-import {
-  EVENT_CATALOG,
-  eventData,
-  markDigest,
-  matchesEventCard,
-  occurrenceOf,
-  webhookEventNamed,
-  publicEventOf,
-  type CardDigest,
-  type MarkDigest,
-  type ReviewMarkDigest,
-} from "../../domain/events.ts";
-import { BoardId, DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
+import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
+import { eventData, matchesEventCard, occurrenceOf, webhookEventNamed, publicEventOf } from "../../domain/events.ts";
+import { DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
+import { type EventArgs, PollParams, SubscribeParams, UnsubscribeParams } from "./event-params.ts";
+import { eventLookups, optionalDetail, plainDigest, reviewMarksOf } from "./event-lookups.ts";
 
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
@@ -36,50 +27,6 @@ interface EventsRpcError {
 export type EventsOutcome = { readonly result: EventsResult } | { readonly error: EventsRpcError };
 
 export const EVENTS_LIST_RESULT = { resultType: "complete", events: EVENT_CATALOG };
-
-const EventArgs = Schema.Struct({ boardId: Schema.optionalKey(BoardId), cardId: Schema.optionalKey(CardId) });
-type EventArgs = typeof EventArgs.Type;
-
-const NonNegativeInt = Schema.Int.pipe(
-  Schema.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-);
-
-const PollParams = Schema.Struct({
-  name: Schema.String,
-  arguments: Schema.optionalKey(EventArgs),
-  cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  maxAgeMs: Schema.optionalKey(NonNegativeInt),
-  maxEvents: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })))),
-});
-
-const WHSEC_RE = /^whsec_[A-Za-z0-9+/]+={0,2}$/;
-
-const isWebhookSecret = (raw: string): boolean => {
-  if (!WHSEC_RE.test(raw)) return false;
-  const bytes = Buffer.from(raw.slice("whsec_".length), "base64").length;
-  return bytes >= 24 && bytes <= 64;
-};
-
-const WebhookSecret = Schema.String.pipe(
-  Schema.check(Schema.makeFilter((raw: string) => isWebhookSecret(raw) || "must be whsec_ + base64 of 24-64 bytes")),
-);
-
-const SubscribeParams = Schema.Struct({
-  name: Schema.String,
-  arguments: Schema.optionalKey(EventArgs),
-  delivery: Schema.Struct({
-    mode: Schema.optionalKey(Schema.Literals(["webhook"])),
-    url: Schema.String,
-    secret: WebhookSecret,
-  }),
-  ttlMs: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
-});
-
-const UnsubscribeParams = Schema.Struct({
-  name: Schema.String,
-  arguments: Schema.optionalKey(EventArgs),
-  delivery: Schema.Struct({ url: Schema.String }),
-});
 
 const failure = (code: number, message: string, data?: Readonly<Record<string, string>>): EventsOutcome => ({
   error: data === undefined ? { code, message } : { code, message, data },
@@ -128,56 +75,6 @@ const parseCursor = (cursor: string | null | undefined): number | null => {
 const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean =>
   publicEventOf(event) === name && matchesEventCard(event, args.cardId);
 
-const EMPTY_LOOKUPS = {
-  marks: new Map<string | null, ReviewMarkDigest>(),
-  cards: new Map<string | null, CardDigest>(),
-};
-
-const liveMarkIds = (event: DeskEvent): ReadonlyArray<string> =>
-  event.marks === undefined ? (event.markIds ?? (event.markId === null ? [] : [event.markId])) : [];
-
-const currentMarks = async (handlers: DeskApiHandlers, wanted: Set<string>, caller: Caller) => {
-  const marks = new Map<string | null, ReviewMarkDigest>();
-  let since = 0;
-  while (wanted.size) {
-    const page = await handlers.listMarks({ status: "all", since }, caller);
-    for (const mark of page.items) {
-      if (wanted.delete(mark.id)) marks.set(mark.id, { id: mark.id, cardId: mark.target.cardId, ...markDigest(mark) });
-    }
-    const last = page.items.at(-1);
-    if (last === undefined) break;
-    since = last.seq;
-  }
-  return marks;
-};
-
-const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
-  if (batch.length === 0) return EMPTY_LOOKUPS;
-  const marks = await currentMarks(handlers, new Set(batch.flatMap(liveMarkIds)), caller);
-  const cards = batch.some((event) => event.cardId !== null) ? (await handlers.snapshot({}, caller)).cards : [];
-  return {
-    marks,
-    cards: new Map<string | null, CardDigest>(cards.map((card) => [card.id, { title: card.title, kind: card.kind }])),
-  };
-};
-
-const enriched = <V>(key: "mark" | "marks" | "card", value: V | undefined): Record<string, V> =>
-  value === undefined ? {} : { [key]: value };
-
-const plainDigest = ({ id: _id, cardId: _cardId, ...digest }: ReviewMarkDigest): MarkDigest => digest;
-
-const reviewMarksOf = (
-  event: DeskEvent,
-  byId: ReadonlyMap<string | null, ReviewMarkDigest>,
-): ReadonlyArray<ReviewMarkDigest> | undefined => {
-  if (event.markIds === undefined) return undefined;
-  const found = event.markIds.flatMap((id) => {
-    const item = byId.get(id);
-    return item === undefined ? [] : [item];
-  });
-  return found.length === 0 ? undefined : found;
-};
-
 interface PollWindow {
   readonly since: number;
   readonly head: number;
@@ -220,15 +117,15 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   const limit = req.maxEvents ?? DEFAULT_POLL_EVENTS;
   const batch = window.matched.slice(0, limit);
   const hasMore = window.matched.length > limit;
-  const found = await lookups(handlers, batch, caller);
+  const found = await eventLookups(handlers, batch, caller);
   const events = batch.map((event) => {
     const single = event.marks === undefined ? found.marks.get(event.markId) : event.marks[0];
     return occurrenceOf(event, name, {
       ...eventData(event, boardId),
-      ...enriched("mark", single === undefined ? undefined : plainDigest(single)),
-      ...enriched("marks", event.marks ?? reviewMarksOf(event, found.marks)),
+      ...optionalDetail("mark", single === undefined ? undefined : plainDigest(single)),
+      ...optionalDetail("marks", event.marks ?? reviewMarksOf(event, found.marks)),
       ...(event.type === "review.submitted" && event.marks === undefined ? { markSource: "current" } : {}),
-      ...enriched("card", found.cards.get(event.cardId)),
+      ...optionalDetail("card", found.cards.get(event.cardId)),
     });
   });
   const cursor = hasMore ? (batch.at(-1)?.seq ?? window.since) : Math.max(window.since, window.head);

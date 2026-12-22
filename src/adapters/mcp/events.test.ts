@@ -20,7 +20,7 @@ import {
   runWorkspace,
 } from "../../../test/fakes.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
-import { EVENT_CATALOG } from "../../domain/events.ts";
+import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
 import { open, sql, withTempBoard } from "../../../test/board-store.ts";
@@ -28,7 +28,8 @@ import { eventLog } from "../kyber/events.ts";
 import { boardKey } from "../kyber/database.ts";
 import { makeEventBus } from "../events/bus.ts";
 import { outcomeOf } from "./events.ts";
-import { handleMcpLineJson, type JsonRpcResponse } from "./server.ts";
+import { handleMcpLineJson } from "./server.ts";
+import type { JsonRpcResponse } from "./json-rpc.ts";
 
 const NOW = Date.parse("2026-01-15T12:00:00.000Z");
 const SECRET = `whsec_${Buffer.alloc(32, 1).toString("base64")}`;

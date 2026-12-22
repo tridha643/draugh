@@ -2,24 +2,21 @@ import { describe, expect, it } from "vitest";
 import { cid, iid, makeMark, mid } from "../../test/fakes.ts";
 import { WEBHOOK_EVENTS, type DeskEvent } from "./api.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
+import { EVENT_CATALOG } from "./event-catalog.ts";
+import { channelNotice, escapeChannelXml, isChannelEvent, formatMarkItem } from "./channel-notice.ts";
 import {
-  EVENT_CATALOG,
-  channelNotice,
-  escapeChannelXml,
   eventData,
   eventNameOf,
   eventSummary,
-  isChannelEvent,
-  formatMarkItem,
   markDigest,
   occurrenceOf,
   routinePayloadOf,
-  splitSseChunk,
   webhookEventNamed,
   publicEventOf,
   webhookEventOf,
   type MarkDigest,
 } from "./events.ts";
+import { splitSseChunk } from "./sse-chunks.ts";
 
 const markEvent = (overrides: Partial<DeskEvent> = {}): DeskEvent => ({
   seq: 7,

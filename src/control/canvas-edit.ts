@@ -7,7 +7,7 @@ import type {
   MutateCanvasRequest,
   ShapePatch,
 } from "../domain/api.ts";
-import { agentColorOf, CanvasShape, CanvasFrame, TextStyleFields, LineStyleFields } from "../domain/board.ts";
+import { agentColorOf, CanvasShape, CanvasFrame, TextStyleFields, LineStyleFields } from "../domain/canvas-shapes.ts";
 import type { Point } from "../domain/geo.ts";
 import { freshId, shapeSeed } from "../domain/canvas.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";

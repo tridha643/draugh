@@ -7,9 +7,11 @@ import { annotateBoard } from "../../control/annotate.ts";
 import { connectCards, drawCanvas, mutateCanvas, setHumanCanvas } from "../../control/canvas.ts";
 import { deleteCard, placeCard, sendTestCard, writeCard } from "../../control/cards.ts";
 import type { SubmitFeedbackRequest } from "../../domain/api.ts";
-import { baseVersionOf, validateTreeEdgeAdditions } from "../../domain/board.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
+import { validateTreeEdgeAdditions } from "../../domain/card-edges.ts";
 import { NotFoundError } from "../../ports/errors.ts";
-import { ackMark, resolveMark, submitFeedback, updateMark } from "../../control/marks.ts";
+import { ackMark, resolveMark, updateMark } from "../../control/marks.ts";
+import { submitFeedback } from "../../control/submit-feedback.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
 import {
   agent,

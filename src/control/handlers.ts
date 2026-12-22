@@ -17,36 +17,15 @@ import { XHydrator } from "../ports/hydrator.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
-import {
-  deleteCard,
-  editCard,
-  forkCard,
-  getBoardSnapshot,
-  getCardContentAt,
-  getCardHistory,
-  getCardPng,
-  placeCard,
-  readCard,
-  readCards,
-  revertCard,
-  sendTestCard,
-  setPalette,
-  writeCard,
-} from "./cards.ts";
+import { deleteCard, editCard, forkCard, placeCard, revertCard, sendTestCard, setPalette, writeCard } from "./cards.ts";
+import { getBoardSnapshot, getCardContentAt, getCardHistory, getCardPng, readCard, readCards } from "./card-reads.ts";
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
-import {
-  ackMark,
-  createMark,
-  getCanvasShot,
-  getMarkCropPng,
-  listMarks,
-  resolveMark,
-  submitFeedback,
-  updateMark,
-  waitForFeedback,
-} from "./marks.ts";
+import { ackMark, getCanvasShot, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
+import { createMark } from "./create-mark.ts";
+import { listMarks } from "./mark-pages.ts";
+import { submitFeedback, waitForFeedback } from "./submit-feedback.ts";
 import { readTrace, syncTrace } from "./trace.ts";
 
 export type DeskPorts = BoardStore | CaptureService | XHydrator | AuthStore | EventBus;

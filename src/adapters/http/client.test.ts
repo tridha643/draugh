@@ -22,7 +22,7 @@ import {
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
-import { baseVersionOf } from "../../domain/board.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
 import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { runStdioMcp } from "../mcp/server.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";

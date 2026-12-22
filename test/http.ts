@@ -3,7 +3,8 @@ import type { AddressInfo } from "node:net";
 import { Effect, Layer } from "effect";
 import { createDeskHttpServer } from "../src/adapters/http/server.ts";
 import { makeAuthHandlers } from "../src/control/handlers.ts";
-import type { CardRecord, MarkRecord } from "../src/domain/board.ts";
+import type { CardRecord } from "../src/domain/board.ts";
+import type { MarkRecord } from "../src/domain/mark-record.ts";
 import {
   iid,
   makeFakeAuthStore,

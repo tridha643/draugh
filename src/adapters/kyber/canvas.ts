@@ -1,9 +1,11 @@
 import { Schema } from "effect";
 import type { Sql } from "postgres";
-import type { MarkTargetKind, MarkTargetRef } from "../../domain/board.ts";
+import type { MarkTargetKind, MarkTargetRef } from "../../domain/mark-record.ts";
 import type { CanvasEdit } from "../../ports/board-store.ts";
 import type { CollectionDelta, HistoryDelta } from "./records.ts";
-import { rowBatches, detachMarkTargets, lastOrdinal, textKey } from "./tables.ts";
+import { rowBatches, textKey } from "./row-values.ts";
+import { detachMarkTargets } from "./mark-rows.ts";
+import { lastOrdinal } from "./edge-rows.ts";
 
 const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 

@@ -1,6 +1,8 @@
 import { waypointBounds } from "./spline.ts";
-import { portReach, type Bounds, type Outline, type Point, type Size } from "./geo.ts";
-import type { ArrowBinding, CanvasFrame, CanvasShape, CardRecord } from "./board.ts";
+import { portReach } from "./shape-outlines.ts";
+import type { Bounds, Outline, Point, Size } from "./geo.ts";
+import type { ArrowBinding, CanvasFrame, CanvasShape } from "./canvas-shapes.ts";
+import type { CardRecord } from "./board.ts";
 import type { SnapAnchor } from "./board-values.ts";
 import { TEXT_ADVANCE } from "./text-fonts.ts";
 
@@ -11,7 +13,7 @@ type ClosedShape = RoughShape & { readonly kind: Outline };
 
 const TEXT_LEADING = 1.25;
 
-const boundsCenter = (b: Bounds): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+export const centerOfBounds = (b: Bounds): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
 const rotatePoint = (p: Point, c: Point, rad: number): Point => {
   const cos = Math.cos(rad);
@@ -100,7 +102,7 @@ const ANCHOR_DIR = {
 const portPoint = (t: SnapTarget, anchor: SnapAnchor): Point => {
   const dir = ANCHOR_DIR[anchor];
   const reach = portReach(t.outline, dir);
-  const c = boundsCenter(t.bounds);
+  const c = centerOfBounds(t.bounds);
   return rotatePoint(
     { x: c.x + (dir.x * reach * t.bounds.w) / 2, y: c.y + (dir.y * reach * t.bounds.h) / 2 },
     c,
@@ -135,7 +137,7 @@ const sceneTargets = (scene: BindingScene): TargetResolver => {
 const unrotated = (s: LineShape): LineShape => {
   const rot = s.rotation ?? 0;
   if (rot === 0) return s;
-  const c = boundsCenter(shapeBounds(s));
+  const c = centerOfBounds(shapeBounds(s));
   const a = rotatePoint({ x: s.x1, y: s.y1 }, c, rot);
   const b = rotatePoint({ x: s.x2, y: s.y2 }, c, rot);
   const curve = s.curve === undefined ? {} : { curve: rotatePoint(s.curve, c, rot) };
@@ -210,27 +212,6 @@ export const connectorWarnings = (scene: BindingScene, changed: ReadonlyArray<Ca
     }
   }
   return warnings;
-};
-
-const contains = (f: Bounds, p: Point): boolean => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h;
-
-export const enclosingFrames = (frames: ReadonlyArray<CanvasFrame>, bounds: Bounds) => {
-  const center = boundsCenter(bounds);
-  return frames.filter((frame) => contains(frame, center));
-};
-
-export const frameContents = (
-  frames: ReadonlyArray<CanvasFrame>,
-  cards: ReadonlyArray<Pick<CardRecord, "id" | "frame">>,
-  ink: ReadonlyArray<{ readonly id: string; readonly bounds: Bounds }>,
-) => {
-  const cardCenters = cards.map((c) => ({ id: c.id, center: boundsCenter(c.frame) }));
-  const shapeCenters = ink.map((s) => ({ id: s.id, center: boundsCenter(s.bounds) }));
-  return frames.map((frame) => ({
-    ...frame,
-    cardIds: cardCenters.filter((c) => contains(frame, c.center)).map((c) => c.id),
-    shapeIds: shapeCenters.filter((s) => contains(frame, s.center)).map((s) => s.id),
-  }));
 };
 
 export const shapeSeed = (id: string): number => {

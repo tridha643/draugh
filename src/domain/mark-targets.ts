@@ -1,4 +1,4 @@
-import type { MarkRecord, MarkTarget, MarkTargetKind, MarkTargetRef } from "./board.ts";
+import type { MarkRecord, MarkTarget, MarkTargetKind, MarkTargetRef } from "./mark-record.ts";
 
 interface Identified {
   readonly id: string;

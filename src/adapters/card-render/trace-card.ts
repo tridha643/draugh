@@ -1,5 +1,5 @@
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
-import { escapeHtml } from "../../domain/views.ts";
+import { escapeHtml } from "../../domain/html-escape.ts";
 
 export const TRACE_CARD_CSS = `
 .desk-trace{box-sizing:border-box;padding:14px 16px 16px;font:400 13px/1.45 var(--font-sans);color:var(--desk-ink)}
