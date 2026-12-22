@@ -8,7 +8,7 @@ import rough from "roughjs";
 import { hitTestInkShape, nudgeSelection, shapeBounds, translateShape } from "../engine/rigging";
 import { resolveBindings } from "../engine/snap";
 import type { Board, InkShape } from "../types";
-import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView, inkRotateTransform, strokePath } from "./InkLayer";
+import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView, inkRotateTransform, ROUGH_STYLE, strokePath } from "./InkLayer";
 
 function renderShape(shape: InkShape): SVGElement {
   const host = document.createElement("div");
@@ -235,6 +235,90 @@ describe("InkShapeView local-coordinate translation", () => {
       ref.current!.setPreviewShapes([{ id: "txt", seed: 1, kind: "text", x: 10, y: 20, size: 16, text: "Hi" }]);
       expect(previewPathGroup?.getAttribute("transform")).toBeNull();
       expect(previewGroup.querySelector("text")?.textContent).toBe("Hi");
+    } finally {
+      root.unmount();
+    }
+  });
+});
+
+/** A shape's rough path layers in paint order, repeats collapsed: the ROUGH_STYLE kind, `~` when dashed. */
+function layersOf(shape: InkShape): string {
+  const kinds: string[] = [];
+  for (const p of renderShape(shape).querySelectorAll("g > g > path")) {
+    const [kind] = Object.entries(ROUGH_STYLE).find(([, s]) => s.fill === p.getAttribute("fill") && s.stroke === p.getAttribute("stroke") && s.opacity === p.getAttribute("opacity")) ?? ["?"];
+    const label = p.hasAttribute("stroke-dasharray") ? `${kind}~` : kind;
+    if (kinds.at(-1) !== label) kinds.push(label);
+  }
+  return kinds.join(" ");
+}
+
+describe("rough path layers", () => {
+  it("paints fills under outlines, connector heads as fills, and falls back to a solid wash when oversized", () => {
+    let n = 0;
+    const at = (kind: string, rest: Record<string, unknown> = {}) => ({ id: `shape-${n++}`, seed: 7, kind, x1: 0, y1: 0, x2: 120, y2: 80, ...rest }) as InkShape;
+    const table = [
+      at("rect"),
+      at("rect", { strokeStyle: "smooth" }),
+      at("rect", { fillStyle: "hachure" }),
+      at("rect", { fillStyle: "fill", strokeStyle: "dashed" }),
+      at("rect", { fillStyle: "pattern" }),
+      at("rect", { fillStyle: "lined-fill", strokeStyle: "none" }),
+      at("rect", { fillStyle: "semi", strokeStyle: "sketchy" }),
+      at("rect", { fillStyle: "hachure", x2: 9000 }),
+      at("rect", { fillStyle: "cross-hatch", strokeStyle: "sketchy", x2: 9000 }),
+      at("cloud", { fillStyle: "solid", strokeStyle: "sketchy" }),
+      at("x-box", { fillStyle: "fill" }),
+      at("x-box", { fillStyle: "none" }),
+      at("line"),
+      at("line", { strokeStyle: "none" }),
+      at("arrow", { strokeStyle: "dotted" }),
+      at("arrow", { arrowheadStart: "dot", strokeStyle: "sketchy" }),
+      at("arrow", { arrowheadStart: "arrow", arrowheadEnd: "none", strokeStyle: "smooth" }),
+      at("line", { arrowheadEnd: "bar", strokeStyle: "sketchy", x2: 9000 }),
+    ].map(layersOf);
+    expect(table).toEqual([
+      "stroke",
+      "stroke",
+      "sketch stroke",
+      "fill stroke~",
+      "sketch stroke",
+      "solid sketch",
+      "semi stroke",
+      "solid stroke",
+      "solid stroke",
+      "solid stroke",
+      "fill stroke detail",
+      "stroke",
+      "stroke",
+      "",
+      "stroke~ stroke",
+      "stroke fill stroke",
+      "stroke",
+      "stroke fill",
+    ]);
+  });
+
+  it("clears the draft for text and hides pooled paths a smaller draft no longer uses", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const ref = createRef<ActiveInkOverlayHandle>();
+    const shown = () => [...host.querySelectorAll<SVGPathElement>(".layer--ink-draft > g:last-child > path")].filter((p) => p.style.display !== "none").length;
+    const stroke = host.querySelector.bind(host, ".layer--ink-draft > path");
+    try {
+      flushSync(() => root.render(createElement(ActiveInkOverlay, { ref })));
+      ref.current!.setDraft({ id: "a", seed: 3, kind: "rect", x1: 10, y1: 10, x2: 90, y2: 60, fillStyle: "hachure", strokeStyle: "sketchy" });
+      const many = shown();
+      expect(many).toBeGreaterThan(1);
+      ref.current!.setDraft({ id: "b", seed: 3, kind: "rect", x1: 10, y1: 10, x2: 90, y2: 60, strokeStyle: "smooth" });
+      expect(shown()).toBe(1);
+      ref.current!.setDraft({ id: "c", seed: 4, kind: "stroke", size: 4, color: "#f00", points: [[5, 5, 0.5], [30, 40, 0.5]] });
+      expect(shown()).toBe(0);
+      expect(stroke()?.getAttribute("d")).toBeTruthy();
+      expect(stroke()?.getAttribute("style")).toContain("#f00");
+      ref.current!.setDraft({ id: "d", seed: 1, kind: "text", x: 0, y: 0, text: "Hi", size: 20 });
+      expect(stroke()?.hasAttribute("d")).toBe(false);
+      expect(stroke()?.hasAttribute("transform")).toBe(false);
+      expect(shown()).toBe(0);
     } finally {
       root.unmount();
     }

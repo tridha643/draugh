@@ -114,3 +114,94 @@ it("exposes line ends, palette, and inline formatting in More styles", () => {
     root.unmount();
   }
 });
+
+/** Each control group in order: its aria-label (or "-") and its buttons' labels, pressed ones starred. */
+function groupsOf(host: HTMLElement): string[] {
+  return Array.from(host.querySelectorAll(".rig-tb__controls > *"), (group) => {
+    const buttons = Array.from(group.querySelectorAll("button"), (b) => `${b.getAttribute("aria-label")}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
+    return `${group.getAttribute("aria-label") ?? "-"}: ${buttons.join(", ")}`;
+  });
+}
+
+it("shows each selection's control groups in a fixed order", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const anchor = { x: 0, y: 20, w: 100, h: 60 };
+  const rect = { id: "r", seed: 1, kind: "rect" as const, x1: 0, y1: 0, x2: 50, y2: 40, fillStyle: "hachure" as const, color: "#f43f5e", groupId: "g" };
+  const label = { id: "t", seed: 2, kind: "text" as const, x: 0, y: 0, text: "Q", size: 20, color: "#f43f5e", opacity: 0.6, groupId: "g" };
+  const line = { id: "l", seed: 3, kind: "line" as const, x1: 0, y1: 0, x2: 50, y2: 40, routing: "elbow" as const };
+  const all = {
+    onStyle: vi.fn(), onAlign: vi.fn(), onDistribute: vi.fn(), onReorder: vi.fn(), onAsk: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn(),
+    onRouting: vi.fn(), onArrowStyle: vi.fn(), onEdgeLook: vi.fn(), onNoteTone: vi.fn(), onResolve: vi.fn(), onStructure: vi.fn(),
+  };
+  const render = (props: Partial<Parameters<typeof SelectionToolbar>[0]>): string[] => {
+    flushSync(() => root.render(createElement(SelectionToolbar, { anchor, cardCount: 0, shapes: [], ...props })));
+    return groupsOf(host);
+  };
+  try {
+    expect(render({ shapes: [rect, label], cardCount: 1, grouped: true, ...all })).toEqual([
+      "-: Ask about selection",
+      "Stroke style: Clean, Sketchy*, Dashed, Dotted, No outline",
+      "Font family: Excalifont font*, Sans font, Mono font, Shantell Sans Informal font, IBM Plex Serif font",
+      "Stroke color: Crimson stroke*, Cobalt stroke, Ink stroke, Soft stroke, Amber stroke",
+      "Stroke width: Thin stroke, Medium stroke*, Bold stroke",
+      "-: More styles, Fill: hachure, Opacity mixed",
+      "Align: Align left, Align center horizontally, Align right, Align top, Align center vertically, Align bottom, Distribute horizontally, Distribute vertically",
+      "Structure: Ungroup, Lock",
+      "Arrange: Send backward, Bring forward, Duplicate, Delete",
+    ]);
+    expect(render({ shapes: [line], ...all })).toEqual([
+      "-: Ask about selection",
+      "Stroke style: Clean, Sketchy*, Dashed, Dotted, Flow",
+      "Line routing: Straight, Curved, Elbow*",
+      "Stroke color: Crimson stroke, Cobalt stroke, Ink stroke*, Soft stroke, Amber stroke",
+      "Stroke width: Thin stroke, Medium stroke*, Bold stroke",
+      "-: More styles, Opacity 100%",
+      "Structure: Lock",
+      "Arrange: Send backward, Bring forward, Duplicate, Delete",
+    ]);
+    expect(render({ shapes: [rect, rect], locked: true, frame: true, ...all })).toEqual(["-: Ask about selection", "Structure: Unlock"]);
+    expect(render({ frame: true, clip: true, onStructure: all.onStructure, onDelete: all.onDelete })).toEqual([
+      "Structure: Clip frame contents*, Lock",
+      "Arrange: Delete",
+    ]);
+    expect(render({ cardCount: 2, onAlign: all.onAlign, onDistribute: all.onDistribute })).toEqual([
+      "Align: Align left, Align center horizontally, Align right, Align top, Align center vertically, Align bottom",
+    ]);
+    expect(render({ shapes: [rect], edge: { routing: "elbow" }, ...all })).toEqual([
+      "Stroke style: Clean*, Sketchy, Dashed, Dotted, Flow",
+      "Line routing: Straight, Curved, Elbow*",
+      "Stroke color: Crimson stroke, Cobalt stroke, Ink stroke*, Soft stroke, Amber stroke",
+      "Arrange: Delete",
+      "-: Ask about selection",
+      "Structure: Lock",
+    ]);
+    expect(render({ edge: {}, onEdgeLook: all.onEdgeLook })).toHaveLength(3);
+    expect(render({ note: { tone: undefined }, onNoteTone: all.onNoteTone, onResolve: all.onResolve })).toEqual([
+      "Note color: Paper note, Butter note, Rose note, Mist note, Sage note",
+      "Note: Resolve",
+    ]);
+    expect(render({ note: { tone: undefined }, onNoteTone: all.onNoteTone })).toHaveLength(1);
+    expect(render({ shapes: [rect], onDuplicate: all.onDuplicate })).toEqual(["Arrange: Duplicate"]);
+    expect(render({ onDelete: all.onDelete })).toEqual([]);
+    expect(host.querySelector(".rig-tb")).toBeNull();
+  } finally {
+    root.unmount();
+  }
+});
+
+it("re-renders only when a compared prop changes, and never between two mid-gesture frames", () => {
+  const { compare } = SelectionToolbar as unknown as { compare: (a: object, b: object) => boolean };
+  const onStyle = vi.fn();
+  const base = { anchor: { x: 1, y: 2, w: 3, h: 4 }, viewport: { w: 5, h: 6 }, cardCount: 1, shapes: [], note: { tone: "blue" as const }, onStyle };
+  expect(compare(base, { ...base, anchor: { ...base.anchor }, viewport: { ...base.viewport }, note: { ...base.note } })).toBe(true);
+  expect(compare(base, { ...base, onStyle: vi.fn(), interacting: true })).toBe(false);
+  expect(compare({ ...base, interacting: true }, { ...base, onStyle: vi.fn(), cardCount: 9, interacting: true })).toBe(true);
+  const changes: Record<string, unknown>[] = [
+    { anchor: { ...base.anchor, x: 9 } }, { anchor: { ...base.anchor, y: 9 } }, { anchor: { ...base.anchor, w: 9 } }, { anchor: { ...base.anchor, h: 9 } },
+    { viewport: { w: 9, h: 6 } }, { viewport: { w: 5, h: 9 } }, { viewport: undefined }, { note: undefined }, { note: { tone: undefined } },
+    { cardCount: 2 }, { chromePx: 1 }, { interacting: true }, { shapes: [] }, { edge: {} }, { locked: true }, { grouped: true }, { clip: false }, { frame: true },
+    ...["onStyle", "onAlign", "onDistribute", "onReorder", "onAsk", "onDuplicate", "onDelete", "onRouting", "onArrowStyle", "onEdgeLook", "onNoteTone", "onResolve", "onStructure"].map((k) => ({ [k]: vi.fn() })),
+  ];
+  for (const change of changes) expect([change, compare(base, { ...base, ...change })]).toEqual([change, false]);
+});

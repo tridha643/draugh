@@ -11,7 +11,8 @@ import { createInkPathCache, inkPathOrigin, localizeInkShape } from "../engine/i
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/rigging";
-import type { AgentPrimitive, Bounds, CanvasFrame, Frame, InkPoint, InkShape, Mark, Point } from "../types";
+import type { Outline } from "../../../src/domain/geo";
+import type { AgentPrimitive, ArrowStyle, Bounds, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -118,38 +119,53 @@ export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth 
 // coordinates adding one to the scanline can also stop advancing altogether.
 const MAX_ROUGH_DIAGONAL = 4096;
 
-function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
-  const { kind, x1, y1, x2, y2 } = shape;
-  const oversized = kind !== "line" && kind !== "arrow" &&
-    (Math.hypot(x2 - x1, y2 - y1) > MAX_ROUGH_DIAGONAL || Math.max(Math.abs(x1), Math.abs(y1)) > 2 ** 50);
-  const stroke = strokeStyleOf(shape);
-  const fill = fillStyleOf(shape);
-  const style = oversized && ["hachure", "cross-hatch", "pattern", "lined-fill"].includes(fill) ? "solid" : fill;
-  const opts = { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 };
-  const paths: RoughPath[] = [];
-  const paintStroke = (d: string, direction: "forward" | "reverse" | "closed") => {
-    if (!oversized && stroke === "sketchy") {
-      const g = roughGen();
-      for (const set of g.path(d, opts).sets) paths.push({ d: g.opsToPath(set, 2), kind: "stroke" });
-    } else if (stroke !== "none") {
-      paths.push({ d, kind: "stroke", ...pathDashes(stroke, d, strokeWidth, direction) });
-    }
-  };
-  if (kind === "line" || kind === "arrow") {
-    if (stroke === "none") return [];
-    const { shaft, head, tail } = smoothLinePaths({ ...shape, kind });
-    paintStroke(shaft, tail && !head ? "reverse" : "forward");
-    for (const d of [tail, head]) {
-      if (!d) continue;
-      if (d.endsWith("Z")) paths.push({ d, kind: "fill" });
-      else if (stroke === "sketchy") paintStroke(d, "forward");
-      else paths.push({ d, kind: "stroke" });
-    }
-    return paths;
-  }
+type RoughShape = Extract<InkShape, { x1: number }>;
+type RoughOptions = Parameters<RoughGenerator["path"]>[1];
 
-  const b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
-  const sketch = {
+const HATCH_FILLS: ReadonlySet<FillStyle> = new Set(["hachure", "cross-hatch", "pattern", "lined-fill"]);
+const PRIMITIVE_FILLS: ReadonlySet<FillStyle> = new Set(["none", "hachure", "cross-hatch", "solid"]);
+/** Fill styles painted as one wash under the outline. */
+const WASH_KINDS: Partial<Record<FillStyle, RoughPath["kind"]>> = { solid: "solid", semi: "semi", fill: "fill", "lined-fill": "solid" };
+
+/** How one shape's outlines are inked: rough.js jitter when sketchy, otherwise a plain (maybe dashed) stroke. */
+interface RoughPen {
+  readonly oversized: boolean;
+  readonly stroke: ArrowStyle;
+  readonly strokeWidth: number;
+  readonly opts: RoughOptions & { readonly seed: number };
+}
+
+function isOversized({ kind, x1, y1, x2, y2 }: RoughShape): boolean {
+  return kind !== "line" && kind !== "arrow" &&
+    (Math.hypot(x2 - x1, y2 - y1) > MAX_ROUGH_DIAGONAL || Math.max(Math.abs(x1), Math.abs(y1)) > 2 ** 50);
+}
+
+function paintOutline(paths: RoughPath[], pen: RoughPen, d: string, direction: "forward" | "reverse" | "closed"): void {
+  if (!pen.oversized && pen.stroke === "sketchy") {
+    const g = roughGen();
+    for (const set of g.path(d, pen.opts).sets) paths.push({ d: g.opsToPath(set, 2), kind: "stroke" });
+  } else if (pen.stroke !== "none") {
+    paths.push({ d, kind: "stroke", ...pathDashes(pen.stroke, d, pen.strokeWidth, direction) });
+  }
+}
+
+function connectorPaths(shape: RoughShape, kind: "line" | "arrow", pen: RoughPen): RoughPath[] {
+  if (pen.stroke === "none") return [];
+  const paths: RoughPath[] = [];
+  const { shaft, head, tail } = smoothLinePaths({ ...shape, kind });
+  paintOutline(paths, pen, shaft, tail && !head ? "reverse" : "forward");
+  for (const d of [tail, head]) {
+    if (!d) continue;
+    if (d.endsWith("Z")) paths.push({ d, kind: "fill" });
+    else if (pen.stroke === "sketchy") paintOutline(paths, pen, d, "forward");
+    else paths.push({ d, kind: "stroke" });
+  }
+  return paths;
+}
+
+/** rough.js fill options for a closed shape's fill style. */
+function sketchOptions(opts: RoughPen["opts"], style: FillStyle) {
+  return {
     ...opts,
     fill: style === "none" ? undefined : INK,
     fillStyle: style === "none" ? "hachure" : style,
@@ -157,20 +173,26 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
     hachureAngle: -41,
     fillWeight: 0.7,
   };
-  // Preserve the original roughjs primitives (and their seeded jitter) for existing boards.
-  const basic = kind === "rect" || kind === "diamond" || kind === "ellipse";
-  if (!oversized && basic && stroke === "sketchy" && ["none", "hachure", "cross-hatch", "solid"].includes(style)) {
-    const g = roughGen();
-    const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
-      : kind === "diamond" ? g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), sketch)
-      : g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, sketch);
-    return drawable.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) }));
-  }
+}
 
-  const { outline, detail } = geoPaths(kind, b);
-  if (style === "solid" || style === "semi" || style === "fill") paths.push({ d: outline, kind: style });
-  if (style === "lined-fill") paths.push({ d: outline, kind: "solid" });
-  if (style === "hachure" || style === "cross-hatch" || style === "pattern" || style === "lined-fill") {
+type BasicKind = "rect" | "diamond" | "ellipse";
+const isBasicKind = (kind: Outline): kind is BasicKind => kind === "rect" || kind === "diamond" || kind === "ellipse";
+
+/** The original rect / diamond / ellipse primitives, whose seeded jitter existing boards were drawn with. */
+function roughPrimitivePaths(kind: BasicKind, b: Bounds, sketch: RoughOptions): RoughPath[] {
+  const g = roughGen();
+  const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
+    : kind === "diamond" ? g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), sketch)
+    : g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, sketch);
+  return drawable.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) }));
+}
+
+/** Wash and hatch layers that sit under a closed outline. */
+function fillPaths(style: FillStyle, outline: string, sketch: ReturnType<typeof sketchOptions>): RoughPath[] {
+  const paths: RoughPath[] = [];
+  const wash = WASH_KINDS[style];
+  if (wash) paths.push({ d: outline, kind: wash });
+  if (HATCH_FILLS.has(style)) {
     const g = roughGen();
     const hatch = style === "pattern" || style === "lined-fill"
       ? { ...sketch, fillStyle: style === "pattern" ? "cross-hatch" : "hachure", roughness: 0, disableMultiStrokeFill: true, fillWeight: 1.2 }
@@ -179,9 +201,35 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
       paths.push({ d: g.opsToPath(set, 2), kind: "sketch" });
     }
   }
-  paintStroke(outline, "closed");
+  return paths;
+}
+
+function closedShapePaths(shape: RoughShape, kind: Outline, pen: RoughPen): RoughPath[] {
+  const { x1, y1, x2, y2 } = shape;
+  const fill = fillStyleOf(shape);
+  const style = pen.oversized && HATCH_FILLS.has(fill) ? "solid" : fill;
+  const b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+  const sketch = sketchOptions(pen.opts, style);
+  // Preserve the original roughjs primitives (and their seeded jitter) for existing boards.
+  if (isBasicKind(kind) && !pen.oversized && pen.stroke === "sketchy" && PRIMITIVE_FILLS.has(style)) return roughPrimitivePaths(kind, b, sketch);
+
+  const { outline, detail } = geoPaths(kind, b);
+  const paths = fillPaths(style, outline, sketch);
+  paintOutline(paths, pen, outline, "closed");
   if (detail) paths.push({ d: detail, kind: style === "fill" ? "detail" : "stroke" });
   return paths;
+}
+
+function computeRoughPaths(shape: RoughShape, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
+  const { kind } = shape;
+  const pen: RoughPen = {
+    oversized: isOversized(shape),
+    stroke: strokeStyleOf(shape),
+    strokeWidth,
+    opts: { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 },
+  };
+  if (kind === "line" || kind === "arrow") return connectorPaths(shape, kind, pen);
+  return closedShapePaths(shape, kind, pen);
 }
 
 function translateTransform(origin: Point): string | undefined {
@@ -420,6 +468,39 @@ function paintPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): vo
   else el.setAttribute("stroke-dashoffset", String(spec.dashOffset));
 }
 
+/** Hides pooled draft paths from `start` on, touching only the ones still shown. */
+function hidePooledPaths(pool: readonly SVGPathElement[], start: number): void {
+  for (let i = start; i < pool.length; i++) {
+    const p = pool[i];
+    if (p && p.style.display !== "none") p.style.display = "none";
+  }
+}
+
+function clearDraftStroke(strokeEl: SVGPathElement): void {
+  if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
+  strokeEl.removeAttribute("transform");
+}
+
+/** Paints a rough draft into the pooled paths under `roughEl`, growing the pool when the shape needs more. */
+function paintRoughDraft(roughEl: SVGGElement, pool: SVGPathElement[], shape: RoughShape): void {
+  setTransformAttr(roughEl, translateTransform(inkPathOrigin(shape)));
+  const paths = computeRoughPaths(localizeInkShape(shape));
+  for (let i = 0; i < paths.length; i++) {
+    const spec = paths[i];
+    if (!spec) continue;
+    let el = pool[i];
+    if (!el) {
+      el = document.createElementNS(SVG_NS, "path");
+      el.setAttribute("fill", "none");
+      el.setAttribute("stroke", INK);
+      roughEl.appendChild(el);
+      pool.push(el);
+    }
+    paintPath(el, spec, roughStrokeWidth(shape));
+  }
+  hidePooledPaths(pool, paths.length);
+}
+
 function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
   const color = shape.color && shape.color !== "currentColor" ? shape.color : "";
   slot.outer.style.display = "";
@@ -502,16 +583,12 @@ export const ActiveInkOverlay = memo(
           const strokeEl = strokeRef.current;
           const roughEl = roughRef.current;
           if (!strokeEl || !roughEl) return;
+          const pool = pathPoolRef.current;
 
           if (!shape || shape.kind === "text") {
-            if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
-            strokeEl.removeAttribute("transform");
+            clearDraftStroke(strokeEl);
             roughEl.removeAttribute("transform");
-            const pool = pathPoolRef.current;
-            for (let i = 0; i < pool.length; i++) {
-              const p = pool[i];
-              if (p && p.style.display !== "none") p.style.display = "none";
-            }
+            hidePooledPaths(pool, 0);
             return;
           }
 
@@ -520,36 +597,12 @@ export const ActiveInkOverlay = memo(
             setTransformAttr(strokeEl, translateTransform(inkPathOrigin(shape)));
             paintFreehand(strokeEl, localizeInkShape(shape));
             roughEl.removeAttribute("transform");
-            const pool = pathPoolRef.current;
-            for (let i = 0; i < pool.length; i++) {
-              const p = pool[i];
-              if (p && p.style.display !== "none") p.style.display = "none";
-            }
+            hidePooledPaths(pool, 0);
             return;
           }
 
-          if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
-          strokeEl.removeAttribute("transform");
-          setTransformAttr(roughEl, translateTransform(inkPathOrigin(shape)));
-          const paths = computeRoughPaths(localizeInkShape(shape));
-          const pool = pathPoolRef.current;
-          for (let i = 0; i < paths.length; i++) {
-            const spec = paths[i];
-            if (!spec) continue;
-            let el = pool[i];
-            if (!el) {
-              el = document.createElementNS(SVG_NS, "path");
-              el.setAttribute("fill", "none");
-              el.setAttribute("stroke", INK);
-              roughEl.appendChild(el);
-              pool.push(el);
-            }
-            paintPath(el, spec, roughStrokeWidth(shape));
-          }
-          for (let i = paths.length; i < pool.length; i++) {
-            const p = pool[i];
-            if (p && p.style.display !== "none") p.style.display = "none";
-          }
+          clearDraftStroke(strokeEl);
+          paintRoughDraft(roughEl, pool, shape);
         },
         setPreviewShapes(shapes: readonly InkShape[] | null) {
           const root = previewRef.current;

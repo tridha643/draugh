@@ -32,7 +32,7 @@ import type { CardInsertionsController } from "../hooks/useCardInsertions";
 import type { NoteActionsController } from "../hooks/useNoteActions";
 import type { SectionAnchorsController } from "../hooks/useSectionAnchors";
 import type { SelectionController } from "../hooks/useSelectionState";
-import type { Bounds, Card, Edge, Frame, InkShape, Mark, Tool } from "../types";
+import type { Bounds, Card, Edge, Frame, InkShape, Mark, Point, Tool } from "../types";
 import type { useBoardState } from "../useBoardState";
 import { CollapsibleDock, PaletteSwitcher, ViewControls } from "./CollapsibleDock";
 import { Icon, MorphIcon } from "./icons";
@@ -443,163 +443,176 @@ interface ActiveToolbarInput {
   readonly targets: TargetLookup;
 }
 
-function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
-  const {
-    board,
-    camera,
-    viewport,
-    tool,
-    rigging,
-    interacting,
-    rigActive,
-    selectedCards,
-    selectedShapes,
-    selection: sel,
-    notes,
-    frames,
-    targets,
-  } = input;
-
+/** The one floating toolbar for the current selection, by priority: rig, one note, several notes, edge, frame. */
+export function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
+  const { board, selection: sel } = input;
   const editingMark: Mark | undefined =
     sel.editingNote === null ? undefined : findNote(board.marks, sel.editingNote);
+  return (
+    (editingMark ? null : rigToolbar(input)) ??
+    noteToolbar(input, editingMark) ??
+    notesToolbar(input) ??
+    edgeToolbar(input) ??
+    frameToolbar(input)
+  );
+}
+
+/** Nothing but sticky notes is selected (no cards, no ink). */
+const onlyNotesSelected = (sel: SelectionController): boolean =>
+  sel.selection.size === 0 && sel.inkSelection.size === 0;
+
+const loneNoteKey = (sel: SelectionController): string | undefined =>
+  onlyNotesSelected(sel) && sel.selectedNotes.size === 1 ? [...sel.selectedNotes][0] : undefined;
+
+const isOneGroup = (shapes: readonly InkShape[]): boolean =>
+  !!shapes[0]?.groupId && shapes.every((s) => s.groupId === shapes[0]?.groupId);
+
+function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
+  const { board, camera, viewport, rigging, interacting, rigActive, selectedCards, selectedShapes, selection: sel } = input;
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
+  if (!rigBounds) return null;
+  const inkOnly = selectedShapes.length > 0 && !selectedCards.length;
+  return (
+    <SelectionToolbar
+      anchor={worldToScreenBox(rigBounds, camera)}
+      viewport={viewport}
+      interacting={interacting || rigActive !== null}
+      cardCount={selectedCards.length}
+      onAsk={selectedCards.length ? input.onAsk : undefined}
+      chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
+      shapes={selectedShapes}
+      onStructure={inkOnly ? sel.onStructure : undefined}
+      locked={selectedShapes.some((s) => locked(board.frames, s))}
+      grouped={isOneGroup(selectedShapes)}
+      onStyle={sel.onStyle}
+      onAlign={sel.onAlign}
+      onDistribute={sel.onDistribute}
+      onReorder={sel.onReorder}
+      onDuplicate={sel.duplicateSelection}
+      onDelete={sel.deleteSelection}
+      onRouting={sel.onRouting}
+      onArrowStyle={sel.onArrowStyle}
+    />
+  );
+}
 
-  if (rigBounds && !editingMark) {
-    return (
-      <SelectionToolbar
-        anchor={worldToScreenBox(rigBounds, camera)}
-        viewport={viewport}
-        interacting={interacting || rigActive !== null}
-        cardCount={selectedCards.length}
-        onAsk={selectedCards.length ? input.onAsk : undefined}
-        chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
-        shapes={selectedShapes}
-        onStructure={selectedShapes.length > 0 && !selectedCards.length ? sel.onStructure : undefined}
-        locked={selectedShapes.some((s) => locked(board.frames, s))}
-        grouped={!!selectedShapes[0]?.groupId && selectedShapes.every((s) => s.groupId === selectedShapes[0]?.groupId)}
-        onStyle={sel.onStyle}
-        onAlign={sel.onAlign}
-        onDistribute={sel.onDistribute}
-        onReorder={sel.onReorder}
-        onDuplicate={sel.duplicateSelection}
-        onDelete={sel.deleteSelection}
-        onRouting={sel.onRouting}
-        onArrowStyle={sel.onArrowStyle}
-      />
-    );
-  }
-
-  const loneNote =
-    sel.selection.size === 0 && sel.inkSelection.size === 0 && sel.selectedNotes.size === 1
-      ? [...sel.selectedNotes][0]
-      : undefined;
+/**
+ * The open note a one-note toolbar targets: the note being edited, else a lone selected note under the select tool.
+ * Resolve and Delete act on the selection, so they show only when the edited note is also the selected one.
+ */
+function pickNote(input: ActiveToolbarInput, editingMark: Mark | undefined): { readonly note: Mark; readonly at: Point; readonly actions: boolean } | null {
+  const { board, tool, selection: sel, targets } = input;
+  const loneNote = loneNoteKey(sel);
   const noteCandidate =
     editingMark ??
     (tool === "select" && loneNote !== undefined ? findNote(board.marks, loneNote) : undefined);
-  const noteSel =
-    noteCandidate?.note && noteCandidate.status !== "resolved" ? noteCandidate : undefined;
-  const noteAt = noteSel ? notePosition(noteSel, targets) : null;
-  if (noteSel && noteAt) {
-    const noteActions = editingMark === undefined || loneNote === sel.editingNote;
-    return (
-      <SelectionToolbar
-        anchor={worldToScreenBox({ ...noteAt, ...noteSizeOf(noteSel.note) }, camera)}
-        viewport={viewport}
-        interacting={interacting}
-        cardCount={0}
-        shapes={NO_SHAPES}
-        note={{ tone: noteSel.note?.tone ?? "default" }}
-        onNoteTone={notes.onNoteTonePick}
-        onResolve={noteActions ? notes.onResolveSelectedNote : undefined}
-        onDelete={noteActions ? sel.deleteSelection : undefined}
-      />
-    );
-  }
+  if (!noteCandidate?.note || noteCandidate.status === "resolved") return null;
+  const at = notePosition(noteCandidate, targets);
+  if (!at) return null;
+  return { note: noteCandidate, at, actions: editingMark === undefined || loneNote === sel.editingNote };
+}
 
-  const notesOnly =
-    tool === "select" &&
-    sel.selection.size === 0 &&
-    sel.inkSelection.size === 0 &&
-    sel.selectedNotes.size > 1;
-  if (notesOnly) {
-    const notesBounds = unionBounds(
-      openNoteBoxes(board.marks, targets).flatMap((note) =>
-        sel.selectedNotes.has(note.key) ? [note.box] : [],
-      ),
-    );
-    if (notesBounds) {
-      return (
-        <SelectionToolbar
-          anchor={worldToScreenBox(notesBounds, camera)}
-          viewport={viewport}
-          interacting={interacting}
-          cardCount={0}
-          shapes={NO_SHAPES}
-          note={{ tone: sharedNoteTone(board.marks, sel.selectedNotes) }}
-          onNoteTone={notes.onNoteTonePick}
-          onDelete={sel.deleteSelection}
-        />
-      );
-    }
-  }
+function noteToolbar(input: ActiveToolbarInput, editingMark: Mark | undefined): ReactElement | null {
+  const picked = pickNote(input, editingMark);
+  if (!picked) return null;
+  const { note: noteSel, at: noteAt, actions: noteActions } = picked;
+  const { camera, viewport, interacting, selection: sel, notes } = input;
+  return (
+    <SelectionToolbar
+      anchor={worldToScreenBox({ ...noteAt, ...noteSizeOf(noteSel.note) }, camera)}
+      viewport={viewport}
+      interacting={interacting}
+      cardCount={0}
+      shapes={NO_SHAPES}
+      note={{ tone: noteSel.note?.tone ?? "default" }}
+      onNoteTone={notes.onNoteTonePick}
+      onResolve={noteActions ? notes.onResolveSelectedNote : undefined}
+      onDelete={noteActions ? sel.deleteSelection : undefined}
+    />
+  );
+}
 
+function notesToolbar(input: ActiveToolbarInput): ReactElement | null {
+  const { board, camera, viewport, tool, interacting, selection: sel, notes, targets } = input;
+  if (tool !== "select" || !onlyNotesSelected(sel) || sel.selectedNotes.size <= 1) return null;
+  const notesBounds = unionBounds(
+    openNoteBoxes(board.marks, targets).flatMap((note) =>
+      sel.selectedNotes.has(note.key) ? [note.box] : [],
+    ),
+  );
+  if (!notesBounds) return null;
+  return (
+    <SelectionToolbar
+      anchor={worldToScreenBox(notesBounds, camera)}
+      viewport={viewport}
+      interacting={interacting}
+      cardCount={0}
+      shapes={NO_SHAPES}
+      note={{ tone: sharedNoteTone(board.marks, sel.selectedNotes) }}
+      onNoteTone={notes.onNoteTonePick}
+      onDelete={sel.deleteSelection}
+    />
+  );
+}
+
+function edgeToolbar(input: ActiveToolbarInput): ReactElement | null {
+  const { board, camera, viewport, tool, interacting, selection: sel, frames } = input;
   const edgeSel: Edge | undefined =
     sel.selectedEdge === null
       ? undefined
       : board.edges.find((edge) => edge.id === sel.selectedEdge);
   const edgeFrom = edgeSel && frames.get(edgeSel.from);
   const edgeTo = edgeSel && frames.get(edgeSel.to);
-  if (tool === "select" && edgeSel && edgeFrom && edgeTo) {
-    const mid = edgeGeometry(edgeFrom, edgeTo, edgeSel).mid;
-    const edgeAnchor: Bounds = {
-      x: mid.x * camera.z + camera.x - EDGE_TOOLBAR_GAP_PX,
-      y: mid.y * camera.z + camera.y - EDGE_TOOLBAR_GAP_PX,
-      w: EDGE_TOOLBAR_GAP_PX * 2,
-      h: EDGE_TOOLBAR_GAP_PX * 2,
-    };
-    return (
-      <SelectionToolbar
-        anchor={edgeAnchor}
-        viewport={viewport}
-        interacting={interacting}
-        cardCount={0}
-        shapes={NO_SHAPES}
-        edge={edgeSel}
-        onEdgeLook={sel.onEdgeLook}
-        onDelete={sel.deleteSelection}
-      />
-    );
-  }
+  if (tool !== "select" || !edgeSel || !edgeFrom || !edgeTo) return null;
+  const mid = edgeGeometry(edgeFrom, edgeTo, edgeSel).mid;
+  const edgeAnchor: Bounds = {
+    x: mid.x * camera.z + camera.x - EDGE_TOOLBAR_GAP_PX,
+    y: mid.y * camera.z + camera.y - EDGE_TOOLBAR_GAP_PX,
+    w: EDGE_TOOLBAR_GAP_PX * 2,
+    h: EDGE_TOOLBAR_GAP_PX * 2,
+  };
+  return (
+    <SelectionToolbar
+      anchor={edgeAnchor}
+      viewport={viewport}
+      interacting={interacting}
+      cardCount={0}
+      shapes={NO_SHAPES}
+      edge={edgeSel}
+      onEdgeLook={sel.onEdgeLook}
+      onDelete={sel.deleteSelection}
+    />
+  );
+}
 
+function frameToolbar(input: ActiveToolbarInput): ReactElement | null {
+  const { board, camera, viewport, tool, interacting, selection: sel } = input;
   const frameSel =
     tool === "select" && sel.selectedFrame !== null
       ? board.frames.find((frame) => frame.id === sel.selectedFrame)
       : undefined;
-  if (frameSel) {
-    return (
-      <SelectionToolbar
-        anchor={worldToScreenBox(
-          {
-            x: frameSel.x,
-            y: frameSel.y - FRAME_LABEL_H,
-            w: frameSel.w,
-            h: frameSel.h + FRAME_LABEL_H,
-          },
-          camera,
-        )}
-        viewport={viewport}
-        interacting={interacting}
-        cardCount={0}
-        shapes={NO_SHAPES}
-        frame
-        onAsk={input.onAsk}
-        onStructure={sel.onStructure}
-        locked={locked(board.frames, frameSel)}
-        clip={frameSel.clip !== false}
-        onDelete={sel.deleteSelection}
-      />
-    );
-  }
-
-  return null;
+  if (!frameSel) return null;
+  return (
+    <SelectionToolbar
+      anchor={worldToScreenBox(
+        {
+          x: frameSel.x,
+          y: frameSel.y - FRAME_LABEL_H,
+          w: frameSel.w,
+          h: frameSel.h + FRAME_LABEL_H,
+        },
+        camera,
+      )}
+      viewport={viewport}
+      interacting={interacting}
+      cardCount={0}
+      shapes={NO_SHAPES}
+      frame
+      onAsk={input.onAsk}
+      onStructure={sel.onStructure}
+      locked={locked(board.frames, frameSel)}
+      clip={frameSel.clip !== false}
+      onDelete={sel.deleteSelection}
+    />
+  );
 }
