@@ -233,7 +233,7 @@
     },
     "src/engine/interaction.ts": {
       "complexity_moderate": {
-        "count": 5
+        "count": 4
       },
       "crap_moderate": {
         "count": 3
@@ -360,7 +360,7 @@
     },
     "src/engine/wireDecode.ts": {
       "complexity_moderate": {
-        "count": 5
+        "count": 4
       },
       "crap_moderate": {
         "count": 2
@@ -907,11 +907,6 @@
         "count": 1
       }
     },
-    "src/engine/interaction.ts\u0000rebaseVersioned": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/interaction.ts\u0000visibleSegment": {
       "complexity_moderate": {
         "count": 1
@@ -1193,11 +1188,6 @@
     },
     "src/engine/wireDecode.ts\u0000toNote": {
       "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toXPost": {
-      "complexity_moderate": {
         "count": 1
       }
     },

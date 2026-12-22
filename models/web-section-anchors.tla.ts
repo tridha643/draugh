@@ -7,7 +7,7 @@
  *
  * Left out: scrolling, reflow, other cards, and the canvas save, which sends whatever the Board holds.
  */
-import { commit, createHistory, undo, type History } from "../web/src/engine/interaction.ts";
+import { commit, createHistory, type History, undo } from "../web/src/engine/boardHistory.ts";
 
 type Spot = 0 | 1 | 2;
 

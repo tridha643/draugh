@@ -8,7 +8,6 @@ import {
   useState,
   type Dispatch,
   type MutableRefObject,
-  type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type RefObject,
   type SetStateAction,
@@ -17,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
 import { findTrustedSourceFrame, isTrustedBridgeEvent, parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
-import { cardSandboxOrigin, isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import { cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type CardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke, type DiveKeyAction } from "../engine/diveInk";
 import { withPalette } from "../engine/fallbackBoard";
@@ -33,14 +32,15 @@ import type { Bounds, Card, ImageContent, InkPoint, InkShape, Palette, Point, Se
 import { borrowLiveFrame, canBorrowLiveFrame, currentCardScrollTop, resolveCardAnchor, restorePropsPreview } from "../primitives/ArtifactCard";
 import { cardImageWorldBox, isOpenableImage, useImageContent } from "../primitives/ImageCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
-import { InkShapeView, strokePath } from "../primitives/InkLayer";
+import { InkShapeView } from "../primitives/InkLayer";
 import { ShareMenu } from "./CardMenus";
 import { CardPickerMenu } from "./CardNavigator";
+import { PEN_SIZE, PenSurface, useRedPen, useVisitStrokes, type PenState } from "./DeepDivePen";
+import { CompareBar, CompareLayers, RevisionControls, useCompareSplit, useRevisionView, type CompareSplit, type RevisionView } from "./DeepDiveRevisions";
 import { Icon, IconButton } from "./icons";
 import { useDeferredClose } from "./motion";
 
 type ViewportMode = "desktop" | "mobile";
-const PEN_SIZE = 5;
 const FOCUSABLE = "button:not([disabled]), input[type=range], a[href], video[controls]";
 /** How far ArrowUp / ArrowDown scroll the artifact. */
 const KEY_SCROLL_PX = 80;
@@ -106,22 +106,6 @@ interface DeepDiveModalProps {
   readonly onNotify: (text: string) => void;
   /** A revert landed; our own write is not echoed over SSE, so the board must refetch. */
   readonly onReverted: () => void;
-}
-
-/** Revisions oldest → newest (`v1 … vN`), keyed by `card.id:card.rev` so switching cards never flashes stale pills. */
-function useRevisions(client: DeskClient, card: Card): Revision[] {
-  const key = `${card.id}:${card.rev}`;
-  const [state, setState] = useState<{ key: string; revs: Revision[] }>({ key: "", revs: [] });
-  useEffect(() => {
-    let alive = true;
-    void client.cardHistory(card).then((revs) => {
-      if (alive) setState({ key, revs });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [client, card.id, card.rev, key]);
-  return state.key === key ? state.revs : [];
 }
 
 /** Full-stage X reader: byline, full text, media, quote, and the whole X Article as formatted Markdown. */
@@ -316,71 +300,6 @@ function Stage({
   );
 }
 
-/** The live stroke under the pen: drawn straight into one `<path>`, handed to `onStroke` on release. */
-function useRedPen(active: boolean, onStroke: (points: InkPoint[]) => void) {
-  const draftPathRef = useRef<SVGPathElement>(null);
-  const draftPointsRef = useRef<InkPoint[] | null>(null);
-  const rafRef = useRef<number | null>(null);
-
-  const flushDraft = () => {
-    rafRef.current = null;
-    const el = draftPathRef.current;
-    const pts = draftPointsRef.current;
-    if (!el) return;
-    if (!pts || pts.length === 0) {
-      el.removeAttribute("d");
-      return;
-    }
-    const d = strokePath(pts, PEN_SIZE);
-    if (d) el.setAttribute("d", d);
-  };
-
-  useEffect(
-    () => () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    },
-    [],
-  );
-
-  const local = (e: ReactPointerEvent<SVGSVGElement>): InkPoint => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top, e.pressure || 0.5];
-  };
-
-  const end = (): InkPoint[] | null => {
-    const pts = draftPointsRef.current;
-    draftPointsRef.current = null;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    draftPathRef.current?.removeAttribute("d");
-    return pts;
-  };
-
-  const handlers = active
-    ? {
-        onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          draftPointsRef.current = [local(e)];
-          flushDraft();
-        },
-        onPointerMove: (e: ReactPointerEvent<SVGSVGElement>) => {
-          const pts = draftPointsRef.current;
-          if (!pts) return;
-          pts.push(local(e));
-          if (rafRef.current === null) rafRef.current = requestAnimationFrame(flushDraft);
-        },
-        onPointerUp: () => {
-          const pts = end();
-          if (pts && pts.length > 1) onStroke(pts);
-        },
-        onPointerCancel: () => void end(),
-      }
-    : {};
-  return { draftPathRef, handlers };
-}
-
 type DiveKind = "x-post" | "image" | "frame";
 const diveKindOf = (card: Card): DiveKind => (card.kind === "x-post" ? "x-post" : card.kind === "image" ? "image" : "frame");
 const URL_NOUN = { "x-post": "post", image: "image", frame: "artifact" } as const satisfies Record<DiveKind, string>;
@@ -390,121 +309,6 @@ function shareUrlOf(card: Card, kind: DiveKind, image: ImageContent | undefined,
   const xUrl = kind === "x-post" ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
   const imageUrl = kind === "image" && image && isOpenableImage(image.url) ? image.url : undefined;
   return xUrl ?? imageUrl ?? sandboxUrl(card, palette, revSha);
-}
-
-interface ComparePair {
-  readonly baseline: Revision;
-  readonly latest: Revision;
-}
-
-/** The earlier revision and the latest, when both are commits the sandbox can render side by side. */
-function comparePair(revisions: readonly Revision[], current: number, comparable: boolean): ComparePair | null {
-  const latestIndex = revisions.length - 1;
-  const baseline = revisions[current === latestIndex ? current - 1 : current];
-  const latest = revisions[latestIndex];
-  return comparable && baseline && latest && isCommitSha(baseline.sha) && isCommitSha(latest.sha) ? { baseline, latest } : null;
-}
-
-function revisionView(revisions: readonly Revision[], revIndex: number | null, comparable: boolean, compareOn: boolean) {
-  const latestIndex = revisions.length - 1;
-  const current = revIndex ?? latestIndex;
-  const pair = comparePair(revisions, current, comparable);
-  const compare = compareOn ? pair : null;
-  return {
-    latestIndex,
-    current,
-    canCompare: pair !== null,
-    /** The pair on screen while comparing, else null. */
-    compare,
-    rev: compare ? compare.latest : revisions[current],
-    viewingOlder: revisions.length > 0 && current !== latestIndex,
-    /** The Stage shows the latest revision, so it may borrow the board's live iframe. */
-    stageLatest: !compare && (revIndex === null || (revisions.length > 0 && current === latestIndex)),
-  };
-}
-
-/** Which revision Deep Dive shows, and whether it compares an earlier one with the latest. */
-function useRevisionView(client: DeskClient, card: Card, comparable: boolean) {
-  const revisions = useRevisions(client, card);
-  // Keyed by card and `rev`, so a revert (a new revision) or another card lands back on the latest.
-  const [revPick, setRevPick] = useState<{ readonly key: string; readonly index: number } | null>(null);
-  const revKey = `${card.id}:${card.rev}`;
-  const revIndex = revPick?.key === revKey ? revPick.index : null;
-  const [compareKey, setCompareKey] = useState<string | null>(null);
-  const revsRef = useRef<HTMLElement>(null);
-  const view = revisionView(revisions, revIndex, comparable, compareKey === revKey);
-  const { current, latestIndex } = view;
-
-  // The picked revision stays in view however long the strip is.
-  useLayoutEffect(() => {
-    const strip = revsRef.current;
-    const pill = strip?.querySelector<HTMLElement>("[data-active]");
-    if (!strip || !pill) return;
-    const pad = 12;
-    if (pill.offsetLeft - pad < strip.scrollLeft) strip.scrollLeft = pill.offsetLeft - pad;
-    else if (pill.offsetLeft + pill.offsetWidth + pad > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = pill.offsetLeft + pill.offsetWidth + pad - strip.clientWidth;
-  }, [current, revisions.length]);
-
-  return {
-    ...view,
-    revisions,
-    revsRef,
-    pick: (i: number): void => {
-      if (i === latestIndex) setCompareKey(null);
-      setRevPick({ key: revKey, index: i });
-    },
-    toggleCompare: (): void => setCompareKey(view.compare ? null : revKey),
-    reset: (): void => {
-      setRevPick(null);
-      setCompareKey(null);
-    },
-  };
-}
-type RevisionView = ReturnType<typeof useRevisionView>;
-
-/** Changes (difference blend) or Split; dragging the split moves the baseline's clip and divider without a render. */
-function useCompareSplit() {
-  const [difference, setDifference] = useState(true);
-  const split = useRef(50);
-  const earlierRef = useRef<HTMLIFrameElement>(null);
-  const dividerRef = useRef<HTMLDivElement>(null);
-  const moveSplit = (value: number) => {
-    split.current = value;
-    if (earlierRef.current) earlierRef.current.style.clipPath = `inset(0 ${100 - value}% 0 0)`;
-    if (dividerRef.current) dividerRef.current.style.transform = `translateX(${value}%)`;
-  };
-  return { difference, setDifference, split, earlierRef, dividerRef, moveSplit };
-}
-type CompareSplit = ReturnType<typeof useCompareSplit>;
-
-/** Strokes drawn on this card during this visit and still on the board: what Undo takes back and the mark carries. */
-function useVisitStrokes(cardId: string, onMark: DeepDiveModalProps["onMark"], onUndoStroke: DeepDiveModalProps["onUndoStroke"]) {
-  const sessionRef = useRef<string[]>([]);
-  const [undoable, setUndoable] = useState(0);
-  const onMarkRef = useRef(onMark);
-  onMarkRef.current = onMark;
-  // Leaving the card by any road (another card, Close, Escape, the card being deleted) sends this visit's strokes once.
-  useEffect(() => {
-    const drawn: string[] = [];
-    sessionRef.current = drawn;
-    setUndoable(0);
-    return () => {
-      if (drawn.length > 0) onMarkRef.current(cardId, drawn);
-    };
-  }, [cardId]);
-
-  const add = (id: string): void => {
-    sessionRef.current.push(id);
-    setUndoable(sessionRef.current.length);
-  };
-  const undo = (): boolean => {
-    const id = sessionRef.current.pop();
-    if (id === undefined) return false;
-    setUndoable(sessionRef.current.length);
-    onUndoStroke(id);
-    return true;
-  };
-  return { undoable, add, undo };
 }
 
 type ImageLayout = { readonly from: Bounds; readonly to: Bounds };
@@ -690,88 +494,6 @@ function DiveTitle({
   );
 }
 
-function RevisionStrip({ view }: { readonly view: RevisionView }): ReactElement {
-  const { revisions, revsRef, compare, current, pick } = view;
-  return (
-    <nav
-      ref={revsRef}
-      className="dive-revs"
-      aria-label="Revisions"
-      onWheel={(e) => {
-        // A plain mouse wheel walks the strip sideways; a trackpad's own sideways swipe is left alone.
-        if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
-      }}
-    >
-      {revisions.map((r, i) => {
-        const active = compare ? r === compare.baseline : i === current;
-        return (
-          <button
-            key={r.sha}
-            type="button"
-            className="rev-pill"
-            data-active={active || undefined}
-            title={r.at ? `${r.label} · ${r.at}` : r.label}
-            aria-pressed={active}
-            onClick={() => pick(i)}
-          >
-            {r.label}
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-/** The revision an online viewer may revert to: an older commit of a live artifact, never while comparing. */
-function revertTarget(view: RevisionView, isFrame: boolean, online: boolean): Revision | null {
-  const { compare, viewingOlder, rev } = view;
-  return !compare && isFrame && viewingOlder && rev !== undefined && online && isCommitSha(rev.sha) ? rev : null;
-}
-
-/** The revision strip, the Compare toggle, and Revert to this version. */
-function RevisionControls({
-  view,
-  isFrame,
-  online,
-  reverting,
-  onRevert,
-}: {
-  readonly view: RevisionView;
-  readonly isFrame: boolean;
-  readonly online: boolean;
-  readonly reverting: boolean;
-  readonly onRevert: (target: Revision) => void;
-}): ReactElement {
-  const comparing = view.compare !== null;
-  const target = revertTarget(view, isFrame, online);
-  return (
-    <>
-      {isFrame && view.revisions.length > 0 && <RevisionStrip view={view} />}
-      {view.canCompare && (
-        <button type="button" className="dive-revert dive-toggle" aria-pressed={comparing}
-          title="Compare an earlier version with the latest" onClick={view.toggleCompare}>
-          <Icon name={comparing ? "check" : "compare"} size={15} />{comparing ? "Done" : "Compare"}
-        </button>
-      )}
-      {target && (
-        <button type="button" className="dive-revert" disabled={reverting} onClick={() => onRevert(target)}>
-          Revert to this version
-        </button>
-      )}
-    </>
-  );
-}
-
-type RedPen = ReturnType<typeof useRedPen>;
-
-/** The red pen for a viewer who may draw: whether it is on, the live stroke, and Undo for this visit. */
-interface PenState extends RedPen {
-  readonly on: boolean;
-  readonly undoable: number;
-  readonly onToggle: () => void;
-  readonly onUndo: () => void;
-}
-
 /** Viewport switch (live artifacts), the red pen and its undo, Share, and Close. */
 function DiveTools({
   kind,
@@ -814,45 +536,6 @@ function DiveTools({
   );
 }
 
-function CompareBar({ pair, split }: { readonly pair: ComparePair; readonly split: CompareSplit }): ReactElement {
-  const { difference, setDifference } = split;
-  return (
-    <div className="dive-compare">
-      <div role="group" aria-label="Comparison mode">
-        <button type="button" aria-pressed={difference} onClick={() => setDifference(true)}>Changes</button>
-        <button type="button" aria-pressed={!difference} onClick={() => setDifference(false)}>Split</button>
-      </div>
-      <div className="dive-compare__pair">
-        <span>{pair.baseline.label}</span>
-        {difference ? <span>Unchanged areas are black</span> :
-          <input type="range" aria-label="Revision split" defaultValue={split.split.current} onChange={(event) => split.moveSplit(event.target.valueAsNumber)} />}
-        <span>{pair.latest.label}</span>
-      </div>
-    </div>
-  );
-}
-
-/** The earlier revision laid over the live one: difference-blended, or clipped at the split with a divider. */
-function CompareLayers({ card, palette, baseline, split }: { readonly card: Card; readonly palette: Palette; readonly baseline: Revision; readonly split: CompareSplit }): ReactElement {
-  const { difference, earlierRef, dividerRef } = split;
-  return (
-    <>
-      <iframe
-        key={baseline.sha}
-        ref={earlierRef}
-        className="dive-baseline"
-        title={`Earlier revision ${baseline.label}`}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        tabIndex={-1}
-        src={sandboxUrl(card, palette, baseline.sha)}
-        style={difference ? { mixBlendMode: "difference" } : { clipPath: `inset(0 ${100 - split.split.current}% 0 0)` }}
-      />
-      {!difference && <div ref={dividerRef} className="dive-divider" style={{ transform: `translateX(${split.split.current}%)` }} />}
-    </>
-  );
-}
-
 /** Board ink pinned to the artifact's DOM sections, and ink drawn on the picture mapped back into Deep Dive. */
 function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; readonly imageLayout: ImageLayout | null }): ReactElement {
   const { resolvedDiveInk, imageInk } = ink;
@@ -875,15 +558,6 @@ function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; re
         </svg>
       )}
     </>
-  );
-}
-
-function PenSurface({ pen }: { readonly pen: PenState | null }): ReactElement | null {
-  if (!pen) return null;
-  return (
-    <svg className="dive-ink" data-pen={pen.on || undefined} aria-hidden={!pen.on} {...pen.handlers}>
-      <path ref={pen.draftPathRef} />
-    </svg>
   );
 }
 

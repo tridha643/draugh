@@ -15,7 +15,8 @@ import { isObj, type Loose } from "./loose";
 import { boundsCenter, rotatedShapeBounds, rotatePoint, shapeBounds, translateShape } from "./rigging";
 import { isLineInk, lineEnd, snapTargets } from "./snap";
 import { TLDRAW_COLORS } from "./tldrawColors";
-import { isFiniteNumber, optionalString, readString, toArray, toInkShape } from "./wireDecode";
+import { isFiniteNumber, optionalString, readString, toArray } from "./wireFields";
+import { toInkShape } from "./wireDecode";
 
 const origin = { x: 0, y: 0 };
 const list = (v: unknown): Loose[] => toArray(v).filter(isObj);

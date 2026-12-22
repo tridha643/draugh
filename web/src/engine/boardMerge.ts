@@ -1,12 +1,12 @@
 import { sameCanvasFrame, sameCard, sameEdge, sameFrame, sameImage, sameInkShape, sameList, sameMark, samePrimitive, sameXPost } from "./boardEquality";
 import { isObj, type Loose } from "./loose";
+import { readString } from "./wireFields";
 import {
   CARD_EVENTS,
   edgeWire,
   FRAME_EVENTS,
   MARK_EVENTS,
   markShapes,
-  readString,
   toCanvasFrame,
   toCard,
   toInkShape,

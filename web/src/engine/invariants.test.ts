@@ -17,15 +17,15 @@ import {
   commitVersioned,
   createHistory,
   createVersionedHistory,
-  moveCards,
+  type History,
   rebase,
   rebaseVersioned,
   redo,
   replacePresent,
   stepVersioned,
   undo,
-  type History,
-} from "./interaction";
+} from "./boardHistory";
+import { moveCards } from "./interaction";
 import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
 import { resolveBindings, resolveBindingsFrom } from "./snap";
 

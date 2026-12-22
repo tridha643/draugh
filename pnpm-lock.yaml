@@ -212,6 +212,9 @@ importers:
       fallow-type-aware:
         specifier: 3.59.1
         version: 3.59.1
+      fta-cli:
+        specifier: 3.2.0
+        version: 3.2.0
       oxfmt:
         specifier: 0.77.0
         version: 0.77.0
@@ -1294,6 +1297,10 @@ packages:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
+
+  fta-cli@3.2.0:
+    resolution: {integrity: sha512-pk0UKW0bwGvUZsRubEdCJbfosbXNjgj5hyn0R7M60Y3UXuaNGi4rM9jUpUrjMykaQJIIi8NV0FH73cH052ek1Q==}
+    hasBin: true
 
   hast-util-to-html@9.0.5:
     resolution: {integrity: sha512-OguPdidb+fbHQSU4Q4ZiLKnzWo8Wwsf5bZfbvu7//a9oTYoqD/fWpe96NuHkoS9h0ccGOTe0C4NGXdtS0iObOw==}
@@ -2507,6 +2514,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  fta-cli@3.2.0: {}
 
   hast-util-to-html@9.0.5:
     dependencies:

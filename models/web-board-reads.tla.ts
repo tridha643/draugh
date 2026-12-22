@@ -8,7 +8,7 @@
  *
  * Left out: the merge of other fields, failed requests, notes, canvas saves, and drags (see the other `web-*` models).
  */
-import { commit, createHistory, rebase, undo, type History } from "../web/src/engine/interaction.ts";
+import { commit, createHistory, type History, rebase, undo } from "../web/src/engine/boardHistory.ts";
 
 type Position = 0 | 100 | null;
 type BoardEvent = { seq: number; type: "changed" | "deleted" };

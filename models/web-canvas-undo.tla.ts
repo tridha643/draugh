@@ -3,7 +3,7 @@
  * Model each id as absent, original or revised. Replay the real history operations and check every position
  * against a local-only history. Remote edits of a shared id must win even across undo and redo.
  */
-import { commit, createHistory, rebase, redo, undo } from "../web/src/engine/interaction.ts";
+import { commit, createHistory, rebase, redo, undo } from "../web/src/engine/boardHistory.ts";
 
 type Canvas = { mine: number; theirs: number; shared: number };
 let history = createHistory<Canvas>({ mine: 0, theirs: 0, shared: 1 });

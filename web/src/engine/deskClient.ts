@@ -17,15 +17,12 @@ import { updateProps, type CardProps, type PropValues } from "./cardProps";
 import { isObj } from "./loose";
 import { noteSizeWire, noteWire } from "./notes";
 import { toTraceSteps, type TraceStep } from "./trace";
+import { optionalString, readNumber, readString, toArray } from "./wireFields";
 import {
   edgeWire,
   normalizeBoard,
-  optionalString,
   parseStreamMessage,
-  readNumber,
-  readString,
   STREAM_EVENT_TYPES,
-  toArray,
   toMark,
   type DeskEvent,
 } from "./wireDecode";

@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: node models/react/check.mjs
-      - name: Typecheck, lint, format, fallow, and whitespace
+      - name: Typecheck, lint, format, fallow, FTA, and whitespace
         shell: bash
         run: |
           pnpm typecheck &
@@ -46,8 +46,10 @@ jobs:
           p4=$!
           git diff HEAD --check &
           p5=$!
+          pnpm fta &
+          p6=$!
           rc=0
-          for p in $p1 $p2 $p3 $p4 $p5; do
+          for p in $p1 $p2 $p3 $p4 $p5 $p6; do
             wait "$p" || rc=1
           done
           exit "$rc"
