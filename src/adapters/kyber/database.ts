@@ -7,7 +7,8 @@ import { InternalError } from "../../ports/errors.ts";
 import { decodeBoardFile, decodeRetries, KEYFRAME_INTERVAL } from "./records.ts";
 import { writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
 
-export const query = <A>(fn: () => Promise<A>) =>
+/** Runs a database promise as an Effect; any rejection becomes an `InternalError`. */
+export const runDatabaseCall = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({
     try: fn,
     catch: (cause) => new InternalError({ message: "Board database operation failed", cause }),

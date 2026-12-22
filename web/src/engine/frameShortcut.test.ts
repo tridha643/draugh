@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import type { Board, CanvasFrame, InkShape } from "../types";
 import { moveToFrame, shortcutFrames } from "./frameShortcut";
-import { commit, createHistory, redo, undo } from "./boardHistory";
-import { encloses } from "./structure";
+import { commitHistory, createHistory, redoHistory, undoHistory } from "./boardHistory";
+import { boundsEnclose } from "./structure";
 
 const target: CanvasFrame = { id: "f", name: "Archive", x: 8000, y: -2000, w: 500, h: 300 };
 const box: InkShape = { id: "box", seed: 1, kind: "rect", x1: 150, y1: 0, x2: 200, y2: 50 };
@@ -31,7 +31,7 @@ const drop = (base: Board, cards: string[], shapes: string[]) =>
 it("moves a mixed selection by one offset with its card ink and bound arrow in one undo step", () => {
   const moved = drop(board, ["a"], ["box", "link"]);
   const card = moved.cards[0]!.frame;
-  expect(encloses(target, card)).toBe(true);
+  expect(boundsEnclose(target, card)).toBe(true);
   expect(moved.ink[0]).toMatchObject({ parentId: "f", x1: card.x + 150, y1: card.y });
   expect(moved.ink[1]).toMatchObject({
     ...arrow,
@@ -42,9 +42,9 @@ it("moves a mixed selection by one offset with its card ink and bound arrow in o
     y2: card.y + 25,
   });
   expect(moved.ink[2]).toMatchObject({ cardId: "a", x1: card.x + 10, y1: card.y });
-  const history = commit(createHistory(board), moved);
-  expect(undo(history).present).toBe(board);
-  expect(redo(undo(history)).present).toBe(moved);
+  const history = commitHistory(createHistory(board), moved);
+  expect(undoHistory(history).present).toBe(board);
+  expect(redoHistory(undoHistory(history)).present).toBe(moved);
 });
 
 it("keeps a follower attached across frames without clipping it to its old frame", () => {
@@ -60,7 +60,7 @@ it("finds another slot for repeated drops and respects an unclipped child inside
   const child = { ...target, clip: false, parentId: parent.id, w: 200 };
   const first = drop({ ...board, frames: [parent, child] }, ["a"], []);
   const next = drop(first, [], ["box"]);
-  expect(encloses(child, first.cards[0]!.frame)).toBe(true);
+  expect(boundsEnclose(child, first.cards[0]!.frame)).toBe(true);
   const moved = next.ink[0]!;
   expect(moved.parentId).toBe(child.id);
   if (!("x1" in moved)) throw new Error("Expected a box");

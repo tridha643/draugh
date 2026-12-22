@@ -137,7 +137,8 @@ export function rotatePoint(point: Point, center: Point, radians: number): Point
   };
 }
 
-export function intersects(first: Bounds, second: Bounds): boolean {
+/** Whether two boxes overlap or touch. */
+export function boundsIntersect(first: Bounds, second: Bounds): boolean {
   return (
     first.x <= second.x + second.w &&
     first.x + first.w >= second.x &&
@@ -557,12 +558,12 @@ export function selectInMarquee(
   const cardIds: string[] = [];
   const inkIds: string[] = [];
   for (const card of cards) {
-    if (intersects(card.frame, marquee)) cardIds.push(card.id);
+    if (boundsIntersect(card.frame, marquee)) cardIds.push(card.id);
   }
   for (const shape of shapes) {
     const { clip } = shape;
-    if (clip && (clip.w <= 0 || clip.h <= 0 || !intersects(clip, marquee))) continue;
-    if (intersects(shape.bounds, marquee)) inkIds.push(shape.id);
+    if (clip && (clip.w <= 0 || clip.h <= 0 || !boundsIntersect(clip, marquee))) continue;
+    if (boundsIntersect(shape.bounds, marquee)) inkIds.push(shape.id);
   }
   return { cardIds, inkIds };
 }

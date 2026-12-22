@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeAge, type FeedItem, type WorkspaceClient } from "../engine/workspace";
 import { Icon } from "./icons";
-import { stagger } from "./motion";
+import { staggerStyle } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
 interface FeedPanelProps {
@@ -75,7 +75,7 @@ export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect,
         {state.kind === "ready" && state.items.length > 0 && (
           <ol className="feed__list">
             {state.items.map((item, i) => (
-              <li key={`${item.boardId}/${item.cardId}`} style={stagger(i)}>
+              <li key={`${item.boardId}/${item.cardId}`} style={staggerStyle(i)}>
                 <button
                   type="button"
                   className="feed__item"

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DeskClient, Revision } from "../engine/boardSync";
+import type { DeskClient, Revision } from "../engine/deskClient";
 import { ArtifactCard, canBorrowLiveFrame } from "../primitives/ArtifactCard";
 import type { Card } from "../types";
 import { DeepDiveModal } from "./DeepDiveModal";

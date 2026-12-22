@@ -3,7 +3,8 @@ import type { ArrowBinding, Board, Bounds, CanvasFrame, InkShape, Point } from "
 
 type Item = InkShape | CanvasFrame;
 
-export function intersection(a: Bounds, b: Bounds): Bounds {
+/** The overlap of two boxes; width or height is 0 when they do not overlap. */
+export function boundsIntersection(a: Bounds, b: Bounds): Bounds {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
   return {
@@ -14,7 +15,8 @@ export function intersection(a: Bounds, b: Bounds): Bounds {
   };
 }
 
-export function inside(box: Bounds | undefined, p: Point): boolean {
+/** Whether the point is in the box, edges included. No box means no clip, so every point is inside. */
+export function isInsideBox(box: Bounds | undefined, p: Point): boolean {
   return (
     !box || (box.w > 0 && box.h > 0 && p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h)
   );
@@ -47,7 +49,7 @@ export function frameIndex(frames: readonly CanvasFrame[]): ReadonlyMap<string, 
     let parent = (f && index.get(f.id)) ?? root;
     for (const child of path.reverse()) {
       parent = {
-        clip: child.clip === false ? parent.clip : parent.clip ? intersection(parent.clip, child) : child,
+        clip: child.clip === false ? parent.clip : parent.clip ? boundsIntersection(parent.clip, child) : child,
         lock: parent.lock ?? (child.locked ? child.id : undefined),
         depth: parent.depth + 1,
       };
@@ -62,7 +64,8 @@ export function parentState(frames: readonly CanvasFrame[], item: Item): FrameSt
   return item.parentId ? (frameIndex(frames).get(item.parentId) ?? root) : root;
 }
 
-export function locked(frames: readonly CanvasFrame[], item: Item): boolean {
+/** Whether the shape or frame is locked itself or sits in a locked frame. */
+export function isItemLocked(frames: readonly CanvasFrame[], item: Item): boolean {
   return !!(item.locked || parentState(frames, item).lock);
 }
 
@@ -76,9 +79,9 @@ export function parentAt(
   let depth = 0;
   const index = frameIndex(frames);
   for (const f of frames) {
-    if (opts.exclude?.has(f.id) || !inside(f, at) || (opts.enclose && !encloses(f, opts.enclose))) continue;
+    if (opts.exclude?.has(f.id) || !isInsideBox(f, at) || (opts.enclose && !boundsEnclose(f, opts.enclose))) continue;
     const state = index.get(f.id)!;
-    if (!state.lock && state.depth >= depth && inside(state.clip, at)) {
+    if (!state.lock && state.depth >= depth && isInsideBox(state.clip, at)) {
       depth = state.depth;
       parent = f.id;
     }
@@ -86,7 +89,8 @@ export function parentAt(
   return parent;
 }
 
-export function encloses(frame: Bounds, box: Bounds): boolean {
+/** Whether `box` lies fully inside `frame`; shared edges count. */
+export function boundsEnclose(frame: Bounds, box: Bounds): boolean {
   return (
     box.x >= frame.x && box.y >= frame.y && box.x + box.w <= frame.x + frame.w && box.y + box.h <= frame.y + frame.h
   );
@@ -100,7 +104,8 @@ export function inkParent(frames: readonly CanvasFrame[], shape: InkShape): stri
   return parentAt(frames, boundsCenter(bounds), { enclose: connector ? bounds : undefined });
 }
 
-export function descendants(frames: readonly CanvasFrame[], id: string): Set<string> {
+/** Frame `id` itself plus every frame nested under it, at any depth. */
+export function frameDescendants(frames: readonly CanvasFrame[], id: string): Set<string> {
   const children = new Map<string, string[]>();
   for (const f of frames) {
     if (!f.parentId) continue;
@@ -126,7 +131,7 @@ export function expandGroups(ink: readonly InkShape[], ids: ReadonlySet<string>)
 export function editableInk(board: Board, ids: ReadonlySet<string>): ReadonlySet<string> {
   const expanded = expandGroups(board.ink, ids);
   const blocked = new Set<string>();
-  for (const s of board.ink) if (expanded.has(s.id) && locked(board.frames, s)) blocked.add(s.id);
+  for (const s of board.ink) if (expanded.has(s.id) && isItemLocked(board.frames, s)) blocked.add(s.id);
   if (!blocked.size) return expanded;
   const excluded = expandGroups(board.ink, blocked);
   return new Set([...expanded].filter((id) => !excluded.has(id)));

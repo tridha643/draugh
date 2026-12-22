@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { agentCaller, makeCard, makeFakeBoardStore, makeMark } from "../../../test/fakes.ts";
 import type { CanvasShape } from "../../domain/board.ts";
 import { MAX_BODY_BYTES } from "../../domain/limits.ts";
-import { canvasSvg, ink } from "./canvas-shot.ts";
+import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 import { cardMarkup, installCaptureRouteGuard, makeCaptureService, markCropJob, type CaptureRoute } from "./capture.ts";
 
 const snapshot = (seed: Parameters<typeof makeFakeBoardStore>[0]) =>
@@ -82,17 +82,17 @@ it("draws static board geometry without interpolating card bodies, CSS or unesca
 });
 
 it("normalizes reversed corners, rotates outlines, and preserves connector direction", () => {
-  expect(ink({ ...rect, rotation: Math.PI / 2, fill: true, strokeWidth: 4 })).toContain(
+  expect(canvasShapeSvg({ ...rect, rotation: Math.PI / 2, fill: true, strokeWidth: 4 })).toContain(
     'rotate(90 25 20)" stroke-width="4"><g fill="currentColor"',
   );
-  expect(ink({ ...rect, kind: "diamond", fillStyle: "solid" })).toContain(
+  expect(canvasShapeSvg({ ...rect, kind: "diamond", fillStyle: "solid" })).toContain(
     '<g fill="currentColor" fill-opacity=".18"><polygon points="25,10 40,20 25,30 10,20"/></g></g></g>',
   );
-  expect(ink({ ...rect, kind: "triangle", fillStyle: "none", fill: true })).toContain(
+  expect(canvasShapeSvg({ ...rect, kind: "triangle", fillStyle: "none", fill: true })).toContain(
     'rotate(0 25 20)" stroke-width="2"><g fill="none" fill-opacity=".18"><polygon points="25,10 40,30 10,30"/>',
   );
   expect(
-    ink({
+    canvasShapeSvg({
       ...rect,
       kind: "line",
       waypoints: [
@@ -102,9 +102,11 @@ it("normalizes reversed corners, rotates outlines, and preserves connector direc
     }),
   ).toContain('<path d="M40 10L3 2L5 9L10 30" fill="none"/>');
   const curve = { ...rect, kind: "arrow", curve: { x: 100, y: 50 } } as const;
-  expect(ink(curve)).toContain('<path d="M40 10Q100 50 10 30" fill="none" marker-end="url(#tip)"/>');
+  expect(canvasShapeSvg(curve)).toContain('<path d="M40 10Q100 50 10 30" fill="none" marker-end="url(#tip)"/>');
   for (const routing of ["straight", "elbow"] as const) {
-    expect(ink({ ...curve, routing, arrowheadEnd: "none" })).toContain('<path d="M40 10L10 30" fill="none"/>');
+    expect(canvasShapeSvg({ ...curve, routing, arrowheadEnd: "none" })).toContain(
+      '<path d="M40 10L10 30" fill="none"/>',
+    );
   }
 });
 

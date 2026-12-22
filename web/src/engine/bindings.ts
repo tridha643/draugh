@@ -17,11 +17,12 @@ const MIN_HANDLE = 16;
 const MAX_HANDLE = 160;
 const HANDLE_RATIO = 0.55;
 
-export const center = (f: Frame): Point => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
+/** The center of a card or shape frame, in world coordinates. */
+export const frameCenter = (f: Frame): Point => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
 
 /** Point where the ray from the frame's center toward `toward` leaves the frame. */
 export function anchorOnBoundary(frame: Frame, toward: Point): Point {
-  const c = center(frame);
+  const c = frameCenter(frame);
   const dx = toward.x - c.x;
   const dy = toward.y - c.y;
   if (dx === 0 && dy === 0) return c;
@@ -32,7 +33,7 @@ export function anchorOnBoundary(frame: Frame, toward: Point): Point {
 }
 
 export function sideAnchor(frame: Frame, side: Side): Point {
-  const c = center(frame);
+  const c = frameCenter(frame);
   switch (side) {
     case "left":
       return { x: frame.x, y: c.y };
@@ -47,8 +48,8 @@ export function sideAnchor(frame: Frame, side: Side): Point {
 
 /** The pair of sides two frames face each other on; horizontal wins unless the gap is clearly vertical. */
 export function facingSides(from: Frame, to: Frame): readonly [Side, Side] {
-  const a = center(from);
-  const b = center(to);
+  const a = frameCenter(from);
+  const b = frameCenter(to);
   const gapX = Math.abs(b.x - a.x) - (from.w + to.w) / 2;
   const gapY = Math.abs(b.y - a.y) - (from.h + to.h) / 2;
   if (gapY > gapX) return b.y >= a.y ? ["bottom", "top"] : ["top", "bottom"];
@@ -157,8 +158,8 @@ function facingAnchors(from: Frame, to: Frame): { start: Point; end: Point; hori
 }
 
 function straightEdge(from: Frame, to: Frame): EdgeGeometry {
-  const start = anchorOnBoundary(from, center(to));
-  const end = anchorOnBoundary(to, center(from));
+  const start = anchorOnBoundary(from, frameCenter(to));
+  const end = anchorOnBoundary(to, frameCenter(from));
   return { d: pathThrough([start, end]), start, end, tangentFrom: start, mid: midpoint(start, end), samples: [start, end] };
 }
 

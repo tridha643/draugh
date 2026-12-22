@@ -1,4 +1,4 @@
-import { locked, parentState } from "../engine/structure";
+import { isItemLocked, parentState } from "../engine/structure";
 import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import type { CanvasFrame } from "../types";
 
@@ -58,7 +58,7 @@ export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, 
                   <span className="canvas-frame__label" data-frame-label={agent ? undefined : f.id}>
                     {f.name}
                   </span>
-                  {!agent && onDelete && !locked(frames, f) && (
+                  {!agent && onDelete && !isItemLocked(frames, f) && (
                     <button
                       type="button"
                       className="canvas-frame__delete"

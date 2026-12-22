@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { relativeTime, snapshotLabel, toSnapshots } from "./activity";
-import { DeskClient } from "./boardSync";
+import { DeskClient } from "./deskClient";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 

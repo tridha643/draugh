@@ -1,36 +1,42 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyEvent,
-  boardPath,
   boardRefresh,
+  canvasKey,
+  changedIncomingEdges,
+  isAgentEvent,
+  mergeServerBoard,
+  removeCards,
+  sameCanvas,
+} from "./boardMerge";
+import {
+  EMPTY_REMOTE_REBASE,
+  reconcileBoard,
+  recordRemoteBoardDiff,
+  recordRemoteRefresh,
+} from "./boardRebase";
+import {
+  boardPath,
   cardBoard,
   cardMarkdownUrl,
   cardPngUrl,
   cardRawUrl,
   DeskClient,
-  canvasKey,
-  changedIncomingEdges,
-  edgeWire,
-  EMPTY_REMOTE_REBASE,
-  isAgentEvent,
   isCommitSha,
-  mergeServerBoard,
-  normalizeBoard,
   oldestFirst,
-  parseStreamMessage,
-  reconcileBoard,
-  recordRemoteBoardDiff,
-  recordRemoteRefresh,
-  removeCards,
-  sameCanvas,
   sandboxUrl,
+} from "./deskClient";
+import {
+  edgeWire,
+  normalizeBoard,
+  parseStreamMessage,
   toInkShape,
   toCard,
   toImage,
   toPrimitive,
   toMark,
-  toXPost,
-} from "./boardSync";
+} from "./wireDecode";
+import { toXPost } from "./xPostDecode";
 import { stackRanks } from "./interaction";
 import { parseXUrl } from "../primitives/XPostCard";
 
@@ -45,7 +51,7 @@ const wire = {
   marks: [{ id: "m1", cardId: "hero", status: "open", note: { text: "tighten", dx: 10, dy: 5 }, shapes: [{ id: "s1", kind: "rect", seed: 3, x1: 0, y1: 0, x2: 10, y2: 10 }] }],
 };
 
-describe("boardSync", () => {
+describe("board reads, events and merges", () => {
   it("reads typed X media (https only) and picked elements from marks", () => {
     const post = toXPost({
       url: "https://x.com/a/status/1",

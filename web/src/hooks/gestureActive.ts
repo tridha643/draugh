@@ -1,4 +1,4 @@
-import { descendants, editableInk, parentState } from "../engine/structure";
+import { frameDescendants, editableInk, parentState } from "../engine/structure";
 import { edgeBendAt, edgePaths } from "../engine/bindings";
 import { withoutCarried } from "../engine/gesture";
 import {
@@ -65,7 +65,7 @@ export function applyFrameMove(
   if (!gesture.moved) {
     gesture.moved = true;
     markDragging();
-    const moving = descendants(gesture.base.frames, gesture.id);
+    const moving = frameDescendants(gesture.base.frames, gesture.id);
     const inside = frameContents(gesture.base, gesture.frameBase, moving);
     const cardIds = new Set(inside.cards);
     gesture.session =

@@ -1,9 +1,10 @@
 import type { RichTextRun } from "../types";
 
-export const marks = ["bold", "italic", "underline", "strike", "code"] as const;
+/** The text styles one run of rich text can carry. */
+export const richTextMarks = ["bold", "italic", "underline", "strike", "code"] as const;
 
 /** Split only at the selection boundaries. A collapsed selection formats the entire label. */
-export function toggleFormat(runs: readonly RichTextRun[], mark: (typeof marks)[number], from: number, to: number) {
+export function toggleFormat(runs: readonly RichTextRun[], mark: (typeof richTextMarks)[number], from: number, to: number) {
   let offset = 0;
   const pieces = runs.flatMap((run) => {
     const start = offset;

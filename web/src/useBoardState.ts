@@ -2,23 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEvent,
   boardRefresh,
-  CARD_EVENTS,
   changedIncomingEdges,
-  DeskClient,
-  EMPTY_REMOTE_REBASE,
-  focusTargetOf,
   isAgentEvent,
   mergeServerBoard,
+  removeCards,
+} from "./engine/boardMerge";
+import {
+  EMPTY_REMOTE_REBASE,
   reconcileBoard,
   recordRemoteBoardDiff,
   recordRemoteRefresh,
-  removeCards,
   needsFullRebase,
-  type DeskEvent,
-  type FocusTarget,
   type RemoteRebaseState,
-  type SubmitFeedbackRequest,
-} from "./engine/boardSync";
+} from "./engine/boardRebase";
+import { DeskClient, type SubmitFeedbackRequest } from "./engine/deskClient";
+import { CARD_EVENTS, focusTargetOf, type DeskEvent, type FocusTarget } from "./engine/wireDecode";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import {
   canRedo,

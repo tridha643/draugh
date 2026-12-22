@@ -2,7 +2,7 @@ import type { AgentPrimitive, Board, Bounds, Edge, InkShape, LineRange, Mark, Ma
 import { MARK_TONES } from "../types";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { pointInPolygon } from "./interaction";
-import { intersects, isLineShape, lineEndpoints, shapeBounds, type RigLineShape } from "./rigging";
+import { boundsIntersect, isLineShape, lineEndpoints, shapeBounds, type RigLineShape } from "./rigging";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;
@@ -250,7 +250,7 @@ export function openNoteBoxes(marks: readonly Mark[], targets: TargetLookup): { 
 /** Keys of the open notes a marquee rect touches. */
 export function notesInRect(notes: ReturnType<typeof openNoteBoxes>, rect: Bounds): string[] {
   const keys: string[] = [];
-  for (const note of notes) if (intersects(note.box, rect)) keys.push(note.key);
+  for (const note of notes) if (boundsIntersect(note.box, rect)) keys.push(note.key);
   return keys;
 }
 

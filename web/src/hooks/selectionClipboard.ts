@@ -1,8 +1,8 @@
-import { cardRawUrl, DEFAULT_BOARD_ID } from "../engine/boardSync";
+import { cardRawUrl, DEFAULT_BOARD_ID } from "../engine/deskClient";
 import { apiBase } from "../host";
 import { frameContents } from "../engine/interaction";
 import { selectionBounds, translateShape } from "../engine/rigging";
-import { descendants, editableInk } from "../engine/structure";
+import { frameDescendants, editableInk } from "../engine/structure";
 import type { ArrowBinding, Board, Card, Frame, InkShape } from "../types";
 import { newId, newSeed, visibleInk } from "./canvasHelpers";
 import type { SelectionController } from "./useSelectionState";
@@ -25,7 +25,7 @@ export function captureSelection(
   online: boolean,
   boardId = DEFAULT_BOARD_ID,
 ) {
-  const frameIds = selectedFrame ? descendants(board.frames, selectedFrame) : new Set<string>();
+  const frameIds = selectedFrame ? frameDescendants(board.frames, selectedFrame) : new Set<string>();
   const frames = board.frames.filter((frame) => frameIds.has(frame.id));
   const frame = frames.find((f) => f.id === selectedFrame);
   const contents = frame && frameContents(board, frame, frameIds);

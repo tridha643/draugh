@@ -1,6 +1,6 @@
 import { editRuns } from "../engine/richText";
-import { editableInk, inkParent, inside, locked, parentState } from "../engine/structure";
-import { edgeId } from "../engine/boardSync";
+import { editableInk, inkParent, isInsideBox, isItemLocked, parentState } from "../engine/structure";
+import { edgeId } from "../engine/wireDecode";
 import {
   addFrame,
   bringToFront,
@@ -16,7 +16,7 @@ import {
 import { noteKey, noteOffsetAt, notesInLasso, targetLookup } from "../engine/notes";
 import {
   clampTextSize,
-  intersects,
+  boundsIntersect,
   isLineShape,
   isWaypoint,
   editWaypoint,
@@ -205,7 +205,7 @@ export function commitMarqueeGesture(
   const present = ctx.state.present();
   const { selection: sel } = ctx;
   if (!gesture.moved) {
-    const frame = present.frames.findLast((candidate) => containsPoint(candidate, gesture.origin) && inside(parentState(present.frames, candidate).clip, gesture.origin));
+    const frame = present.frames.findLast((candidate) => containsPoint(candidate, gesture.origin) && isInsideBox(parentState(present.frames, candidate).clip, gesture.origin));
     if (frame) {
       sel.setSelectedFrame(parentState(present.frames, frame).lock ?? frame.id);
       sel.setSelectedNotes(NO_NOTES);
@@ -220,7 +220,7 @@ export function commitMarqueeGesture(
   const rect = normalizeRect(gesture.origin, gesture.last);
   const touchedFrame = present.frames.findLast((candidate) => {
     const clip = parentState(present.frames, candidate).clip;
-    return !locked(present.frames, candidate) && (!clip || intersects(clip, rect)) && intersects(candidate, rect);
+    return !isItemLocked(present.frames, candidate) && (!clip || boundsIntersect(clip, rect)) && boundsIntersect(candidate, rect);
   });
   if (touchedFrame) {
     sel.setSelectedFrame(touchedFrame.id);
@@ -300,7 +300,7 @@ export function commitTextDraft(
   if (draft.editId) {
     const present = ctx.state.present();
     const current = present.ink.find((shape) => shape.id === draft.editId);
-    if (!current || current.kind !== "text" || locked(present.frames, current) || current.text === text) return;
+    if (!current || current.kind !== "text" || isItemLocked(present.frames, current) || current.text === text) return;
     const ink = text.trim()
       ? present.ink.map((shape) => (shape.id === draft.editId ? { ...current, text, richText: editRuns(current.richText, text) } : shape))
       : present.ink.filter((shape) => shape.id !== draft.editId);

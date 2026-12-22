@@ -16,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
 import { findTrustedSourceFrame, isTrustedBridgeEvent, parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
-import { cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import { cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/deskClient";
 import { cardNeighborhood, type CardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke, type DiveKeyAction } from "../engine/diveInk";
 import { withPalette } from "../engine/fallbackBoard";

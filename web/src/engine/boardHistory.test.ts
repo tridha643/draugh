@@ -2,50 +2,50 @@ import { describe, expect, it } from "vitest";
 import {
   canRedo,
   canUndo,
-  commit,
+  commitHistory,
   commitVersioned,
   createHistory,
   createVersionedHistory,
   mapVersioned,
-  rebase,
+  rebaseHistory,
   rebaseVersioned,
-  redo,
+  redoHistory,
   replacePresent,
   stepVersioned,
-  undo,
+  undoHistory,
 } from "./boardHistory";
 
 describe("⌘Z / ⌘⇧Z command stack", () => {
   it("undoes and redoes snapshots", () => {
     let h = createHistory(1);
-    h = commit(h, 2);
-    h = commit(h, 3);
+    h = commitHistory(h, 2);
+    h = commitHistory(h, 3);
     expect(canUndo(h)).toBe(true);
-    h = undo(h);
+    h = undoHistory(h);
     expect(h.present).toBe(2);
     expect(canRedo(h)).toBe(true);
-    h = redo(h);
+    h = redoHistory(h);
     expect(h.present).toBe(3);
   });
 
   it("clears redo on a new commit and ignores no-op commits", () => {
-    let h = commit(commit(createHistory("a"), "b"), "c");
-    h = undo(h);
-    h = commit(h, "d");
+    let h = commitHistory(commitHistory(createHistory("a"), "b"), "c");
+    h = undoHistory(h);
+    h = commitHistory(h, "d");
     expect(canRedo(h)).toBe(false);
-    expect(commit(h, h.present)).toBe(h);
-    expect(undo(createHistory(0))).toEqual(createHistory(0));
+    expect(commitHistory(h, h.present)).toBe(h);
+    expect(undoHistory(createHistory(0))).toEqual(createHistory(0));
   });
 
   it("caps history length", () => {
     let h = createHistory(0);
-    for (let i = 1; i <= 10; i++) h = commit(h, i, 3);
+    for (let i = 1; i <= 10; i++) h = commitHistory(h, i, 3);
     expect(h.past).toEqual([7, 8, 9]);
   });
 
   it("rebase applies remote changes to every snapshot", () => {
-    const h = undo(commit(commit(createHistory(1), 2), 3));
-    expect(rebase(h, (n) => n * 10)).toEqual({ past: [10], present: 20, future: [30] });
+    const h = undoHistory(commitHistory(commitHistory(createHistory(1), 2), 3));
+    expect(rebaseHistory(h, (n) => n * 10)).toEqual({ past: [10], present: 20, future: [30] });
   });
 
   it("versioned history reconciles dormant snapshots only on undo/redo and preserves stack order on rebaseVersioned", () => {

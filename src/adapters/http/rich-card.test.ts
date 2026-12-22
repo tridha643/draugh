@@ -7,7 +7,7 @@ import {
   RICH_CARD_CSS,
   codeLanguage,
   hasMermaidFence,
-  lazy,
+  loadOnce,
   mermaidDiagnostics,
   mermaidProblem,
   renderCodeCard,
@@ -406,7 +406,7 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
 describe("adapters/http/rich-card lazy", () => {
   it("runs the loader once, on first use, and shares its promise", async () => {
     let calls = 0;
-    const load = lazy(async () => {
+    const load = loadOnce(async () => {
       calls += 1;
       return calls;
     });

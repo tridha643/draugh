@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
 import { edgeGeometry } from "./bindings";
-import { toMark } from "./boardSync";
+import { toMark } from "./wireDecode";
 import { shapeBounds } from "./rigging";
 import { cardNear, noteTargetAt } from "./noteTargets";
 import {

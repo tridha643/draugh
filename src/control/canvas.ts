@@ -14,7 +14,7 @@ import { agentColorOf, type AgentPrimitive, type BoardSummary, type CardId } fro
 import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
-import { connectorWarnings, followBindings, touches, type Bounds } from "../domain/canvas.ts";
+import { connectorWarnings, followBindings, boundsTouch, type Bounds } from "../domain/canvas.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import {
   annotationsView,
@@ -216,7 +216,7 @@ export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotation
   const { ids, bounds, limit } = query;
   if (!ids && !bounds && limit === undefined) return view;
   const selected = ids && new Set(ids);
-  const matches = (id: string, box: Bounds) => (!selected || selected.has(id)) && (!bounds || touches(bounds, box));
+  const matches = (id: string, box: Bounds) => (!selected || selected.has(id)) && (!bounds || boundsTouch(bounds, box));
   const shapes = view.shapes.filter((s) => matches(s.id, s.bounds));
   const frames = view.frames.filter((f) => matches(f.id, f));
   const page = shapes.slice(0, limit);

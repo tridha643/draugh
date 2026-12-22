@@ -17,7 +17,7 @@ import { ConflictError, type InternalError } from "../../ports/errors.ts";
 import { BoardStore, type BoardStoreShape } from "../../ports/board-store.ts";
 import { cardWrites } from "./cards.ts";
 import { syncCanvasChanges } from "./canvas.ts";
-import { boardKey, query } from "./database.ts";
+import { boardKey, runDatabaseCall } from "./database.ts";
 import { contentAt, makeMutate, restoreBoard, Refusal } from "./history.ts";
 import { initializeBoard } from "./import.ts";
 import { loadCard, loadCards, type BoardFile, type StoredCard } from "./records.ts";
@@ -169,16 +169,16 @@ const makeSnapshotReader = (sql: Sql, key: string) => {
     return promise;
   };
 
-  const snapshotMeta = () => query(async () => (await readEntry()).meta);
-  const snapshot = () => query(async () => hydrateAll(await readEntry()));
+  const snapshotMeta = () => runDatabaseCall(async () => (await readEntry()).meta);
+  const snapshot = () => runDatabaseCall(async () => hydrateAll(await readEntry()));
   const getCard = (id: CardId) =>
-    query(async () => {
+    runDatabaseCall(async () => {
       const entry = await readEntry();
       const card = entry.meta.cards.find((c) => c.id === id);
       return card === undefined ? null : hydrateCard(entry, card);
     });
   const getCards = (ids: ReadonlyArray<CardId>) =>
-    query(async () => {
+    runDatabaseCall(async () => {
       const entry = await readEntry();
       const requested = new Set(ids);
       const wanted = entry.meta.cards.filter((c) => requested.has(c.id));
@@ -222,12 +222,12 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
     getCards,
     ...cardWrites(mutate),
     contentAt: (id, sha) =>
-      query(async () => {
+      runDatabaseCall(async () => {
         const card = await readCardChecked(sql, key, id);
         return card ? contentAt(sql, key, card, sha) : null;
       }),
     history: (id, limit) =>
-      query(async () => {
+      runDatabaseCall(async () => {
         const card = await readCardChecked(sql, key, id);
         if (!card) return null;
         return await sql<CardRevision[]>`
@@ -235,7 +235,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
           where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`;
       }),
     boardHistory: (limit) =>
-      query(
+      runDatabaseCall(
         async () =>
           await sql<BoardSnapshotSummary[]>`
         select sha,left(sha,7) as "shortSha",message,author,at,sha=head as "isHead" from draugh_history join draugh_boards using(board)
@@ -243,14 +243,14 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       ),
     restoreBoard: (target, author, eventOf) => mutate((m) => restoreBoard(m, target, author), eventOf),
     readMarks: () =>
-      query(async () => {
+      runDatabaseCall(async () => {
         const [row] = await sql<{ marks: string }[]>`
           select '[' || coalesce((select string_agg(data, ',' order by ord) from draugh_marks where board=b.board), '') || ']' as marks
           from draugh_boards b where board=${key}`;
         if (!row) throw new Error("Board deleted");
         return decodeMarks(row.marks);
       }),
-    getMark: (id) => query(() => readMarkChecked(sql, key, id)),
+    getMark: (id) => runDatabaseCall(() => readMarkChecked(sql, key, id)),
     nextMarkId: () =>
       mutate(async ({ markCounter, tx }) => {
         const next = markCounter + 1;
@@ -340,9 +340,9 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         await commit(delta, "canvas", author);
         return seq;
       }, eventOf),
-    readTrace: () => query(() => readTraceRow(sql)),
+    readTrace: () => runDatabaseCall(() => readTraceRow(sql)),
     updateTrace: (update) =>
-      query(async () => {
+      runDatabaseCall(async () => {
         const result = await sql.begin(async (tx) => {
           const trace = await readTraceRow(tx);
           requireOpen();
@@ -360,7 +360,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
 
 /** Once `closed` aborts, the store refuses writes. */
 export const makeBoardStore = (sql: Sql, dir: string, palette: Palette = "night", closed?: AbortSignal) =>
-  query(async () => {
+  runDatabaseCall(async () => {
     const key = boardKey(dir);
     await initializeBoard(sql, key, dir, palette);
     return openBoard(sql, key, closed);

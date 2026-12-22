@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
-import { keys } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/canvasHelpers";
 import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
@@ -58,7 +58,7 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
       >
         <Icon name={spec.icon} size={16} />
         <span className="overflow-item__label">{spec.label}</span>
-        {spec.key && <kbd className="overflow-item__kbd">{keys(spec.key)}</kbd>}
+        {spec.key && <kbd className="overflow-item__kbd">{shortcutLabel(spec.key)}</kbd>}
       </button>
       <button
         type="button"

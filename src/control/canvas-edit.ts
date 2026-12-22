@@ -144,7 +144,8 @@ const FAMILY_PATCH_KEYS = {
 
 const shift = (p: Point, dx: number, dy: number): Point => ({ x: p.x + dx, y: p.y + dy });
 
-export const translated = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
+/** The shape moved by `dx`, `dy` in world units. */
+export const translatedShape = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
   if (shape.kind === "stroke")
     return { ...shape, points: shape.points.map(([x, y, p]) => [x + dx, y + dy, p] as const) };
   if (shape.kind === "text") return { ...shape, x: shape.x + dx, y: shape.y + dy };
@@ -177,7 +178,7 @@ const overlaid = (shape: CanvasShape, patch: ShapePatch, caller: Caller): Readon
   const { id: _id, dx = 0, dy = 0, ...fields } = patch;
   const color = caller.kind === "agent" && fields.color !== undefined ? { color: agentColorOf(fields.color) } : {};
   const clearRuns = fields.text !== undefined || fields.label !== undefined ? { richText: null } : {};
-  return withoutNulls({ ...translated(shape, dx, dy), ...detached(patch), ...clearRuns, ...fields, ...color });
+  return withoutNulls({ ...translatedShape(shape, dx, dy), ...detached(patch), ...clearRuns, ...fields, ...color });
 };
 
 /** Every patch field is decoded with its shape field's own schema, so the merged shape always decodes. */

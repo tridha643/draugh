@@ -1,6 +1,8 @@
 import type { Palette } from "../types";
 import { apiBase } from "../host";
-import { DEFAULT_BOARD_ID, isAgentEvent, isPalette, type DeskEvent } from "./boardSync";
+import { isAgentEvent } from "./boardMerge";
+import { DEFAULT_BOARD_ID } from "./deskClient";
+import { isPalette, type DeskEvent } from "./wireDecode";
 import { isObj } from "./loose";
 
 export interface ProjectRecord {

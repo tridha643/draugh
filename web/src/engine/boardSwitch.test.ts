@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseBridgeMessage } from "./bridge";
-import { toLineRange, toMark, type DeskEvent } from "./boardSync";
+import { toLineRange, toMark, type DeskEvent } from "./wireDecode";
 import { lineRangeLabel } from "./notes";
 import {
   adjacentBoardId,

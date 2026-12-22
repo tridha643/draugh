@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "../components/icons";
-import { cardRawUrl, toImage } from "../engine/boardSync";
+import { cardRawUrl } from "../engine/deskClient";
+import { toImage } from "../engine/wireDecode";
 import { isSafeMediaUrl } from "../engine/bridge";
 import { containBox } from "../engine/diveInk";
 import type { Bounds, Card, ImageContent } from "../types";

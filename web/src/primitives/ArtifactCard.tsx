@@ -4,7 +4,13 @@ import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
 import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type BridgeMessage, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
-import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import {
+  cardPngUrl,
+  cardSandboxOrigin,
+  sandboxUrl,
+  type DeskClient,
+  type Revision,
+} from "../engine/deskClient";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
