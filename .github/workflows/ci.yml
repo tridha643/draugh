@@ -87,10 +87,9 @@ jobs:
           path: ${{ env.TLA_CACHE }}
           key: tla-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: tla-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/setup
         with:
-          node-version: 26
-          package-manager-cache: false
+          dir: ""
       - id: plan
         run: node scripts/tla.mjs --pending
       - if: steps.plan.outputs.pending == 'true'
@@ -153,15 +152,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/setup
         with:
-          node-version: 26
-          package-manager-cache: false
+          dir: ""
       - id: fallow-version
         name: Read Fallow version
-        shell: bash
         run: |
-          version=$(node -e 'const v = require("./package.json").devDependencies?.fallow; if (!v) process.exit(1); console.log(v);')
+          version=$(jq -er .devDependencies.fallow package.json)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: fallow-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

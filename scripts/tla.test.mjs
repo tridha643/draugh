@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { buildBatches, modelKey } from "./tla-lib.mjs";
+import { buildBatches, lockEntries, lockedPackages, modelKey } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
   it("keeps heavy models solo and batches the remaining models", () => {
@@ -37,16 +37,50 @@ describe("scripts/tla", () => {
     write("a.ts", 'export { b as a } from "./lib";');
     write("lib/index.ts", 'export const b = () => import("../m.tla.ts");');
     write("other.ts", "1");
-    const key = (salt = "s") => modelKey(join(root, "m.tla.ts"), salt);
+    const lock = (tla, effect) => lockEntries(`  tla@${tla}: {}\n  effect@${effect}: {}\n  '@scope/pkg@${effect}': {}\n`);
+    const key = (salt = "s", locked = lock(1, 1)) => modelKey(join(root, "m.tla.ts"), salt, locked);
 
     const before = key();
     expect(before).toMatch(/^[0-9a-f]{64}$/);
     write("other.ts", "2");
     expect(key()).toBe(before);
     expect(key("t")).not.toBe(before);
+    expect(key("s", lock(2, 1))).not.toBe(before);
+    expect(key("s", lock(1, 2))).toBe(before);
+    for (const name of ["effect", "effect/Effect", "@scope/pkg", "@scope/pkg/sub"]) {
+      write("lib/index.ts", `// It's here.\nimport "${name}";`);
+      expect(key("s", lock(1, 2))).not.toBe(key());
+    }
     write("lib/index.ts", "export const b = 2;");
     expect(key()).not.toBe(before);
     write("a.ts", 'export { b as a } from "./gone";');
     expect(key()).toBeNull();
+  });
+
+  it("follows imports with or without a TypeScript extension", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, "m.tla.ts"), 'import "./dep";');
+    const key = () => modelKey(join(root, "m.tla.ts"), "s", new Map());
+    mkdirSync(join(root, "dep"));
+    for (const target of ["dep.ts", "dep.tsx", "dep/index.ts", "dep/index.tsx"]) {
+      writeFileSync(join(root, target), "1");
+      const before = key();
+      expect(before).not.toBeNull();
+      writeFileSync(join(root, target), "2");
+      expect(key()).not.toBe(before);
+      rmSync(join(root, target));
+    }
+  });
+
+  it("selects the lockfile entries of the named packages and everything they mention", () => {
+    const tla = "tla@1.0.0:\n    resolution: {integrity: x}\n";
+    const dep = "'@scope/dep@2.0.0':\n    resolution: {integrity: y}\n";
+    const tlaLinks = "tla@1.0.0:\n    dependencies:\n      '@scope/dep': 2.0.0(peer@1.0.0)\n      alias: real@4.0.0\n";
+    const real = "real@4.0.0(peer@1.0.0): {}\n";
+    const tlaImport = "      tla:\n        specifier: ^1\n        version: 1.0.0\n";
+    const importer = `.:\n    dependencies:\n${tlaImport}      real:\n        specifier: ^4\n        version: 4.0.0\n`;
+    const lock = ["importers:\n", importer, tla, dep, "other@3.0.0: {}\n", tlaLinks, real].join("  ");
+    expect(lockedPackages(lockEntries(lock), ["tla", "missing"])).toEqual([tlaImport, dep, real, tla, tlaLinks]);
   });
 });

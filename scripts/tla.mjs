@@ -11,7 +11,7 @@ import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
-import { buildBatches, modelKey } from "./tla-lib.mjs";
+import { buildBatches, lockEntries, modelKey } from "./tla-lib.mjs";
 
 function runBatch(batch, flags) {
   const require = createRequire(import.meta.url);
@@ -47,16 +47,10 @@ const cacheFile = process.env.TLA_CACHE;
 const keys = new Map();
 const verdicts = new Set(cacheFile && existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : []);
 if (cacheFile) {
-  const shared = [
-    "pnpm-lock.yaml",
-    "web/pnpm-lock.yaml",
-    "tsconfig.json",
-    "web/tsconfig.json",
-    "scripts/tla.mjs",
-    "scripts/tla-lib.mjs",
-  ];
+  const shared = ["tsconfig.json", "web/tsconfig.json", "scripts/tla.mjs", "scripts/tla-lib.mjs"];
   const salt = JSON.stringify([process.version, flags, shared.map((file) => readFileSync(file, "utf8"))]);
-  for (const file of files) keys.set(file, modelKey(file, salt));
+  const locked = lockEntries(["pnpm-lock.yaml", "web/pnpm-lock.yaml"].map((file) => readFileSync(file, "utf8")).join("\n"));
+  for (const file of files) keys.set(file, modelKey(file, salt, locked));
 }
 const pending = files.filter((file) => !verdicts.has(keys.get(file)));
 
