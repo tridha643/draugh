@@ -6,7 +6,7 @@ export function trackSoftKeyboard(): void {
   if (!visible) return;
   let shown = false;
   const update = (): void => {
-    const covered = visible.scale > 1.01 ? 0 : Math.round(window.innerHeight - visible.height - visible.offsetTop);
+    const covered = Math.round(window.innerHeight - visible.height * visible.scale - (visible.scale > 1.01 ? 0 : visible.offsetTop));
     const height = covered >= MIN_KEYBOARD_PX ? covered : 0;
     document.documentElement.style.setProperty("--keyboard", `${height}px`);
     // why: iOS can leave the page scrolled after the keyboard closes, which puts the toolbars out of reach.

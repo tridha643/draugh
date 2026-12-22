@@ -25,14 +25,14 @@ function mountDrawer(side: "left" | "right") {
   const el = host.querySelector("aside")!;
   Object.defineProperty(el, "offsetWidth", { value: 300 });
   Object.assign(el, { hasPointerCapture: () => true });
+  const send = (type: string, dx: number, dy = 0, pointerId = 1) =>
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId, pointerType: "touch", clientX: 150 + dx, clientY: 300 + dy }));
   const swipe = (dx: number, dy = 0, end = "pointerup") => {
-    const send = (type: string, share: number) =>
-      el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: 150 + dx * share, clientY: 300 + dy * share }));
     send("pointerdown", 0);
-    for (const share of [0.25, 0.5, 0.75, 1]) send("pointermove", share);
-    send(end, 1);
+    for (const share of [0.25, 0.5, 0.75, 1]) send("pointermove", dx * share, dy * share);
+    send(end, dx, dy);
   };
-  return { el, onDismiss, swipe };
+  return { el, onDismiss, swipe, send };
 }
 
 it.each([
@@ -54,4 +54,23 @@ it("finishes springing back when a tap lands on the drawer halfway", async () =>
   swipe(0);
   await vi.waitFor(() => expect(el.style.transform).toBe(""), { timeout: 3000 });
   expect(el.dataset.swiping).toBeUndefined();
+});
+
+it("springs back when a second finger lands during a swipe", async () => {
+  const { el, send } = mountDrawer("right");
+  send("pointerdown", 0);
+  send("pointermove", 60);
+  send("pointerdown", 0, 0, 2);
+  send("pointerup", 0, 0, 2);
+  send("pointercancel", 60);
+  await vi.waitFor(() => expect(el.style.transform).toBe(""), { timeout: 3000 });
+  expect(el.dataset.swiping).toBeUndefined();
+});
+
+it("carries on from where it is when grabbed again before it starts springing back", () => {
+  const { el, swipe, send } = mountDrawer("right");
+  swipe(60, 0, "pointercancel");
+  send("pointerdown", 0);
+  send("pointermove", 10);
+  expect(el.style.transform).toBe("translate3d(70px, 0, 0)");
 });

@@ -87,7 +87,8 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
   useEffect(() => () => cancelRef.current?.(), []);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>): void => {
-    if (e.pointerType !== "touch" || !canSwipe()) return;
+    // why: a second finger must not take over a swipe, or the drawer stays wherever the first finger left it.
+    if (e.pointerType !== "touch" || swipeRef.current?.active || !canSwipe()) return;
     swipeRef.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false, dx: 0, samples: [{ t: e.timeStamp, x: e.clientX }] };
   };
 
@@ -115,8 +116,9 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
   const release = (e: ReactPointerEvent<HTMLElement>, canDismiss: boolean): void => {
     const swipe = swipeRef.current;
     const el = ref.current;
+    if (swipe?.id !== e.pointerId) return;
     swipeRef.current = null;
-    if (!swipe?.active || swipe.id !== e.pointerId || !el) return;
+    if (!swipe.active || !el) return;
     const velocity = canDismiss ? trackVelocity(swipe.samples, { t: e.timeStamp, x: e.clientX }).velocity : 0;
     if (canDismiss && (swipe.dx * outward > el.offsetWidth * DISMISS_FRACTION || velocity * outward > FLICK_PX_PER_S)) {
       delete el.dataset.swiping;
@@ -129,6 +131,7 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
       delete el.dataset.swiping;
       return;
     }
+    settlingRef.current = swipe.dx;
     cancelRef.current = runSpring({ position: swipe.dx, velocity }, 0, SPRINGS.settle, (s) => {
       translate(el, s.position);
       settlingRef.current = s.position;

@@ -26,6 +26,8 @@ it("reports the height the keyboard covers and undoes the scroll iOS leaves behi
 
   show({ height: 660, offsetTop: 0 });
   expect(keyboard(), "a collapsing address bar is not a keyboard").toBe("0px");
-  show({ height: 300, scale: 2 });
+  show({ height: 357, offsetTop: 200, scale: 2 });
   expect(keyboard(), "a zoomed page is not a keyboard").toBe("0px");
+  show({ height: 189 });
+  expect(keyboard(), "a keyboard over a zoomed page still counts").toBe("336px");
 });
