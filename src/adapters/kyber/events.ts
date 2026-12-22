@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Effect, Schema, Stream } from "effect";
 import type { Sql } from "postgres";
 import { DeskEvent } from "../../domain/api.ts";
-import type { InstanceId } from "../../domain/board.ts";
+import type { InstanceId } from "../../domain/board-ids.ts";
 import { boardKey } from "./database.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));

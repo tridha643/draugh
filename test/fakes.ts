@@ -10,29 +10,13 @@ import {
   type WebhookRecord,
   type WebhookRegistration,
 } from "../src/domain/api.ts";
-import {
-  CardId,
-  InstanceId,
-  MarkId,
-  SCOPES,
-  TweetId,
-  baseVersionOf,
-  resolveCardKits,
-  resolveCardMeta,
-  resolveCardTitle,
-  replaceIncomingEdges,
-  toggledEdges,
-  validateTreeEdgeAdditions,
-  type CardRecord,
-  type Edge,
-  type Frame,
-  type AgentPrimitive,
-  type CanvasFrame,
-  type CanvasShape,
-  type MarkRecord,
-  type Palette,
-  type Scope,
-} from "../src/domain/board.ts";
+import { CardId, InstanceId, MarkId, baseVersionOf } from "../src/domain/board-ids.ts";
+import { SCOPES, type CardRecord, type Frame, type Palette, type Scope } from "../src/domain/board.ts";
+import { TweetId } from "../src/domain/tweet-ref.ts";
+import { resolveCardKits, resolveCardMeta, resolveCardTitle } from "../src/domain/card-meta.ts";
+import { replaceIncomingEdges, toggledEdges, validateTreeEdgeAdditions, type Edge } from "../src/domain/card-edges.ts";
+import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../src/domain/canvas-shapes.ts";
+import type { MarkRecord } from "../src/domain/mark-record.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
 import { directGrant } from "../src/adapters/auth/grant.ts";
 import { grantScopes } from "../src/domain/permissions.ts";
@@ -77,7 +61,8 @@ import {
   type WorkspaceRegistry,
 } from "../src/domain/workspace.ts";
 import type { DeskPorts } from "../src/control/handlers.ts";
-import { makeWorkspaceHandlers, type BoardEventTap } from "../src/control/workspace.ts";
+import { makeWorkspaceHandlers } from "../src/control/workspace.ts";
+import type { BoardEventTap } from "../src/control/workspace-signals.ts";
 
 export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
 

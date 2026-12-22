@@ -14,10 +14,10 @@ import {
 } from "../../../test/fakes.ts";
 import { errorOf, input, markDraft, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
 import { readAnnotations } from "../../control/canvas.ts";
-import { getBoardSnapshot, readCard, readCards } from "../../control/cards.ts";
-import { listMarks } from "../../control/marks.ts";
+import { getBoardSnapshot, readCard, readCards } from "../../control/card-reads.ts";
+import { listMarks } from "../../control/mark-pages.ts";
 import { makeWorkspaceHandlers } from "../../control/workspace.ts";
-import { baseVersionOf } from "../../domain/board.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
 import { DEFAULT_PROJECT_ID } from "../../domain/workspace.ts";
 import { BoardStore, type BoardStoreShape } from "../../ports/board-store.ts";
 import { WorkspaceStore } from "../../ports/workspace.ts";

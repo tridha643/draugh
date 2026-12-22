@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
-import { InstanceId } from "../../domain/board.ts";
+import { InstanceId } from "../../domain/board-ids.ts";
 import type { EnrollmentTicket } from "../../ports/auth.ts";
 import { createTicket, oauthDelivery } from "./enrollment.ts";
-import { instanceFromWhois, makeAuthStore, type AuthStoreOptions, type CommandRunner } from "./store.ts";
+import { defaultRunner, instanceFromWhois, type CommandRunner } from "./whois.ts";
+import { makeAuthStore, type AuthStoreOptions } from "./store.ts";
 
 const iid = Schema.decodeSync(InstanceId);
 const human = iid("tri@mac");
@@ -363,12 +364,19 @@ describe("adapters/auth/store", () => {
     });
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(calls).toEqual([["tailscale", "whois", "--json", "100.101.102.103"]]);
-    state.ms += 30_000;
+    state.ms += 29_999;
+    await run(store.whois("100.101.102.103"));
+    expect(calls).toHaveLength(1);
+    state.ms += 1;
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(await run(store.whois("100.64.0.9"))).toBeNull();
     expect(await run(store.whois("100.64.0.8"))).toBeNull();
     expect(await run(store.whois("8.8.8.8"))).toBeNull();
     expect(calls).toHaveLength(4);
+  });
+
+  it("runs a real command and returns what it prints", async () => {
+    expect(await defaultRunner(process.execPath, ["-p", "6 * 7"])).toBe("42\n");
   });
 
   it("derives instance ids from whois payloads with hostname fallback", () => {

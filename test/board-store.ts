@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, type Exit } from "effect";
-import type { MarkRecord } from "../src/domain/board.ts";
+import type { MarkRecord } from "../src/domain/mark-record.ts";
 import { BoardStore, type CommitCardInput, type BoardStoreShape } from "../src/ports/board-store.ts";
 import type { EventBus } from "../src/ports/events.ts";
 import { boardKey } from "../src/adapters/kyber/database.ts";

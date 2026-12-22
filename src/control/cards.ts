@@ -1,30 +1,24 @@
-import { cardScope } from "../domain/permissions.ts";
 import { Effect, Random, Schema } from "effect";
+import { cardScope } from "../domain/permissions.ts";
 import type {
-  BatchCardsView,
-  BoardSnapshotQuery,
   Caller,
-  CardHistoryQuery,
   EditCardRequest,
   ForkCardRequest,
   PatchFrameRequest,
   PutCardRequest,
-  ReadCardOpts,
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
-import { isCommitSha } from "../domain/identifiers.ts";
-import { CardId, forkCardId, type CardRecord, type Frame } from "../domain/board.ts";
+import { CardId } from "../domain/board-ids.ts";
+import { forkCardId } from "../domain/card-meta.ts";
+import type { CardRecord, Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
-import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
-import { CaptureService } from "../ports/capture.ts";
+import { cardWriteView } from "../domain/views.ts";
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
-import { BoardStore, readBoardMeta, type CommitCardInput } from "../ports/board-store.ts";
+import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
 import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
-
-const DEFAULT_HISTORY_LIMIT = 20;
 
 const WELCOME_CARD_ID = Schema.decodeSync(CardId)("welcome");
 
@@ -38,50 +32,6 @@ export const WELCOME_CARD_HTML = `<style>
   <p>Your agent can write to this board. New red-pen marks arrive as userFeedback on your next write.</p>
 </main>
 `;
-
-const sinceFilter = (view: BoardListView, since: number | undefined): BoardListView =>
-  since === undefined
-    ? view
-    : {
-        ...view,
-        cards: view.cards.filter((card) => card.seq > since),
-        openMarks: view.openMarks.filter((mark) => mark.seq > since),
-      };
-
-export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
-  yield* requireScope(caller, "read");
-  const store = yield* BoardStore;
-  const board = yield* readBoardMeta(store);
-  return sinceFilter(boardListView(board), query.since);
-});
-
-export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOpts.Type, caller: Caller) {
-  yield* requireScope(caller, "read");
-  const store = yield* BoardStore;
-  const card = yield* store.getCard(id);
-  return card === null ? null : mcpCardDetailView(card, opts);
-});
-
-export const readCards = Effect.fn(function* (
-  ids: ReadonlyArray<CardId>,
-  opts: typeof ReadCardOpts.Type,
-  caller: Caller,
-) {
-  yield* requireScope(caller, "read");
-  const store = yield* BoardStore;
-  const cards = yield* store.getCards === undefined
-    ? Effect.map(store.snapshot(), (board) => board.cards)
-    : store.getCards(ids);
-  const byId = new Map(cards.map((card) => [card.id, card]));
-  const items: Array<ReturnType<typeof mcpCardDetailView>> = [];
-  const missing: Array<CardId> = [];
-  for (const id of new Set(ids)) {
-    const card = byId.get(id);
-    if (card === undefined) missing.push(id);
-    else items.push(mcpCardDetailView(card, opts));
-  }
-  return { items, missing } satisfies BatchCardsView;
-});
 
 const cardSizeError = (content: string) => {
   const bytes = Buffer.byteLength(content);
@@ -223,17 +173,6 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
-  const store = yield* BoardStore;
-  return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
-});
-
-export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
-  if (!isCommitSha(sha)) return null;
-  const store = yield* BoardStore;
-  return yield* store.contentAt(id, sha);
-});
-
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "edit");
   const store = yield* BoardStore;
@@ -310,13 +249,4 @@ export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Typ
     (seq) => ({ seq, cardId: null, markId: null }),
   );
   return { palette: req.palette, seq };
-});
-
-export const getCardPng = Effect.fn(function* (id: CardId) {
-  const store = yield* BoardStore;
-  const card = yield* store.getCard(id);
-  if (card === null) return null;
-  const { palette } = yield* readBoardMeta(store);
-  const capture = yield* CaptureService;
-  return yield* capture.renderCard(card, palette);
 });

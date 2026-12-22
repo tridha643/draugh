@@ -1,0 +1,177 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import type { Page as PlaywrightPage } from "playwright";
+import { isAssetName } from "../../domain/assets.ts";
+import { assetMimeForFilename, isSafeInlineMime, MAX_BODY_BYTES } from "../../domain/limits.ts";
+import { type RenderJob, ASSET_ORIGIN, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
+
+export const POOL_SIZE = 2;
+
+const MAX_VIEWPORT = 4_096;
+
+export interface PageRenderer {
+  readonly render: (job: RenderJob) => Promise<Uint8Array>;
+}
+
+export const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
+
+const ALLOWED_ABOUT_URLS: ReadonlySet<string> = new Set(["about:blank", "about:srcdoc"]);
+
+export const isAllowedCaptureUrl = (rawUrl: string, allowedOrigins: ReadonlySet<string>): boolean => {
+  const parsed = URL.parse(rawUrl);
+  if (parsed === null) return false;
+  if (parsed.protocol === "data:" || parsed.protocol === "blob:") return true;
+  if (parsed.protocol === "about:") return ALLOWED_ABOUT_URLS.has(parsed.href);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  return allowedOrigins.has(parsed.origin);
+};
+
+export interface CaptureRoute {
+  readonly request: () => { readonly url: () => string; readonly resourceType: () => string };
+  readonly fulfill: (options: { readonly body: Buffer; readonly contentType: string }) => Promise<void>;
+  readonly continue: () => Promise<void>;
+  readonly abort: (errorCode?: string) => Promise<void>;
+}
+
+interface CapturePage {
+  readonly route: (
+    pattern: string,
+    handler: (route: CaptureRoute) => Promise<void>,
+  ) => ReturnType<PlaywrightPage["route"]> | Promise<void>;
+  readonly setViewportSize: (size: { readonly width: number; readonly height: number }) => Promise<void>;
+  readonly goto: (url: string) => ReturnType<PlaywrightPage["goto"]> | Promise<void>;
+  readonly setContent: (html: string, options: { readonly waitUntil: "load" }) => Promise<void>;
+  readonly screenshot: (options: { readonly type: "png" }) => Promise<Uint8Array>;
+}
+
+interface CaptureBrowserContext {
+  readonly newPage: () => Promise<CapturePage>;
+  readonly clearCookies: () => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+export interface CaptureBrowser {
+  readonly newContext: (options: {
+    readonly viewport: { readonly width: number; readonly height: number };
+    readonly deviceScaleFactor: number;
+    readonly offline: true;
+    readonly serviceWorkers: "block";
+    readonly acceptDownloads: false;
+  }) => Promise<CaptureBrowserContext>;
+  readonly once: (event: "disconnected", listener: () => void) => void;
+}
+
+const localImage = async (dir: string, name: string) => {
+  const contentType = assetMimeForFilename(name);
+  if (!isAssetName(name) || !contentType?.startsWith("image/") || !isSafeInlineMime(contentType)) return;
+  await using file = await open(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const stat = await file.stat();
+  if (!stat.isFile() || stat.size > MAX_BODY_BYTES) return;
+  return { contentType, body: await file.readFile() };
+};
+
+export const installCaptureRouteGuard = async (
+  page: Pick<CapturePage, "route">,
+  allowedOrigins: ReadonlySet<string>,
+  assetsDir?: string,
+): Promise<void> => {
+  const origins = new Set([...allowedOrigins, ASSET_ORIGIN]);
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (!isAllowedCaptureUrl(url, origins)) return route.abort("blockedbyclient");
+    const { protocol, pathname } = new URL(url);
+    if (protocol !== "http:" && protocol !== "https:") return route.continue();
+    if (assetsDir && request.resourceType() === "image" && pathname.startsWith("/a/")) {
+      const image = await localImage(assetsDir, pathname.slice(3)).catch(() => undefined);
+      if (image) return route.fulfill(image);
+    }
+    return route.abort("blockedbyclient");
+  });
+};
+
+export const createPooledPageRenderer = (
+  browser: CaptureBrowser,
+  allowedOrigins: ReadonlySet<string>,
+  assetsDir?: string,
+): PageRenderer => {
+  interface PooledPage {
+    readonly context: CaptureBrowserContext;
+    readonly page: CapturePage;
+    width: number;
+    height: number;
+  }
+  const idle: PooledPage[] = [];
+
+  const acquirePage = async (job: RenderJob): Promise<PooledPage> => {
+    const reused = idle.pop();
+    if (reused !== undefined) {
+      if (reused.width !== job.width || reused.height !== job.height) {
+        await reused.page.setViewportSize({ width: job.width, height: job.height });
+        reused.width = job.width;
+        reused.height = job.height;
+      }
+      return reused;
+    }
+    const context = await browser.newContext({
+      viewport: { width: job.width, height: job.height },
+      deviceScaleFactor: DEVICE_SCALE_FACTOR,
+      offline: true,
+      serviceWorkers: "block",
+      acceptDownloads: false,
+    });
+    const page = await context.newPage();
+    await installCaptureRouteGuard(page, allowedOrigins, assetsDir);
+    return { context, page, width: job.width, height: job.height };
+  };
+
+  const recycleOrClose = async (slot: PooledPage): Promise<void> => {
+    if (idle.length >= POOL_SIZE) {
+      await slot.context.close().catch(() => undefined);
+      return;
+    }
+    try {
+      await slot.page.goto("about:blank");
+      await slot.context.clearCookies();
+      idle.push(slot);
+    } catch {
+      await slot.context.close().catch(() => undefined);
+    }
+  };
+
+  return {
+    render: async (job) => {
+      const slot = await acquirePage(job);
+      try {
+        await slot.page.setContent(job.html, { waitUntil: "load" });
+        const png = new Uint8Array(await slot.page.screenshot({ type: "png" }));
+        await recycleOrClose(slot);
+        return png;
+      } catch (err) {
+        await slot.context.close().catch(() => undefined);
+        throw err;
+      }
+    },
+  };
+};
+
+interface PlaywrightLoader {
+  readonly chromium: {
+    readonly launch: (options: { readonly headless: boolean }) => Promise<CaptureBrowser>;
+  };
+}
+
+export const launchPlaywright = async (
+  allowedOrigins: ReadonlySet<string>,
+  onExit: () => void,
+  loadPlaywright: () => Promise<PlaywrightLoader> = () => import("playwright"),
+  assetsDir?: string,
+): Promise<PageRenderer> => {
+  const { chromium } = await loadPlaywright();
+  const browser = await chromium.launch({ headless: true });
+  browser.once("disconnected", onExit);
+  return createPooledPageRenderer(browser, allowedOrigins, assetsDir);
+};
+
+export const EMPTY_ORIGINS: ReadonlySet<string> = new Set();

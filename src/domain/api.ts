@@ -2,44 +2,36 @@ import { ARROWHEADS, GEO_KINDS, STROKE_STYLES, FILL_STYLES } from "./geo.ts";
 import { Schema } from "effect";
 import {
   AckStatus,
-  AgentPrimitive,
-  BaseVersion,
-  ArrowBinding,
   AuthorKind,
+  InkStroke,
+  LineRange,
+  MarkElement,
+  PickedView,
+  MarkTarget,
+  MarkTargetRef,
+  MarkTone,
+  NoteSize,
+  Point,
+  RoughShape,
+} from "./mark-record.ts";
+import {
+  AgentPrimitive,
+  ArrowBinding,
   CanvasFrame,
   CanvasRough,
   CanvasShape,
   CanvasShapeBase,
   CanvasStroke,
   CanvasText,
-  CardId,
-  CardKind,
-  CardMeta,
-  Edge,
-  Frame,
-  HeightMode,
-  HexColor,
-  HtmlKits,
-  InkStroke,
-  InstanceId,
-  LineRange,
   LineStyleFields,
   TextStyleFields,
-  MarkElement,
-  PickedView,
-  MarkId,
-  MarkTarget,
-  MarkTargetRef,
-  MarkTone,
-  NoteSize,
-  Palette,
-  Point,
-  RoughShape,
-  Scope,
   SectionAnchor,
-  Seq,
   ShapeId,
-} from "./board.ts";
+} from "./canvas-shapes.ts";
+import { BaseVersion, CardId, InstanceId, MarkId, Seq } from "./board-ids.ts";
+import { CardKind, CardMeta, HtmlKits } from "./card-meta.ts";
+import { Edge, HexColor } from "./card-edges.ts";
+import { Frame, HeightMode, Palette, Scope } from "./board.ts";
 import { LINE_ROUTINGS } from "./board-values.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import { COMMIT_SHA_RE } from "./identifiers.ts";
@@ -48,9 +40,8 @@ import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
 import type { ReadTraceQuery, SyncTraceRequest, TraceSyncView, TraceView } from "./trace.ts";
+import type { AnnotationView, AnnotationsView } from "./annotation-views.ts";
 import type {
-  AnnotationView,
-  AnnotationsView,
   BoardListView,
   BoardRestoreView,
   BoardSnapshotSummary,
@@ -60,9 +51,8 @@ import type {
   CardWriteView,
   EdgesView,
   FocusView,
-  MarkSummaryView,
-  SubmitFeedbackView,
 } from "./views.ts";
+import type { MarkSummaryView, SubmitFeedbackView } from "./mark-views.ts";
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));

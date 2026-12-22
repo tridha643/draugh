@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { InstanceId } from "../../domain/board.ts";
+import { InstanceId } from "../../domain/board-ids.ts";
 import { createTicket } from "./enrollment.ts";
 import { approvalTime, callerIdentity, directGrant, hasScope, reviewedGrant } from "./grant.ts";
 

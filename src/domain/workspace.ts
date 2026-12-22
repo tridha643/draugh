@@ -1,7 +1,9 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
 import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
-import { Palette, type BoardSummary, type CardId, type CardKind, type InstanceId } from "./board.ts";
+import { Palette, type BoardSummary } from "./board.ts";
+import type { CardId, InstanceId } from "./board-ids.ts";
+import type { CardKind } from "./card-meta.ts";
 import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "./identifiers.ts";
 import { decodeFeedCursor, encodeFeedCursor, type FeedCursor } from "./projection.ts";
 

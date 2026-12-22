@@ -10,25 +10,12 @@ import type {
 import type { Scene } from "../domain/placement.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
-import type {
-  BaseVersion,
-  BoardState,
-  BoardSummary,
-  CanvasFrame,
-  CanvasShape,
-  CardId,
-  CardKind,
-  CardMeta,
-  CardRecord,
-  Edge,
-  EdgeChange,
-  Frame,
-  HtmlKit,
-  InstanceId,
-  MarkId,
-  MarkRecord,
-  Palette,
-} from "../domain/board.ts";
+import type { BaseVersion, CardId, InstanceId, MarkId } from "../domain/board-ids.ts";
+import type { BoardState, BoardSummary, CardRecord, Frame, Palette } from "../domain/board.ts";
+import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
+import type { CardKind, CardMeta, HtmlKit } from "../domain/card-meta.ts";
+import type { Edge, EdgeChange } from "../domain/card-edges.ts";
+import type { MarkRecord } from "../domain/mark-record.ts";
 import type { BadRequestError, ConflictError, InternalError, NotFoundError, PayloadTooLargeError } from "./errors.ts";
 
 export interface CommitCardInput {

@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { cid } from "../../test/fakes.ts";
-import type { CanvasFrame, CanvasShape } from "./board.ts";
-import {
-  connectorWarnings,
-  boundsTouch,
-  followBindings,
-  frameContents,
-  freshId,
-  shapeBounds,
-  shapeSeed,
-} from "./canvas.ts";
+import type { CanvasFrame, CanvasShape } from "./canvas-shapes.ts";
+import { connectorWarnings, boundsTouch, followBindings, freshId, shapeBounds, shapeSeed } from "./canvas.ts";
+import { frameContents } from "./frame-contents.ts";
 
 const rounded = (value: unknown): unknown => {
   if (typeof value === "number") return Math.round(value * 1e6) / 1e6 + 0;

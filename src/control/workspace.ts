@@ -1,43 +1,28 @@
-import { Context, Effect, Exit, PubSub, Random, Scope, Semaphore, Stream, Struct } from "effect";
+import { Context, Effect, Exit, PubSub, Scope, Semaphore } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
 import type { BoardState, BoardSummary, Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
-  DEFAULT_PROJECT_ID,
-  applyBoardPatch,
   boardSummaryView,
-  newBoardId,
-  newProjectId,
-  recentFeed,
   type BoardId,
   type BoardRecord,
-  type FeedQuery,
-  type FeedView,
-  type ProjectId,
-  type ProjectRecord,
   type WorkspaceHandlers,
   type WorkspaceRegistry,
-  type WorkspaceView,
 } from "../domain/workspace.ts";
 import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
-import { decodeFeedCursor } from "../domain/projection.ts";
 import { AssetStore } from "../ports/assets.ts";
-import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
+import { NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
-import { WorkspaceStore, type BoardPorts, type BoardVersion } from "../ports/workspace.ts";
+import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
-import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
-
-const SIGNAL_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
-  "card.written",
-  "card.deleted",
-  "mark.created",
-  "mark.resolved",
-  "review.submitted",
-  "board.restored",
-]);
+import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
+import { findIn } from "./workspace-registry.ts";
+import { makeBoardStateReader } from "./board-state-reader.ts";
+import { makeWorkspaceEdits } from "./workspace-edits.ts";
+import { makeWorkspaceViews } from "./workspace-views.ts";
+import { makePaletteOverride } from "./palette-override.ts";
 
 interface OpenBoard {
   readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
@@ -46,92 +31,10 @@ interface OpenBoard {
   readonly scope: Scope.Closeable | null;
 }
 
-type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId" | "marksOnly">;
-
-const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
-  ...signal,
-  seq: 0,
-  type: "workspace.updated",
-  at,
-  cardId: null,
-  markId: null,
-});
-
-const publishSignal = (signals: PubSub.PubSub<DeskEvent>, signal: WorkspaceSignal): Effect.Effect<void> =>
-  Effect.flatMap(nowIso, (at) => PubSub.publish(signals, workspaceEvent(signal, at))).pipe(Effect.asVoid);
-
-export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
-
 interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
   readonly assetBudgetBytes?: number;
   readonly onEvent?: BoardEventTap;
 }
-
-const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: BoardId): Effect.Effect<void> =>
-  tap === undefined ? Effect.void : Effect.ignore(Effect.try(() => tap(event, boardId)));
-
-const linkBus = (
-  bus: EventBusShape,
-  signals: PubSub.PubSub<DeskEvent>,
-  boardId: BoardId,
-  tap: (event: DeskEvent) => Effect.Effect<void>,
-): EventBusShape => ({
-  ...bus,
-  publish: (event, status) =>
-    Effect.andThen(
-      Effect.tap(bus.publish(event, status), () => tap(event)),
-      SIGNAL_EVENTS.has(event.type)
-        ? publishSignal(signals, {
-            ...Struct.pick(event, ["instance", "authorKind"]),
-            boardId,
-            marksOnly: event.type.startsWith("mark.") || event.type === "review.submitted",
-          })
-        : Effect.void,
-    ),
-  subscribe: (since, exclude) =>
-    Stream.merge(bus.subscribe(since, exclude), Stream.fromPubSub(signals), { haltStrategy: "left" }),
-});
-
-const notFound = (what: string) =>
-  new NotFoundError({ message: `${what} not found. Call list_projects for valid ids.` });
-const conflict = (what: string) => new ConflictError({ message: `${what} already exists`, currentBaseVersion: null });
-const badRequest = (message: string) => new BadRequestError({ message, issues: [] });
-
-const findIn = <A extends { readonly id: string }>(items: ReadonlyArray<A>, id: string, what: string) => {
-  const found = items.find((item) => item.id === id);
-  return found === undefined ? Effect.fail(notFound(what)) : Effect.succeed(found);
-};
-
-const replaceIn = <A extends { readonly id: string }>(items: ReadonlyArray<A>, next: A): ReadonlyArray<A> =>
-  items.map((item) => (item.id === next.id ? next : item));
-
-const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<string> =>
-  new Set(items.map((item) => item.id));
-
-interface CachedBoardState {
-  readonly seq: number;
-  readonly head: string | null;
-  readonly state: BoardSummary;
-}
-
-const sameBoardStates = (
-  a: ReadonlyArray<BoardSummary>,
-  b: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardSummary }>,
-): boolean => a.length === b.length && a.every((state, idx) => b[idx]?.state === state);
-
-const MAX_FEED_LIMIT_CACHE = 16;
-
-const makePaletteOverride = <S extends BoardSummary>() => {
-  const cache = new WeakMap<S, { readonly palette: Palette; readonly state: S }>();
-  return (state: S, palette: Palette | undefined): S => {
-    if (palette === undefined || state.palette === palette) return state;
-    const cached = cache.get(state);
-    if (cached?.palette === palette) return cached.state;
-    const next: S = { ...state, palette };
-    cache.set(state, { palette, state: next });
-    return next;
-  };
-};
 
 export const makeWorkspaceHandlers = (
   opts: WorkspaceHandlerOptions,
@@ -144,21 +47,10 @@ export const makeWorkspaceHandlers = (
     const lock = yield* Semaphore.make(1);
     const assetLock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
-    const boardStates = new Map<BoardId, CachedBoardState>();
     const overrideStatePalette = makePaletteOverride<BoardState>();
     const overrideMetaPalette = makePaletteOverride<BoardSummary>();
     let registry: WorkspaceRegistry = yield* storage.read();
-    let cachedWorkspace: {
-      readonly registry: WorkspaceRegistry;
-      readonly palette: Palette;
-      readonly states: ReadonlyArray<BoardSummary>;
-      readonly view: WorkspaceView;
-    } | null = null;
-    let cachedFeed: {
-      readonly registry: WorkspaceRegistry;
-      readonly states: ReadonlyArray<BoardSummary>;
-      readonly byLimit: Map<number, FeedView>;
-    } | null = null;
+    const readRegistry = () => registry;
 
     const persist = Effect.fn(function* <A, E>(
       change: (latest: WorkspaceRegistry) => Effect.Effect<readonly [WorkspaceRegistry, A], E>,
@@ -246,11 +138,17 @@ export const makeWorkspaceHandlers = (
         return open !== undefined ? Effect.succeed(open) : lock.withPermits(1)(ensureOpen(id));
       });
 
+    const { readBoards, readBoardContents, forgetBoardState } = makeBoardStateReader({
+      readRegistry,
+      openOrFetch,
+      boardVersions: storage.boardVersions,
+    });
+
     const closeBoard = (id: BoardId): Effect.Effect<void> =>
       Effect.suspend(() => {
         const scope = boards.get(id)?.scope ?? null;
         boards.delete(id);
-        boardStates.delete(id);
+        forgetBoardState(id);
         return scope === null ? Effect.void : Scope.close(scope, Exit.void);
       });
 
@@ -259,229 +157,15 @@ export const makeWorkspaceHandlers = (
         Effect.map(readBoardMeta(open.store), (state) => boardSummaryView(record, state)),
       );
 
-    const ignoreDeleted = <A>(
-      boardId: BoardId,
-      effect: Effect.Effect<ReadonlyArray<A>, NotFoundError | InternalError>,
-    ) =>
-      effect.pipe(
-        Effect.catchIf(
-          () => registry.boards.every(({ id }) => id !== boardId),
-          () => Effect.succeed([]),
-        ),
-      );
-
-    const readOneBoard = (board: BoardRecord, expected?: BoardVersion) =>
-      ignoreDeleted(
-        board.id,
-        openOrFetch(board.id).pipe(
-          Effect.flatMap((open) => readBoardMeta(open.store)),
-          Effect.map((state) => {
-            const seq = expected?.seq ?? state.seq;
-            const head = expected?.head ?? state.head;
-            boardStates.set(board.id, { seq, head, state });
-            return [{ board, state }];
-          }),
-        ),
-      );
-
-    const readBoardContents = (board: BoardRecord) =>
-      ignoreDeleted(
-        board.id,
-        openOrFetch(board.id).pipe(
-          Effect.flatMap((open) => open.store.snapshot()),
-          Effect.map((state) => state.cards.map((card) => card.content)),
-        ),
-      );
-
-    const readBoards = (records: ReadonlyArray<BoardRecord>) => {
-      if (records.length === 0) return Effect.succeed([]);
-      const probe = storage.boardVersions;
-      if (probe === undefined) {
-        return Effect.map(
-          Effect.forEach(records, (board) => readOneBoard(board), { concurrency: "unbounded" }),
-          (found) => found.flat(),
-        );
-      }
-      return Effect.flatMap(probe(records.map((board) => board.id)), (versions) =>
-        Effect.map(
-          Effect.forEach(
-            records,
-            (board) => {
-              const version = versions.get(board.id);
-              const cached = boardStates.get(board.id);
-              if (
-                cached !== undefined &&
-                version !== undefined &&
-                cached.seq === version.seq &&
-                cached.head === version.head
-              ) {
-                return Effect.succeed([{ board, state: cached.state }]);
-              }
-              return readOneBoard(board, version);
-            },
-            { concurrency: "unbounded" },
-          ),
-          (found) => found.flat(),
-        ),
-      );
-    };
-
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
 
-    const createProject = Effect.fn(function* (
-      req: { readonly name: string; readonly id?: ProjectId },
-      caller: Caller,
-    ) {
-      yield* requireScope(caller, "write");
-      const add = Effect.fn(function* (latest: WorkspaceRegistry) {
-        const taken = idsOf(latest.projects);
-        const id = req.id ?? newProjectId(req.name, taken);
-        if (taken.has(id)) return yield* conflict(`Project ${id}`);
-        const project: ProjectRecord = { id, name: req.name, createdAt: yield* nowIso };
-        return [{ ...latest, projects: [...latest.projects, project] }, project] as const;
-      });
-      return yield* persist(add, caller);
+    const { createProject, updateProject, deleteProject, createBoard, updateBoard, deleteBoard } = makeWorkspaceEdits({
+      persist,
+      dropBoards,
+      summary,
     });
-
-    const updateProject = Effect.fn(function* (id: ProjectId, req: { readonly name: string }, caller: Caller) {
-      yield* requireScope(caller, "edit");
-      const rename = Effect.fn(function* (latest: WorkspaceRegistry) {
-        const project = { ...(yield* findIn(latest.projects, id, `Project ${id}`)), name: req.name };
-        return [{ ...latest, projects: replaceIn(latest.projects, project) }, project] as const;
-      });
-      return yield* persist(rename, caller);
-    });
-
-    const deleteProject = Effect.fn(function* (id: ProjectId, caller: Caller) {
-      yield* requireHuman(caller, "delete projects");
-      if (id === DEFAULT_PROJECT_ID) return yield* badRequest("Project default cannot be deleted.");
-      const remove = Effect.fn(function* (latest: WorkspaceRegistry) {
-        yield* findIn(latest.projects, id, `Project ${id}`);
-        const owned = latest.boards.filter((board) => board.projectId === id).map((board) => board.id);
-        if (owned.includes(DEFAULT_BOARD_ID)) {
-          return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
-        }
-        yield* dropBoards(owned);
-        const projects = latest.projects.filter((project) => project.id !== id);
-        return [
-          { ...latest, projects, boards: latest.boards.filter((board) => board.projectId !== id) },
-          null,
-        ] as const;
-      });
-      yield* persist(remove, caller);
-      return { deleted: true as const };
-    });
-
-    const createBoard = Effect.fn(function* (
-      req: { readonly projectId: ProjectId; readonly name: string; readonly id?: BoardId },
-      caller: Caller,
-    ) {
-      yield* requireScope(caller, "write");
-      const add = Effect.fn(function* (latest: WorkspaceRegistry) {
-        yield* findIn(latest.projects, req.projectId, `Project ${req.projectId}`);
-        const taken = idsOf(latest.boards);
-        const id = req.id ?? newBoardId(req.name, taken);
-        if (taken.has(id)) return yield* conflict(`Board ${id}`);
-        const now = yield* nowIso;
-        const board: BoardRecord = {
-          generation: `${now}/${yield* Random.nextInt}`,
-          id,
-          projectId: req.projectId,
-          name: req.name,
-          settled: false,
-          settledAt: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-        return [{ ...latest, boards: [...latest.boards, board] }, board] as const;
-      });
-      return yield* summary(yield* persist(add, caller));
-    });
-
-    const updateBoard = Effect.fn(function* (
-      id: BoardId,
-      req: Parameters<WorkspaceHandlers["updateBoard"]>[1],
-      caller: Caller,
-    ) {
-      yield* requireScope(caller, "edit");
-      const patch = Effect.fn(function* (latest: WorkspaceRegistry) {
-        const current = yield* findIn(latest.boards, id, `Board ${id}`);
-        if (req.projectId !== undefined) yield* findIn(latest.projects, req.projectId, `Project ${req.projectId}`);
-        const board = applyBoardPatch(current, req, yield* nowIso);
-        return [{ ...latest, boards: replaceIn(latest.boards, board) }, board] as const;
-      });
-      return yield* summary(yield* persist(patch, caller));
-    });
-
-    const deleteBoard = Effect.fn(function* (id: BoardId, caller: Caller) {
-      yield* requireHuman(caller, "delete boards");
-      if (id === DEFAULT_BOARD_ID) return yield* badRequest("Board main cannot be deleted.");
-      const remove = Effect.fn(function* (latest: WorkspaceRegistry) {
-        yield* findIn(latest.boards, id, `Board ${id}`);
-        yield* dropBoards([id]);
-        return [{ ...latest, boards: latest.boards.filter((board) => board.id !== id) }, null] as const;
-      });
-      yield* persist(remove, caller);
-      return { deleted: true as const };
-    });
-
-    const view = Effect.fn(function* (caller: Caller) {
-      yield* requireScope(caller, "read");
-      const current = registry;
-      const found = yield* readBoards(current.boards);
-      const palette =
-        current.palette ??
-        found.find(({ board }) => board.id === DEFAULT_BOARD_ID)?.state.palette ??
-        (yield* currentPalette());
-      if (
-        cachedWorkspace !== null &&
-        cachedWorkspace.registry === current &&
-        cachedWorkspace.palette === palette &&
-        sameBoardStates(cachedWorkspace.states, found)
-      ) {
-        return cachedWorkspace.view;
-      }
-      const next: WorkspaceView = {
-        projects: current.projects,
-        boards: found.map(({ board, state }) => boardSummaryView(board, state)),
-        palette,
-      };
-      cachedWorkspace = { registry: current, palette, states: found.map(({ state }) => state), view: next };
-      return next;
-    });
-
-    const cachedDefaultFeed = (
-      current: WorkspaceRegistry,
-      found: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardSummary }>,
-      query: FeedQuery,
-    ): FeedView => {
-      const limit = query.limit ?? -1;
-      if (cachedFeed !== null && cachedFeed.registry === current && sameBoardStates(cachedFeed.states, found)) {
-        const hit = cachedFeed.byLimit.get(limit);
-        if (hit !== undefined) return hit;
-        const computed = recentFeed(found, query);
-        if (cachedFeed.byLimit.size !== MAX_FEED_LIMIT_CACHE) cachedFeed.byLimit.set(limit, computed);
-        return computed;
-      }
-      const computed = recentFeed(found, query);
-      cachedFeed = {
-        registry: current,
-        states: found.map(({ state }) => state),
-        byLimit: new Map([[limit, computed]]),
-      };
-      return computed;
-    };
-
-    const feed = Effect.fn(function* (query: FeedQuery, caller: Caller) {
-      yield* requireScope(caller, "read");
-      if (query.cursor !== undefined && query.cursor !== "" && decodeFeedCursor(query.cursor) === null) {
-        return yield* badRequest("invalid pagination cursor");
-      }
-      const current = registry;
-      const found = yield* readBoards(current.boards.filter((board) => !board.settled));
-      return query.cursor === undefined ? cachedDefaultFeed(current, found, query) : recentFeed(found, query);
-    });
+    const { view, feed } = makeWorkspaceViews({ readRegistry, readBoards, currentPalette });
 
     const assetPolicy = {
       store: Context.get(context, AssetStore),

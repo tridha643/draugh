@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import type { MutationEvent } from "../../ports/board-store.ts";
 import type { InternalError } from "../../ports/errors.ts";
 import type { Sql } from "postgres";
-import type { InstanceId, Palette } from "../../domain/board.ts";
+import type { InstanceId } from "../../domain/board-ids.ts";
+import type { Palette } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import {
   applyHistoryDelta,
@@ -18,7 +19,9 @@ import {
   type StoredCard,
 } from "./records.ts";
 import { runDatabaseCall } from "./database.ts";
-import { readBoardAtomic, readCardsByIds, saveIdempotencyEntry, saveRevision, writeBoardRecords } from "./tables.ts";
+import { readBoardAtomic, saveRevision, writeBoardRecords } from "./tables.ts";
+import { readCardsByIds } from "./card-rows.ts";
+import { saveIdempotencyEntry } from "./idempotency-rows.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
 

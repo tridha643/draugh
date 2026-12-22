@@ -13,7 +13,9 @@ import {
   tid,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { baseVersionOf, type CanvasFrame, type CardRecord } from "../domain/board.ts";
+import { baseVersionOf } from "../domain/board-ids.ts";
+import type { CanvasFrame } from "../domain/canvas-shapes.ts";
+import type { CardRecord } from "../domain/board.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
 import type { XPostSnapshot } from "../ports/hydrator.ts";

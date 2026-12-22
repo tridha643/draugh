@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { GEO_KINDS, OUTLINES, portReach, type GeoKind } from "./geo.ts";
+import { GEO_KINDS, type GeoKind } from "./geo.ts";
+import { OUTLINES, portReach } from "./shape-outlines.ts";
 
 const directions = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((y) => ({ x, y }))).filter(({ x, y }) => x || y);
 

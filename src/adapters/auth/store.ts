@@ -1,13 +1,7 @@
-import { execFile } from "node:child_process";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { promisify } from "node:util";
-import { Effect, Layer, Option, Schema } from "effect";
-import type { Caller } from "../../domain/api.ts";
-import { InstanceId, SCOPES, Scope, parseInstanceId } from "../../domain/board.ts";
-import { isTailnetOrLoopbackIp, type LoginAllowlist } from "../../domain/env.ts";
-import { approvalTime, directGrant, reviewedGrant } from "./grant.ts";
-import { agentToken, createTicket, isMcpToken, isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "./enrollment.ts";
+import { randomBytes } from "node:crypto";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { Effect, Layer, Schema } from "effect";
+import { InstanceId } from "../../domain/board-ids.ts";
 import {
   AuthStore,
   type AgentGrant,
@@ -17,153 +11,37 @@ import {
   type EnrollmentTicket,
 } from "../../ports/auth.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../../ports/errors.ts";
-
-const execFileAsync = promisify(execFile);
+import { approvalTime, directGrant, reviewedGrant } from "./grant.ts";
+import { agentToken, createTicket, isMcpToken, isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "./enrollment.ts";
+import {
+  loadFile,
+  toIndexedGrant,
+  type AuthFile,
+  type Enrollment,
+  tokenHash,
+  toAgentGrant,
+  grantChanged,
+  hashMatches,
+} from "./auth-file.ts";
+import { type WhoisOptions, makeWhoisLookup } from "./whois-lookup.ts";
 
 const ENROLL_RETRY_AFTER_SECONDS = 60;
-const WHOIS_CACHE_TTL_MS = 30 * 1000;
 
-const HUMAN_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
-
-const LOCAL_HUMAN: Caller = {
-  kind: "human",
-  instance: Schema.decodeSync(InstanceId)("local@loopback"),
-  scopes: HUMAN_SCOPES,
-};
-
-const Enrollment = Schema.Struct({
-  enrollmentId: Schema.String,
-  userCode: Schema.String,
-  instance: InstanceId,
-  host: Schema.optionalKey(Schema.String),
-  requestedScopes: Schema.optionalKey(Schema.Array(Scope)),
-  status: Schema.Literals(["pending", "approved", "claimed", "denied"]),
-  approvedBy: Schema.optionalKey(InstanceId),
-  expiresAt: Schema.String,
-});
-type Enrollment = typeof Enrollment.Type;
-
-const StoredGrant = Schema.Struct({
-  apiOnly: Schema.optionalKey(Schema.Boolean),
-  remoteMcp: Schema.optionalKey(Schema.Boolean),
-  instance: InstanceId,
-  scopes: Schema.Array(Scope),
-  approvedBy: InstanceId,
-  approvedAt: Schema.String,
-  tokenHash: Schema.String,
-});
-type StoredGrant = typeof StoredGrant.Type;
-
-const AuthFile = Schema.Struct({ enrollments: Schema.Array(Enrollment), grants: Schema.Array(StoredGrant) });
-type AuthFile = typeof AuthFile.Type;
-const StoredFile = Schema.Struct({ enrollments: Schema.Array(Schema.Unknown), grants: Schema.Array(StoredGrant) });
-const isStoredEnrollment = Schema.is(Enrollment);
-
-const WhoisPayload = Schema.Struct({
-  Node: Schema.optional(
-    Schema.Struct({
-      Tags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-      ComputedName: Schema.optional(Schema.String),
-      Hostinfo: Schema.optional(Schema.Struct({ Hostname: Schema.optional(Schema.String) })),
-    }),
-  ),
-  UserProfile: Schema.optional(Schema.Struct({ LoginName: Schema.optional(Schema.String) })),
-});
-type WhoisPayload = typeof WhoisPayload.Type;
-
-export type CommandRunner = (file: string, args: ReadonlyArray<string>) => Promise<string>;
-
-export interface AuthStoreOptions {
+export interface AuthStoreOptions extends WhoisOptions {
   readonly persistPath?: string;
   readonly approveBaseUrl?: string;
   readonly maxPendingEnrollments?: number;
-  readonly tailscaleLogins?: LoginAllowlist;
-  readonly tailscaleServe?: boolean;
-  readonly exeDevEmails?: LoginAllowlist;
-  readonly runCommand?: CommandRunner;
   readonly now?: () => number;
 }
 
-const defaultRunner: CommandRunner = async (file, args) => (await execFileAsync(file, [...args])).stdout;
-
-const grantChanged = () =>
-  new ConflictError({
-    message: "Reserved identity or grant changed. Refresh before replacing.",
-    currentBaseVersion: null,
-  });
-
-const sha256 = (text: string): Buffer => createHash("sha256").update(text).digest();
-
-const toAgentGrant = (grant: StoredGrant): AgentGrant => ({
-  ...(grant.apiOnly ? { apiOnly: true } : {}),
-  ...(grant.remoteMcp ? { remoteMcp: true } : {}),
-  instance: grant.instance,
-  scopes: grant.scopes,
-  approvedBy: grant.approvedBy,
-  approvedAt: grant.approvedAt,
-});
-
-interface IndexedGrant {
-  readonly hashBuf: Buffer;
-  readonly caller: Caller;
-}
-
-const toIndexedGrant = (grant: StoredGrant): IndexedGrant => ({
-  hashBuf: Buffer.from(grant.tokenHash, "hex"),
-  caller: {
-    kind: "agent",
-    instance: grant.instance,
-    scopes: new Set(grant.scopes),
-    ...(grant.apiOnly ? { apiOnly: true } : {}),
-    ...(grant.remoteMcp ? { remoteMcp: true } : {}),
-  },
-});
-
-const hashMatches = (stored: Buffer, presented: Buffer): boolean =>
-  stored.length === presented.length && timingSafeEqual(stored, presented);
-
-const slug = (raw: string, max: number): string =>
-  raw
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+/, "")
-    .slice(0, max);
-
-const nodeNameOf = (node: WhoisPayload["Node"]): string => node?.ComputedName ?? node?.Hostinfo?.Hostname ?? "tailnet";
-
-export const instanceFromWhois = (payload: WhoisPayload): InstanceId | null => {
-  const login = payload.UserProfile?.LoginName ?? "";
-  if (login === "tagged-devices" || payload.Node?.Tags?.length) return null;
-  const [user = ""] = login.split("@");
-  const [host = ""] = nodeNameOf(payload.Node).split(".");
-  return parseInstanceId(`${slug(user, 32)}@${slug(host, 64)}`);
-};
-
-const decodeWhois = Schema.decodeUnknownOption(Schema.fromJsonString(WhoisPayload));
-
-const normalizeIp = (raw: string): string =>
-  raw
-    .trim()
-    .toLowerCase()
-    .replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
-
-const loadFile = (path: string | undefined): AuthFile => {
-  if (path === undefined || !existsSync(path)) return { enrollments: [], grants: [] };
-  const file = Schema.decodeUnknownSync(Schema.fromJsonString(StoredFile))(readFileSync(path, "utf8"));
-  return { grants: file.grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
-};
-
 export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape => {
   const now = options.now ?? Date.now;
-  const runCommand = options.runCommand ?? defaultRunner;
   const approveBase = options.approveBaseUrl ?? "";
   const maxPending = options.maxPendingEnrollments ?? MAX_PENDING_ENROLLMENTS;
   const loaded = loadFile(options.persistPath);
   let enrollments = new Map(loaded.enrollments.map((e) => [e.enrollmentId, e]));
   const grants = new Map(loaded.grants.map((g) => [g.instance, g]));
   const bearerIndex = new Map(loaded.grants.map((g) => [g.tokenHash, toIndexedGrant(g)]));
-  const whoisCache = new Map<string, { readonly caller: Caller; readonly expiresAt: number }>();
-  const whoisInFlight = new Map<string, Promise<Caller | null>>();
 
   const persist = (nextEnrollments: typeof enrollments, nextGrants = grants): void => {
     if (options.persistPath === undefined) return;
@@ -191,7 +69,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const saveGrant = (details: Omit<AgentGrant, "approvedAt">, token: string, claimed?: Enrollment): AgentGrant => {
     const previous = grants.get(details.instance);
     const approvedAt = approvalTime(now(), previous?.approvedAt);
-    const grant = { ...details, approvedAt, tokenHash: sha256(token).toString("hex") };
+    const grant = { ...details, approvedAt, tokenHash: tokenHash(token).toString("hex") };
     const next = retireRequests(grant.instance);
     if (claimed) next.set(claimed.enrollmentId, { ...claimed, status: "claimed" });
     persist(next, new Map(grants).set(grant.instance, grant));
@@ -257,38 +135,6 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     if (isExpired(enrollment)) return { status: "expired" };
     if (enrollment.status !== "approved") return { status: enrollment.status };
     return enrollment.approvedBy ? claim(enrollment, enrollment.approvedBy) : { status: "denied" };
-  };
-
-  const allowedHuman = (payload: WhoisPayload, allowed = options.tailscaleLogins): Caller | null => {
-    const login = payload.UserProfile?.LoginName?.toLowerCase();
-    if (!login || !allowed?.has(login) || payload.Node?.Tags?.length) return null;
-    const instance = "get" in allowed ? (allowed.get(login) ?? null) : instanceFromWhois(payload);
-    return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
-  };
-
-  const resolveWhois = (ip: string): Promise<Caller | null> => {
-    const existing = whoisInFlight.get(ip);
-    if (existing !== undefined) return existing;
-    const pending = runCommand("tailscale", ["whois", "--json", ip])
-      .then(
-        (stdout) => Option.match(decodeWhois(stdout), { onNone: () => null, onSome: allowedHuman }),
-        () => null,
-      )
-      .then((caller) => {
-        if (caller !== null) whoisCache.set(ip, { caller, expiresAt: now() + WHOIS_CACHE_TTL_MS });
-        return caller;
-      })
-      .finally(() => {
-        whoisInFlight.delete(ip);
-      });
-    whoisInFlight.set(ip, pending);
-    return pending;
-  };
-
-  const whoisTailnet = (ip: string): Effect.Effect<Caller | null> => {
-    const cached = whoisCache.get(ip);
-    if (cached !== undefined && cached.expiresAt > now()) return Effect.succeed(cached.caller);
-    return Effect.promise(() => resolveWhois(ip));
   };
 
   return {
@@ -387,22 +233,11 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     verifyBearer: (token, oauthMcp) =>
       Effect.sync(() => {
         if (token === "" || bearerIndex.size === 0 || (!oauthMcp && isMcpToken(token))) return null;
-        const presented = sha256(token);
+        const presented = tokenHash(token);
         const entry = bearerIndex.get(presented.toString("hex"));
         return entry !== undefined && hashMatches(entry.hashBuf, presented) ? entry.caller : null;
       }),
-    whois: (rawIp, proxyLogin, viaServeSocket) =>
-      Effect.suspend(() => {
-        const ip = normalizeIp(rawIp);
-        const UserProfile = { LoginName: proxyLogin?.trim() };
-        if (viaServeSocket) return Effect.succeed(allowedHuman({ UserProfile }));
-        if (ip !== "127.0.0.1" && ip !== "::1")
-          return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
-        if (options.exeDevEmails?.size)
-          return Effect.succeed(allowedHuman({ UserProfile, Node: { ComputedName: "exe-dev" } }, options.exeDevEmails));
-        if (options.tailscaleServe) return Effect.succeed(allowedHuman({ UserProfile }));
-        return Effect.succeed(proxyLogin === undefined ? LOCAL_HUMAN : null);
-      }),
+    whois: makeWhoisLookup(options, now),
   };
 };
 

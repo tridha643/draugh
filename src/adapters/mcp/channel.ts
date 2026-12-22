@@ -1,9 +1,14 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { Option, Schema, Struct } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import { channelNotice, eventNameOf, splitSseChunk, type ChannelNotice } from "../../domain/events.ts";
+import { channelNotice, type ChannelNotice } from "../../domain/channel-notice.ts";
+import { eventNameOf } from "../../domain/events.ts";
+import { splitSseChunk } from "../../domain/sse-chunks.ts";
 import { BoardId } from "../../domain/workspace.ts";
-import { decodeJsonRpcRequest, initializeResult, rpcError, rpcResult, serveLines, withMcpBoard } from "./server.ts";
+import { decodeJsonRpcRequest, rpcError, rpcResult } from "./json-rpc.ts";
+import { initializeResult } from "./initialize.ts";
+import { serveLines } from "./line-reader.ts";
+import { withMcpBoard } from "./board-calls.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const CLAUDE_CHANNEL = "claude/channel";

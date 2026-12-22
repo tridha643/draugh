@@ -1,6 +1,7 @@
 import { Context, type Effect } from "effect";
 import type { ApproveRequest, Caller, EnrollRequest, IssueGrantRequest, RevokeRequest } from "../domain/api.ts";
-import type { InstanceId, Scope } from "../domain/board.ts";
+import type { InstanceId } from "../domain/board-ids.ts";
+import type { Scope } from "../domain/board.ts";
 import type { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "./errors.ts";
 
 export interface EnrollmentTicket {

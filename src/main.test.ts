@@ -16,8 +16,10 @@ import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
-import { baseVersionOf } from "./domain/board.ts";
-import { parseCliArgs, shellQuote, startCli } from "./main.ts";
+import { baseVersionOf } from "./domain/board-ids.ts";
+import { parseCliArgs } from "./cli/cli-args.ts";
+import { shellQuote } from "./cli/trace-commands.ts";
+import { startCli } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
 
@@ -1947,6 +1949,21 @@ describe("T3 Code thread routing", () => {
 });
 
 describe("main board commands over --url", () => {
+  it("sends the commit message with a put, and the commit and reply with an ack", async () => {
+    const cli = makeCli();
+    const { sent, fetchImpl } = recordingFetch(() => new Response("boom", { status: 502 }));
+    const remote = (...argv: ReadonlyArray<string>) => cli.run([...argv, "--url", "http://desk.test"], { fetchImpl });
+    const base = `sha256:${"0".repeat(64)}`;
+    await remote("put", "notes", cli.file("notes.md", "# v1"), "--base", base, "-m", "first draft");
+    await remote("ack", "m1", "--commit", "abc1234", "done", "now");
+    await remote("ack", "m1");
+    expect(sent.map(({ body }) => body)).toEqual([
+      expect.objectContaining({ commitMessage: "first draft" }),
+      { status: "addressed", commitSha: "abc1234", body: "done now" },
+      { status: "seen" },
+    ]);
+  });
+
   it("runs ls, put, read, marks, wait, upload, asset-url, version, compact watch, and mcp against a running Draugh", async () => {
     const [port, sandboxPort] = [await freePort(), await freePort()];
     const cli = makeCli({ DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) });

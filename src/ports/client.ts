@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { AckMarkRequest, DeskEvent, ListMarksQuery, PutCardRequest } from "../domain/api.ts";
 import type { AssetUpload } from "../domain/assets.ts";
-import type { CardId, MarkId } from "../domain/board.ts";
+import type { CardId, MarkId } from "../domain/board-ids.ts";
 
 export const CliMark = Schema.Struct({
   id: Schema.String,

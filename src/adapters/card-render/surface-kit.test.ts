@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PALETTES } from "../../domain/board-values.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, kitSummaries, paletteCss } from "./surface-kit.ts";
+import { ARROW_DEFS, HTML_KIT_CSS } from "./surface-kit.ts";
+import { PALETTE_TOKENS, paletteCss } from "./palette-tokens.ts";
+import { kitAssets, kitSummaries } from "./kit-assets.ts";
 
 describe("adapters/card-render/surface-kit", () => {
   it("summarizes the built-in kit and each opt-in kit for discovery, without payloads", () => {

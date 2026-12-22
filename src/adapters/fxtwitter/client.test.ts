@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { parseTweetRef, type TweetRef } from "../../domain/board.ts";
+import { parseTweetRef, type TweetRef } from "../../domain/tweet-ref.ts";
 import { MAX_X_RESPONSE_BYTES } from "../../domain/limits.ts";
-import { makeXHydrator, syndicationToken } from "./client.ts";
+import { makeXHydrator } from "./client.ts";
+import { syndicationToken } from "./fallback-posts.ts";
 
 type Route = { readonly status: number; readonly body: unknown } | "network-error";
 
@@ -123,7 +124,9 @@ describe("adapters/fxtwitter/client", () => {
       thread: [
         { id: "111", text: "1/2 first", author: { screen_name: "alice" } },
         { id: 112, text: "2/2 second", author: { screen_name: "alice" } },
+        { id: "113" },
         { id: "not-a-snowflake", text: "dropped" },
+        { text: "dropped, no id" },
       ],
     };
     const routes = { [FX_STATUS]: { status: 200, body: fxPost }, [FX_THREAD]: { status: 200, body: thread } };
@@ -131,6 +134,7 @@ describe("adapters/fxtwitter/client", () => {
     expect((await Effect.runPromise(withThread.effect)).thread).toEqual([
       { id: "111", authorHandle: "alice", text: "1/2 first" },
       { id: "112", authorHandle: "alice", text: "2/2 second" },
+      { id: "113", authorHandle: null, text: "" },
     ]);
     expect(withThread.fake.requested).toEqual([`${FX_STATUS}111`, `${FX_THREAD}111`]);
 
@@ -200,6 +204,12 @@ describe("adapters/fxtwitter/client", () => {
       source: "syndication",
     });
     expect(fake.requested.at(-1)).toBe(`${SYN}?id=444&token=${syndicationToken("444")}`);
+  });
+
+  it("keeps the handle from the link when syndication names no author", async () => {
+    const routes = { [SYN]: { status: 200, body: { id_str: "444", text: "syndicated" } } };
+    const { effect } = hydrate(routes, "https://x.com/dan/status/444");
+    expect(await Effect.runPromise(effect)).toMatchObject({ authorHandle: "dan", source: "syndication" });
   });
 
   it("maps 404s, error envelopes, and tombstones to NotFoundError without fallbacks", async () => {

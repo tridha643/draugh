@@ -7,7 +7,7 @@ import {
   PutCardRequest,
   RevertCardRequest,
 } from "../../../domain/api.ts";
-import { type CardId, parseCardId } from "../../../domain/board.ts";
+import { type CardId, parseCardId } from "../../../domain/board-ids.ts";
 import { cardMarkdown } from "../../../domain/markdown-export.ts";
 import { CARD_DETAIL_FIELDS, splitCsv } from "../../../domain/projection.ts";
 import type { CardDetailView } from "../../../domain/views.ts";
@@ -32,7 +32,7 @@ import {
 } from "../request-params.ts";
 import type { ParsedUrl } from "../request-url.ts";
 import { memoJsonBuf, sendJson, sendJsonRaw, sendNdjson, sendPng, sendResponseBody } from "../responses.ts";
-import { withCardDiagnostics } from "../../card-render/rich-card.ts";
+import { withCardDiagnostics } from "../../card-render/markdown-card.ts";
 import type { AuthedRouteHandlers } from "../route-handlers.ts";
 import { EMPTY_BOARD_QUERY } from "./board.ts";
 

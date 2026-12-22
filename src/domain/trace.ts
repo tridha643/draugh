@@ -1,5 +1,5 @@
 import { Option, Predicate, Schema } from "effect";
-import { CardId } from "./board.ts";
+import { CardId } from "./board-ids.ts";
 import { decodeIndexCursor, encodeIndexCursor } from "./projection.ts";
 import { MAX_TRACE_STEPS, TRACE_ASSET_URL_RE, TRACE_STEP_KINDS, TRACE_STEP_STATUSES } from "./trace-format.ts";
 

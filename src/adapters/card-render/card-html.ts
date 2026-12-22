@@ -1,16 +1,14 @@
-import type { CardId, CardKind, CardMeta, HtmlKit } from "../../domain/board.ts";
-import { escapeHtml } from "../../domain/views.ts";
-import {
-  CARD_FONT_LINK,
-  RICH_CARD_CSS,
-  renderCodeCard,
-  renderDiffCard,
-  renderJsonCard,
-  renderMarkdownCard,
-  renderTerminalCard,
-} from "./rich-card.ts";
+import type { CardId } from "../../domain/board-ids.ts";
+import type { CardKind, CardMeta, HtmlKit } from "../../domain/card-meta.ts";
+import { escapeHtml } from "../../domain/html-escape.ts";
+import { CARD_FONT_LINK, RICH_CARD_CSS } from "./rich-card-css.ts";
+import { renderCodeCard, renderTerminalCard } from "./rich-card.ts";
+import { renderDiffCard } from "./diff-card.ts";
+import { renderJsonCard } from "./json-card.ts";
+import { renderMarkdownCard } from "./markdown-card.ts";
 import { renderShaderCard } from "./shader-card.ts";
-import { HTML_KIT_CSS, kitAssets } from "./surface-kit.ts";
+import { HTML_KIT_CSS } from "./surface-kit.ts";
+import { kitAssets } from "./kit-assets.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
 
 export interface SandboxCard {

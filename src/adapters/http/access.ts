@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
-import { InstanceId } from "../../domain/board.ts";
+import { InstanceId } from "../../domain/board-ids.ts";
 import type { PublicReadMode } from "../../domain/env.ts";
 
 export const PUBLIC_READER: Caller = {

@@ -1,15 +1,15 @@
 # Domain Glossary
 
 - **Board**: A spatial workspace stored in Postgres with live updates through Kyber: cards, lineage edges, marks, assets, and a monotonic `seq` event counter.
-- **Card**: One artifact of one kind (`CARD_KINDS` in `src/domain/board.ts`), placed on the floor by a `Frame`, and versioned by a SHA-256 `baseVersion` plus immutable revisions.
+- **Card**: One artifact of one kind (`CARD_KINDS` in `src/domain/board-values.ts`), placed on the floor by a `Frame`, and versioned by a SHA-256 `baseVersion` plus immutable revisions.
 - **Mark**: A red-pen annotation (strokes, shapes, and/or a margin note `#m1`) layered above cards, with `authorKind` `human` (absent on older marks) or `agent`. Agents acknowledge human marks via `seen_by` (`seen | working | addressed`); only humans resolve them.
 - **Agent Note**: A mark with `authorKind: "agent"`: a cobalt sticky note with no strokes or shapes, auto-placed beside what it pins to. Its author may edit and resolve it; it never enters `userFeedback[]` or `mark.created` webhooks.
 - **Annotation**: A server-laid-out canvas edit from `add_callout` / `add_highlight`: a callout label with a bound arrow, or a box, ellipse, or titled frame around targets.
 - **Section Target**: An annotation target `{ kind: "section", cardId, selector, textSnippet? }` inside a live card; the browser fits its box to the element's live rect.
 - **Instance (`name@label`)**: Authenticated caller identity: `tri@mac` via Tailscale WhoIs for humans, `codex@vps-1` via a device-code bearer grant for agents.
 - **Delivered-Once `userFeedback[]`**: Per-instance watermark that drains undelivered human marks (never agent notes) once onto each agent write response, so agents see feedback without polling.
-- **Wire View**: An explicit response projection in `src/domain/views.ts`. Writes and lists never echo a card body, and `read_card` caps text by default.
-- **Sandbox (`/s/:id`)**: The isolated origin (`:4243`) that serves HTML cards with `sandbox="allow-scripts"` and never `allow-same-origin`. It injects the theme tokens for every palette (`PALETTES` in `src/domain/board.ts`), the built-in kit, and opt-in kits. `md` and `diff` cards render server-side instead.
+- **Wire View**: An explicit response projection in `src/domain/*views.ts`. Writes and lists never echo a card body, and `read_card` caps text by default.
+- **Sandbox (`/s/:id`)**: The isolated origin (`:4243`) that serves HTML cards with `sandbox="allow-scripts"` and never `allow-same-origin`. It injects the theme tokens for every palette (`PALETTES` in `src/domain/board-values.ts`), the built-in kit, and opt-in kits. `md` and `diff` cards render server-side instead.
 - **Design Guide (`GET /guide` / `get_design_guide`)**: The on-demand authoring guide: HTML contract, card budget, tree-only layout, canvas drawing, and the review loop. It advises; no server-side linter blocks a write.
 - **Variant (fork)**: A sibling card from `fork_card` with a `source -> fork` edge, placed like any frameless card: right of its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.

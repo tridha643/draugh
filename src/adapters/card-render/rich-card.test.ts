@@ -2,21 +2,18 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { repairMermaidLabels } from "./mermaid-labels.ts";
 import { cardWriteView } from "../../domain/views.ts";
 import { makeCard } from "../../../test/fakes.ts";
+import { CARD_FONT, RICH_CARD_CSS } from "./rich-card-css.ts";
 import {
-  CARD_FONT,
-  RICH_CARD_CSS,
   hasMermaidFence,
-  loadOnce,
   mermaidDiagnostics,
   mermaidProblem,
-  renderCodeCard,
-  renderDiffCard,
-  renderJsonCard,
   renderMarkdownCard,
-  renderTerminalCard,
-  resolveCarriageReturns,
   withCardDiagnostics,
-} from "./rich-card.ts";
+} from "./markdown-card.ts";
+import { loadOnce } from "./card-toolbar.ts";
+import { renderCodeCard, renderTerminalCard, resolveCarriageReturns } from "./rich-card.ts";
+import { renderDiffCard } from "./diff-card.ts";
+import { renderJsonCard } from "./json-card.ts";
 
 const MAIN = "http://127.0.0.1:4242";
 

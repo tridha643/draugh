@@ -11,7 +11,7 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import { CanvasDrawRequest, MutateCanvasRequest, type Caller } from "../domain/api.ts";
-import { type CanvasFrame, type CanvasShape } from "../domain/board.ts";
+import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
 import { AGENT_COLOR } from "../domain/board-values.ts";
 import { shapeSeed } from "../domain/canvas.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";

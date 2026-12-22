@@ -10,7 +10,7 @@ import { requestScheme, validatedHost } from "../access.ts";
 import type { RequestCtx } from "../request-context.ts";
 import { MARKDOWN_CONTENT_TYPE, sendJson, sendJsonRaw, sendResponseBody } from "../responses.ts";
 import type { AuthedRouteHandlers, OpenRouteHandlers } from "../route-handlers.ts";
-import { kitSummaries } from "../../card-render/surface-kit.ts";
+import { kitSummaries } from "../../card-render/kit-assets.ts";
 
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
 

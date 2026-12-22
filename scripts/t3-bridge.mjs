@@ -1,6 +1,8 @@
 // Stdio MCP for T3. The relay outlives the provider session, so register only boards the agent uses.
 import { ensureRemoteBoard, forwardMcpLine } from "../src/adapters/http/client.ts";
-import { rpcError, TOOL_LIST, withMcpBoard } from "../src/adapters/mcp/server.ts";
+import { rpcError } from "../src/adapters/mcp/json-rpc.ts";
+import { TOOL_LIST } from "../src/adapters/mcp/server.ts";
+import { withMcpBoard } from "../src/adapters/mcp/board-calls.ts";
 import { SERVER_INSTRUCTIONS } from "../src/adapters/mcp/tools.ts";
 import { boardPattern, poll, sameBoard, threadBoard, validBoard } from "./t3-routes.mjs";
 
