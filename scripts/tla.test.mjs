@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { buildBatches } from "./tla-lib.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { buildBatches, modelKey } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
   it("keeps heavy models solo and batches the remaining models", () => {
@@ -23,5 +26,27 @@ describe("scripts/tla", () => {
   it("caps solo count to the number of files when few models exist", () => {
     expect(buildBatches(["a.tla.ts", "b.tla.ts"], 4)).toEqual([["a.tla.ts"], ["b.tla.ts"]]);
     expect(buildBatches(Array.from({ length: 12 }, (_, i) => `m-${i}`), 6)).toHaveLength(12);
+  });
+
+  it("changes a model's key only when something it can reach changes", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const write = (path, source) => writeFileSync(join(root, path), source);
+    mkdirSync(join(root, "lib"));
+    write("m.tla.ts", 'import { a } from "./a.ts";');
+    write("a.ts", 'export { b as a } from "./lib";');
+    write("lib/index.ts", 'export const b = () => import("../m.tla.ts");');
+    write("other.ts", "1");
+    const key = (salt = "s") => modelKey(join(root, "m.tla.ts"), salt);
+
+    const before = key();
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+    write("other.ts", "2");
+    expect(key()).toBe(before);
+    expect(key("t")).not.toBe(before);
+    write("lib/index.ts", "export const b = 2;");
+    expect(key()).not.toBe(before);
+    write("a.ts", 'export { b as a } from "./gone";');
+    expect(key()).toBeNull();
   });
 });
