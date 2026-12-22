@@ -52,7 +52,7 @@ const writeStored = (key: string, value: string): void => {
   }
 };
 
-/** Tab title without the unread counter. */
+/** Tab title before the workspace loads, and the suffix after the board name once it has. */
 const BASE_TITLE = "Draugh";
 const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
 
@@ -127,14 +127,20 @@ export function Desk(): ReactElement {
     setUnread((was) => markSeen(was, boardId));
   }, [boardId]);
 
+  const boardName = loaded ? workspace.boards.find((b) => b.id === boardId)?.name : undefined;
   useEffect(() => {
-    document.title = unreadTitle(BASE_TITLE, unread.size);
-  }, [unread]);
+    document.title = unreadTitle(boardName ? `${boardName} · ${BASE_TITLE}` : BASE_TITLE, unread.size);
+  }, [boardName, unread]);
 
+  // A board you open gets its own history entry; the first board, a Back or Forward, and a missing board's stand-in don't.
+  const routedRef = useRef(false);
+  const standIn = boardId !== chosenBoard;
   useEffect(() => {
     writeStored(ACTIVE_BOARD_KEY, boardId);
-    router.navigate({ boardId }, { replace: true });
-  }, [boardId, router]);
+    const arrived = (router.get().boardId || DEFAULT_BOARD_ID) === boardId;
+    router.navigate({ boardId }, { replace: !routedRef.current || arrived || standIn });
+    routedRef.current = true;
+  }, [boardId, router, standIn]);
 
   useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_ID)), [router]);
 
