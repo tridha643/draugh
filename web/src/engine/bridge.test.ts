@@ -18,7 +18,8 @@ import {
   isTrustedBridgeEvent,
   isTrustedBridgeOrigin,
 } from "./frameTrust";
-import { isForwardedShortcut, parseBridgeMessage, runBridgeMessage, sendCardAsset } from "./bridge";
+import { parseBridgeMessage, runBridgeMessage, sendCardAsset } from "./bridge";
+import { isForwardedShortcut } from "./forwardedInput";
 
 describe("sendPrompt bridge messages", () => {
   it("parses desk:send-prompt into a cleaned, capped prompt", () => {
