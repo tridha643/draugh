@@ -28,7 +28,6 @@ import {
   RegisterWebhookRequest,
   RestoreBoardRequest,
   RevertCardRequest,
-  isCommitSha,
   RevokeRequest,
   SetCanvasRequest,
   SetPaletteRequest,
@@ -41,6 +40,7 @@ import {
   isEphemeralEvent,
   openApiDocument,
 } from "./api.ts";
+import { isCommitSha } from "./identifiers.ts";
 import { baseVersionOf } from "./board.ts";
 import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT } from "./limits.ts";

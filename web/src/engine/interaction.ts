@@ -1,6 +1,7 @@
 import { frameDescendants, editableInk, boundsEnclose, isInsideBox, isItemLocked, parentAt, parentState } from "./structure";
 import { mapPreservingIdentity } from "./mapPreservingIdentity";
-import type { Board, Bounds, CanvasFrame, Card, FillStyle, InkShape, Point } from "../types";
+import type { Board, CanvasFrame, Card, FillStyle, InkShape } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import {
   boundsCenter,
   hitTestInkSegment,

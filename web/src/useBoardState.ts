@@ -49,7 +49,8 @@ import { useAgentWriteGlow } from "./hooks/useAgentWriteGlow";
 import { useBoardPalette } from "./hooks/useBoardPalette";
 import { useCanvasSaves } from "./hooks/useCanvasSaves";
 import { activeHost, defaultLiveTransport, notifyReady, type LiveTransport } from "./host";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
+import { type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type SectionAnchor } from "./types";
+import { PALETTES, type Palette } from "../../src/domain/board-values";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const EMPTY_IDS: ReadonlySet<string> = new Set();

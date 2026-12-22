@@ -7,7 +7,8 @@ import type { CaptureStatus } from "../../domain/api.ts";
 import { isAssetName } from "../../domain/assets.ts";
 import { assetMimeForFilename, isSafeInlineMime, MAX_BODY_BYTES } from "../../domain/limits.ts";
 import { refBounds, unionBounds } from "../../domain/placement.ts";
-import { shapeBounds, type Bounds } from "../../domain/canvas.ts";
+import { shapeBounds } from "../../domain/canvas.ts";
+import type { Bounds } from "../../domain/geo.ts";
 import type {
   BoardState,
   CanvasShape,

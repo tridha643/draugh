@@ -1,7 +1,6 @@
 import type { DialogMode } from "../components/GenerateDialog";
 import { primitiveFrames, primitiveToInk } from "../engine/agentCanvas";
-import type { Camera } from "../engine/camera";
-import { unionBounds } from "../engine/camera";
+import { type Camera, unionBounds } from "../engine/camera";
 import type { FrameClock } from "../engine/frameBatch";
 import { containsPoint } from "../engine/interaction";
 import {
@@ -17,17 +16,16 @@ import { isLineInk, targetKey, type SnapHit } from "../engine/snap";
 import type {
   AgentPrimitive,
   Board,
-  Bounds,
   Card,
   Edge,
   Frame,
   InkShape,
   Mark,
-  Point,
   RoughKind,
   TextFontFamily,
   Tool,
 } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 
 /** The right-edge drawers share one slot, so opening one closes the other. */
 export type Drawer = "activity" | "timeline";

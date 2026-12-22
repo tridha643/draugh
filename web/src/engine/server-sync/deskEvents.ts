@@ -1,6 +1,6 @@
 /** Live events from the Desk stream: their names, their parsed shape, and the ones that carry a payload of their own. */
 import { DESK_EVENT_TYPES } from "../../../../src/domain/eventTypes";
-import type { Bounds } from "../../types";
+import type { Bounds } from "../../../../src/domain/geo";
 import { isObj, type Loose } from "../loose";
 import { readNumber, readString } from "./wireFields";
 

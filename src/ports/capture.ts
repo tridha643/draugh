@@ -1,6 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CanvasShot, CaptureStatus } from "../domain/api.ts";
-import type { Bounds } from "../domain/canvas.ts";
+import type { Bounds } from "../domain/geo.ts";
 import type { BoardState, CardRecord, MarkRecord, Palette, TweetId } from "../domain/board.ts";
 import type { UnavailableError } from "./errors.ts";
 

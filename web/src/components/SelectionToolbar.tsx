@@ -1,4 +1,4 @@
-import { FILL_STYLES } from "../../../src/domain/geo";
+import { FILL_STYLES, type Bounds } from "../../../src/domain/geo";
 import { Icon } from "./icons";
 import { ShapeOptions } from "./ShapeOptions";
 import type { StructureAction } from "../engine/structure";
@@ -15,7 +15,8 @@ import {
   type ReorderDirection,
 } from "../engine/rigging";
 import { placeToolbar } from "../engine/toolbarPlacement";
-import type { ArrowStyle, Bounds, Edge, FillStyle, LineRouting, MarkTone, TextFontFamily } from "../types";
+import type { ArrowStyle, Edge, FillStyle, TextFontFamily } from "../types";
+import type { LineRouting, MarkTone } from "../../../src/domain/board-values";
 import { NoteToneGroup } from "./NoteTones";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
 

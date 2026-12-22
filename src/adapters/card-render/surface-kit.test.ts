@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PALETTES } from "../../domain/board.ts";
+import { PALETTES } from "../../domain/board-values.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, kitSummaries, paletteCss } from "./surface-kit.ts";
 
 describe("adapters/card-render/surface-kit", () => {

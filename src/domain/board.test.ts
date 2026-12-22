@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   ACK_STATUSES,
-  AGENT_COLOR,
   AgentPrimitive,
   BaseVersion,
   BoardState,
@@ -10,22 +9,17 @@ import {
   InstanceId,
   MarkId,
   TweetId,
-  CARD_KINDS,
   CardMeta,
   CardRecord,
   DIFF_LAYOUTS,
   EDGE_STYLES,
   Edge,
   HTML_KITS,
-  LINE_ROUTINGS,
   MARK_STATUSES,
-  MARK_TARGET_KINDS,
-  MARK_TONES,
   MarkRecord,
   MarkTarget,
   MarkTargetKind,
   MarkTargetRef,
-  PALETTES,
   SCOPES,
   agentColorOf,
   baseVersionOf,
@@ -42,6 +36,7 @@ import {
   toggledEdges,
   validateTreeEdgeAdditions,
 } from "./board.ts";
+import { AGENT_COLOR, CARD_KINDS, LINE_ROUTINGS, MARK_TARGET_KINDS, MARK_TONES, PALETTES } from "./board-values.ts";
 
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {

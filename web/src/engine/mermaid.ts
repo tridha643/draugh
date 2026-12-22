@@ -1,4 +1,5 @@
-import type { InkShape, Point } from "../types";
+import type { InkShape } from "../types";
+import type { Point } from "../../../src/domain/geo";
 
 export type NodeShape = "rect" | "round" | "diamond" | "ellipse";
 export type Direction = "TD" | "LR" | "RL" | "BT";

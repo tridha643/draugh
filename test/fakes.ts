@@ -39,7 +39,8 @@ import { grantScopes } from "../src/domain/permissions.ts";
 import { isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "../src/adapters/auth/enrollment.ts";
 import { detachRemovedTargets } from "../src/domain/mark-targets.ts";
 import type { Scene } from "../src/domain/placement.ts";
-import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
+import { resolveFrame } from "../src/domain/sizing.ts";
+import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../src/domain/card-sizing.ts";
 import type { TraceStep } from "../src/domain/trace.ts";
 import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
 import {

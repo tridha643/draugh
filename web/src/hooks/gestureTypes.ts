@@ -22,17 +22,16 @@ import type { PointerSample } from "../engine/spring";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import type {
   Board,
-  Bounds,
   Card,
   Edge,
   Frame,
   InkPoint,
   InkShape,
   Mark,
-  Point,
   RoughKind,
   Tool,
 } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
 import type { SelectionSnapshot, TextDraft } from "./canvasHelpers";
 import type { SectionAnchorsController } from "./useSectionAnchors";

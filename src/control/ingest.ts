@@ -1,9 +1,9 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
 import { CardId, isAllowedXUrl, parseTweetRef, type Frame, type TweetRef } from "../domain/board.ts";
-import type { Bounds } from "../domain/canvas.ts";
+import type { Bounds } from "../domain/geo.ts";
 import { cardObstacles } from "../domain/placement.ts";
-import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
+import { CARD_SIZE_POLICY } from "../domain/card-sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
 import { BadRequestError } from "../ports/errors.ts";

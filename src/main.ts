@@ -56,7 +56,7 @@ import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
 import { channelNotice, isChannelEvent, type ChannelNotice } from "./domain/events.ts";
 import { installStopHook } from "./domain/hook.ts";
 import { assetExtensionForMime, assetMimeForFilename } from "./domain/limits.ts";
-import { MAX_TRACE_STEPS } from "./domain/trace.ts";
+import { MAX_TRACE_STEPS } from "./domain/trace-format.ts";
 import { parseClaudeTranscript } from "./domain/transcript.ts";
 import {
   DEFAULT_BOARD_ID,

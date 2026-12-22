@@ -1,5 +1,6 @@
 import { boundsCenter, rotatedShapeBounds } from "./rigging";
-import type { ArrowBinding, Board, Bounds, CanvasFrame, InkShape, Point } from "../types";
+import type { ArrowBinding, Board, CanvasFrame, InkShape } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 
 type Item = InkShape | CanvasFrame;
 

@@ -11,8 +11,8 @@ import { createInkPathCache, inkPathOrigin, localizeInkShape } from "../engine/i
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/rigging";
-import type { Outline } from "../../../src/domain/geo";
-import type { AgentPrimitive, ArrowStyle, Bounds, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark, Point } from "../types";
+import type { Outline, Bounds, Point } from "../../../src/domain/geo";
+import type { AgentPrimitive, ArrowStyle, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";

@@ -1,4 +1,4 @@
-import type { Bounds } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 
 /** Keeps the floating selection toolbar clear of the bottom dock. */
 export const BOTTOM_SAFE_PX = 76;

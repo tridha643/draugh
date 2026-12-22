@@ -1,7 +1,6 @@
 import type {
   AgentPrimitive,
   ArrowBinding,
-  Bounds,
   CanvasFrame,
   CanvasMembership,
   Card,
@@ -17,7 +16,6 @@ import type {
   MarkNoteData,
   MarkReply,
   MarkTargetRef,
-  Point,
   RichTextRun,
   SectionAnchor,
   TextStyle,
@@ -25,6 +23,7 @@ import type {
   XMedia,
   XPost,
 } from "../../types";
+import type { Bounds, Point } from "../../../../src/domain/geo";
 
 /** Equal length and pairwise `same`, where two absent lists also match. */
 export function sameList<T>(

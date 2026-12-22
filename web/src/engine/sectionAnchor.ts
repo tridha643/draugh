@@ -1,4 +1,5 @@
-import type { Bounds, CanvasFrame, Card, Frame, InkShape, Point, SectionAnchor } from "../types";
+import type { CanvasFrame, Card, Frame, InkShape, SectionAnchor } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import type { AnchorRect } from "./bridge";
 import { isClosedShape, lineVertices, shapeBounds, translateShape } from "./rigging";
 import { followBindings, isLineInk, snapTargets, targetMap } from "./snap";

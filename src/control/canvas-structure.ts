@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { MutateCanvasRequest } from "../domain/api.ts";
-import type { CanvasFrame, CanvasShape, Point } from "../domain/board.ts";
+import type { CanvasFrame, CanvasShape } from "../domain/board.ts";
+import type { Point } from "../domain/geo.ts";
 import type { Scene } from "../domain/placement.ts";
 import { BadRequestError } from "../ports/errors.ts";
 import { translatedShape } from "./canvas-edit.ts";

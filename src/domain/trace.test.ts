@@ -2,12 +2,9 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   MAX_TRACE_DETAIL_CHARS,
-  MAX_TRACE_STEPS,
   MAX_TRACE_TITLE_CHARS,
   ReadTraceQuery,
   SyncTraceRequest,
-  TRACE_STEP_KINDS,
-  TRACE_STEP_STATUSES,
   TraceDocument,
   TraceSource,
   TraceStep,
@@ -17,6 +14,7 @@ import {
   parseTraceContent,
   traceView,
 } from "./trace.ts";
+import { MAX_TRACE_STEPS, TRACE_STEP_KINDS, TRACE_STEP_STATUSES } from "./trace-format.ts";
 
 const accepts = (schema: Schema.Top, value: unknown): boolean =>
   Schema.decodeUnknownOption(schema as Schema.Codec<unknown>)(value)._tag === "Some";
