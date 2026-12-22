@@ -1,28 +1,19 @@
 import { keyLabel } from "./shortcuts";
 
-/** Quick Switcher sections, in the order an empty query lists them. */
 export type CommandGroup = "Linked cards" | "Actions" | "Cards" | "Frames" | "Boards" | "Palette";
 
 export interface Command {
   readonly id: string;
   readonly group: CommandGroup;
   readonly title: string;
-  /** Extra words the query may match that the title does not carry (a card's kind, a board's project). */
   readonly keywords?: string;
-  /** Shown at the row's trailing edge: a shortcut for an action, a detail for a card or board. */
   readonly hint?: string;
-  /** Marks the row that is already in effect (the open board, the current palette). */
   readonly current?: boolean;
   readonly run: () => void;
 }
 
 const WORD_START = /[^\p{L}\p{N}]/u;
 
-/**
- * How well `token` matches `text` (both lowercase); lower is better, null is no match. A whole match beats a
- * prefix, a prefix beats a word start, a word start beats any substring, and a scattered subsequence ranks last,
- * tighter runs first.
- */
 function tokenScore(token: string, text: string): number | null {
   if (text === token) return 0;
   const at = text.indexOf(token);
@@ -42,10 +33,8 @@ function tokenScore(token: string, text: string): number | null {
   return 4 + Math.min(0.99, (from - first - token.length) / 100);
 }
 
-/** A match in the keywords ranks below any match in the title. */
 const KEYWORD_PENALTY = 10;
 
-/** Score of a whole query against one command: every space-separated word must match its title or keywords. */
 export function commandScore(query: string, command: Pick<Command, "title" | "keywords">): number | null {
   const title = command.title.toLowerCase();
   const keywords = command.keywords?.toLowerCase() ?? "";
@@ -60,7 +49,6 @@ export function commandScore(query: string, command: Pick<Command, "title" | "ke
   return total;
 }
 
-/** The commands a query matches, best first; ties keep the given order, and an empty query keeps everything. */
 export function filterCommands<T extends Pick<Command, "title" | "keywords">>(commands: readonly T[], query: string): T[] {
   if (query.trim() === "") return [...commands];
   return commands
@@ -72,26 +60,20 @@ export function filterCommands<T extends Pick<Command, "title" | "keywords">>(co
     .map((m) => m.command);
 }
 
-/** The row `step` away from `index` in a list of `count`, wrapping at both ends; 0 for an empty list. */
 export function stepIndex(index: number, step: number, count: number): number {
   return count === 0 ? 0 : (((index + step) % count) + count) % count;
 }
 
-/** What a command does when run; the board turns it into the real action. */
 export type CommandAction =
   | { readonly kind: "fit" | "zoom-reset" | "search" | "shortcuts" | "activity" | "timeline" | "tidy" | "feed" | "sidebar" }
   | { readonly kind: "card" | "frame" | "board" | "palette"; readonly id: string };
 
 export interface CommandContext {
-  /** Read-only viewers get the commands that only look around: no drawers, no tidy, no workspace. */
   readonly readonly: boolean;
-  /** `⌘` or `Ctrl`, for the shortcut hints. */
   readonly mod: string;
   readonly activeCardId?: string | null;
   readonly cards: readonly { readonly id: string; readonly title: string; readonly kind: string; readonly parentId?: string | null }[];
-  /** Excalidraw canvas layer frames to jump to, in reading order. */
   readonly frames?: readonly { readonly id: string; readonly name: string }[];
-  /** Every board in the sidebar, or null when there is no workspace to switch within. */
   readonly boards: readonly { readonly id: string; readonly name: string; readonly project: string }[] | null;
   readonly boardId: string;
   readonly palettes: readonly { readonly id: string; readonly label: string }[];
@@ -99,7 +81,6 @@ export interface CommandContext {
   readonly run: (action: CommandAction) => void;
 }
 
-/** Everything the Quick Switcher offers on a board, in the order an empty query lists it. */
 export function boardCommands(ctx: CommandContext): Command[] {
   const action = (kind: Exclude<CommandAction["kind"], "card" | "frame" | "board" | "palette">, title: string, keywords: string, hint?: string): Command => ({
     id: `action:${kind}`,

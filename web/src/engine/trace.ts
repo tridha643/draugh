@@ -9,12 +9,10 @@ export interface TraceStep {
   readonly status?: TraceStepStatus;
   readonly tool?: string;
   readonly durationMs?: number;
-  /** Card the step created or updated; the Timeline links to it. */
   readonly cardId?: string;
   readonly source?: string;
 }
 
-/** A `trace` card's content: inline `steps`, an `assetUrl` to the full JSON / JSONL trace, or both. */
 export interface TraceContent {
   readonly title: string | null;
   readonly steps: readonly TraceStep[];
@@ -33,7 +31,6 @@ function toStep(raw: unknown): TraceStep[] {
   return [{ kind, title: raw.title, ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)) }];
 }
 
-/** Wire → steps; anything that is not a step is dropped, and only the newest `MAX_TRACE_STEPS` are kept. */
 export function toTraceSteps(raw: unknown): TraceStep[] {
   return Array.isArray(raw) ? raw.flatMap(toStep).slice(-MAX_TRACE_STEPS) : [];
 }
@@ -48,7 +45,6 @@ const parseJson = (text: string): unknown => {
 
 const EMPTY: TraceContent = { title: null, steps: [], assetUrl: null };
 
-/** Reads a `trace` card body or a downloaded trace file: a trace document, a bare step array, or JSONL. Never throws. */
 export function parseTraceFile(content: string): TraceContent {
   const raw = parseJson(content);
   if (raw === undefined) return { ...EMPTY, steps: toTraceSteps(content.split("\n").map(parseJson)) };
@@ -58,7 +54,6 @@ export function parseTraceFile(content: string): TraceContent {
   return { title: optStr(raw.title) ?? null, steps: toTraceSteps(raw.steps), assetUrl: assetUrl !== undefined && TRACE_ASSET_URL_RE.test(assetUrl) ? assetUrl : null };
 }
 
-/** `850ms` under a second, `2.5s` under a minute, then `1m 05s`. */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -76,7 +71,6 @@ export function tallyTrace(steps: readonly TraceStep[]): TraceTally {
   return { total: steps.length, errors: steps.filter((s) => s.status === "error").length, running: steps.filter((s) => s.status === "running").length };
 }
 
-/** `12 steps`, `1 step · 1 failed`, `8 steps · 2 running`. */
 export function tallyLabel({ total, errors, running }: TraceTally): string {
   const parts = [`${total} ${total === 1 ? "step" : "steps"}`];
   if (errors > 0) parts.push(`${errors} failed`);
@@ -84,13 +78,11 @@ export function tallyLabel({ total, errors, running }: TraceTally): string {
   return parts.join(" · ");
 }
 
-/** One human prompt and everything the agent did in answer; `prompt` is null for steps before the first prompt. */
 export interface TraceTurn {
   readonly prompt: TraceStep | null;
   readonly steps: readonly TraceStep[];
 }
 
-/** Splits a chronological trace at each `prompt` step. */
 export function groupTurns(steps: readonly TraceStep[]): TraceTurn[] {
   const turns: { prompt: TraceStep | null; steps: TraceStep[] }[] = [];
   for (const step of steps) {
@@ -108,7 +100,6 @@ const slug = (title: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 60) || "trace";
 
-/** The inline steps as a downloadable file: pretty JSON, or one step per line for JSONL. */
 export function traceFile(title: string, steps: readonly TraceStep[], format: "json" | "jsonl"): { readonly name: string; readonly text: string; readonly mimeType: string } {
   return format === "json"
     ? { name: `${slug(title)}.json`, text: `${JSON.stringify({ title, steps }, null, 2)}\n`, mimeType: "application/json" }

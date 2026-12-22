@@ -61,31 +61,26 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
     expect(canRedo(h)).toBe(false);
     expect(commitVersioned(h, h.present)).toBe(h);
 
-    // Remote update advances present and version without touching dormant past snapshots.
     const pastBefore = h.past;
     h = replacePresent(h, { ...h.present, remote: 99 }, { remoteEpoch: h.version + 1 }, true);
     expect(h.past).toBe(pastBefore);
     expect(reconcileCalls).toBe(0);
     expect(replacePresent(h, h.present)).toBe(h);
 
-    // Stepping undo reconciles only the single popped snapshot.
     h = stepVersioned(h, "undo", reconcile);
     expect(reconcileCalls).toBe(1);
     expect(h.present).toEqual({ local: 4, remote: 99 });
     expect(canRedo(h)).toBe(true);
 
-    // Stepping redo back to an already-current snapshot skips reconciliation completely.
     h = stepVersioned(h, "redo", reconcile);
     expect(reconcileCalls).toBe(1);
     expect(h.present).toEqual({ local: 5, remote: 99 });
 
-    // mapVersioned preserves each snapshot's remote version and identity on no-op.
     expect(mapVersioned(h, (s) => s)).toBe(h);
     const mapped = mapVersioned(h, (s) => ({ ...s, local: s.local + 10 }));
     expect(mapped.present).toEqual({ local: 15, remote: 99 });
     expect(mapped.past.map((e) => [e.value.local, e.version])).toEqual([[12, 0], [13, 0], [14, 1]]);
 
-    // rebaseVersioned materializes stale snapshots in stack order (backwards from present) and resets remote.
     type SetState = { readonly items: readonly string[] };
     type SetRemote = { readonly addedEpoch: number };
     const setReconcile = (snap: SetState, snapVersion: number, ref: SetState, r: SetRemote): SetState => {
@@ -95,7 +90,6 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
     let sh = createVersionedHistory<SetState, SetRemote>({ items: ["a"] }, { addedEpoch: 0 });
     sh = commitVersioned(sh, { items: ["a", "b"] });
     sh = replacePresent(sh, { items: ["a", "b", "r"] }, { addedEpoch: 1 }, true);
-    // User locally removes remote item "r" at version 1; past[1] still holds "r" at version 1.
     sh = commitVersioned(sh, { items: ["a", "b"] });
     const materialized = rebaseVersioned(sh, (s) => s, setReconcile, { addedEpoch: 0 });
     expect(materialized.past.map((e) => e.value.items)).toEqual([["a", "r"], ["a", "b", "r"]]);

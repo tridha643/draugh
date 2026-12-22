@@ -8,7 +8,6 @@ import { Icon, IconButton } from "../components/icons";
 
 const assetHref = (url: string): string => (url.startsWith("/") ? `${apiBase()}${url}` : url);
 
-/** The card's trace from `GET /v1/cards/:id?raw=1`; with no inline steps, an uploaded `/a/` trace file fills them in. */
 function useTraceContent(card: Card): TraceContent | null | undefined {
   const url = cardRawUrl(card);
   const key = `${url}:${card.rev}`;
@@ -44,14 +43,11 @@ interface TraceStepRowProps {
   readonly index: number;
   readonly step: TraceStep;
   readonly open: boolean;
-  /** Rows take clicks only when true, so a first press on an unselected card still selects and drags it. */
   readonly interactive: boolean;
   readonly onToggle: (index: number) => void;
-  /** Present when the step's card is on the board: the row gains a link that jumps to it. */
   readonly onFocusCard?: (cardId: string) => void;
 }
 
-/** One trace step: status dot, kind, one-line title, duration, and an expandable detail. */
 export const TraceStepRow = memo(function TraceStepRow({ index, step, open, interactive, onToggle, onFocusCard }: TraceStepRowProps): ReactElement {
   const cells = (
     <>
@@ -93,7 +89,6 @@ export const TraceStepRow = memo(function TraceStepRow({ index, step, open, inte
   );
 });
 
-/** Which rows are expanded, by step index. Stable `toggle` preserves `memo(TraceStepRow)` on sibling rows. */
 export function useOpenRows(): readonly [ReadonlySet<number>, (index: number) => void] {
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   const toggle = useCallback((index: number): void => {
@@ -120,12 +115,10 @@ interface TraceCardProps {
   readonly rank: number;
   readonly selected: boolean;
   readonly onExpand: (id: string) => void;
-  /** Content height for an `auto` card, so it grows and shrinks as rows expand. */
   readonly onContentHeight: (id: string, h: number) => void;
   readonly dimmed?: "branch" | "search";
 }
 
-/** Native trace card: a header with the step tally and downloads over expandable step rows. No iframe. */
 export const TraceCard = memo(function TraceCard({ card, rank, selected, onExpand, onContentHeight, dimmed }: TraceCardProps): ReactElement {
   const trace = useTraceContent(card);
   const [open, toggle] = useOpenRows();

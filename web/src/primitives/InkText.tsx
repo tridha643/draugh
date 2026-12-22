@@ -39,7 +39,6 @@ export function textLayout(shape: Labelled) {
 
 type Layout = NonNullable<ReturnType<typeof textLayout>>;
 
-/** A wrapped space and an explicit newline each consume one character of the original run. */
 function spans(layout: Layout) {
   const result: { text: string; start: boolean; style: React.CSSProperties }[] = [];
   const runs = layout.richText?.length ? layout.richText : [{ text: layout.text }];

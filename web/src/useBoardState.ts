@@ -54,27 +54,17 @@ import { PALETTES, type Palette } from "../../src/domain/board-values";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-/** Quiet period before a sticky-note edit (typing, drag, tone) is sent as `PATCH /v1/marks/:id`. */
 const NOTE_SYNC_MS = 350;
 const PENDING_CARD_PREFIX = "x-pending-";
-/** Minimum interval between focus/visibility catch-up refreshes. */
 const FOCUS_REFRESH_MS = 1000;
-/** How long a card delete's Undo toast lasts; when it times out, `flushCardDeletes` sends the `DELETE /v1/cards/:id`. */
 export const CARD_UNDO_MS = 5000;
 
-/** Notes pinned to human ink or frames wait for the canvas save, so the server can find their object. */
 const pinsToCanvas = (mark: Mark): boolean => {
   const kind = markRef(mark)?.kind;
   return kind === "shape" || kind === "frame";
 };
-/** Rounds of flush-and-wait a submit gives note saves that queue further saves (a canvas PUT, then a POST, then a PATCH). */
 const SETTLE_ROUNDS = 6;
 
-/**
- * Board state: an undoable snapshot stack plus a transient `draft` used mid-gesture.
- * Remote SSE patches are rebased into every snapshot so ⌘Z never reverts an agent's work,
- * and they skip x/y for whatever card is being dragged right now.
- */
 export function useBoardState(
   boardId: string,
   onLoaded: (board: Board) => void,
@@ -98,9 +88,7 @@ export function useBoardState(
   const draftRef = useRef<Board | null>(null);
   const { palette, setPalette, adoptServerPalette, choosePalette } = useBoardPalette(client, workspacePalette, onPaletteChange);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
-  /** False until the first `GET /v1/board` settles, so an unloaded board is never mistaken for an empty one. */
   const [loaded, setLoaded] = useState(false);
-  /** Writes waiting in the client's outbox for the server to come back. */
   const [pendingWrites, setPendingWrites] = useState(0);
   const [traceRev, setTraceRev] = useState(0);
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
@@ -127,7 +115,6 @@ export function useBoardState(
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const failedNotesRef = useRef(new Set<string>());
   const creatingRef = useRef(new Set<string>());
-  /** Local notes whose create failed. The server may still have saved them, so one discarded since is retried to resolve it. */
   const failedCreatesRef = useRef(new Map<string, Mark>());
   const notePromisesRef = useRef(new Map<string, Promise<void>>());
 
@@ -135,7 +122,6 @@ export function useBoardState(
   const canvas = useCanvasSaves(client, rereadBoard);
   const { flushCanvas, scheduleCanvas } = canvas;
 
-  /** Registers a note save so a submit can wait for it; the entry clears itself unless a newer save replaced it. */
   const trackSave = useCallback((id: string, save: Promise<void>): Promise<void> => {
     const saves = notePromisesRef.current;
     saves.set(id, save);
@@ -145,10 +131,6 @@ export function useBoardState(
     return save;
   }, []);
 
-  /**
-   * POST a local note once it has text (or right away when `force`, e.g. a picked element), else PATCH the server mark.
-   * Resolves once this note is fully saved, including the canvas PUT it waits for and any follow-up PATCH.
-   */
   const persistNote = useCallback((id: string, force = false, keepalive = false): Promise<void> => {
     const present = historyRef.current.present;
     const shown = present.marks.find((m) => m.id === id);
@@ -192,14 +174,11 @@ export function useBoardState(
       noteDraftsRef.current.delete(id);
       clearTimeout(noteTimersRef.current.get(id));
       noteTimersRef.current.delete(id);
-      // Discarded or resolved while its POST was in flight: the server copy must not come back open on the next refresh.
       if (!before || before.status === "resolved") void client.resolveMark(saved.id);
       if (!before) return undefined;
       setHistory(mapVersioned(historyRef.current, (b) => adoptServerMark(b, id, new Set(), saved)));
       if (draftRef.current) setDraft(adoptServerMark(draftRef.current, id, new Set(), saved));
-      // The open edit keeps its draft under the new id, so no server snapshot replaces what the human is typing.
       if (lateDraft !== undefined) noteDraftsRef.current.set(saved.id, lateDraft);
-      // The server may have kept the text of the failed try.
       const stale = retried || before.note !== found.note || (lateDraft !== undefined && lateDraft !== draft);
       return stale ? persistNoteRef.current(saved.id) : undefined;
     });
@@ -208,7 +187,6 @@ export function useBoardState(
   const persistNoteRef = useRef(persistNote);
   persistNoteRef.current = persistNote;
 
-  /** Debounced note sync; `text` is the live (uncommitted) textarea value while the human types. */
   const syncNote = useCallback((id: string, text?: string) => {
     if (text !== undefined) noteDraftsRef.current.set(id, text);
     const timers = noteTimersRef.current;
@@ -223,34 +201,26 @@ export function useBoardState(
     );
   }, []);
 
-  /** An edit on `id` ended: its live draft goes, and the note as committed is what the server gets. */
   const endNoteEdit = useCallback((id: string) => {
     if (noteDraftsRef.current.delete(id)) syncNote(id);
   }, [syncNote]);
 
-  /** Notes whose local copy is newer than anything the server can send: debounced, drafted, or mid-save. */
   const pendingNoteIds = useCallback(
     (): ReadonlySet<string> => new Set([...failedNotesRef.current, ...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys(), ...notePromisesRef.current.keys()]),
     [],
   );
 
-  /** Changed sticky notes (text, tone, position, re-anchoring) PATCH after a short debounce. */
   const syncChangedNotes = useCallback((prev: Board, next: Board) => {
     if (prev.marks === next.marks) return;
     const before = new Map(prev.marks.map((m) => [m.id, m.note]));
     for (const m of next.marks) {
       const was = before.get(m.id);
       if (!m.note || !before.has(m.id) || was === m.note) continue;
-      // A committed text change supersedes the live draft; a tone, size or position change keeps what is being typed.
       if (was?.text !== m.note.text) noteDraftsRef.current.delete(m.id);
       syncNote(m.id);
     }
   }, [syncNote]);
 
-  /**
-   * Card frames and stack ranks PATCH immediately; human ink and frames save as one debounced canvas PUT;
-   * changed sticky notes, and notes whose object moved or resized, PATCH after a short debounce.
-   */
   const syncFrames = useCallback((prev: Board, next: Board) => {
     for (const { card, zIndex, geomChanged } of changedFrames(prev, next)) {
       if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex, geomChanged);
@@ -260,10 +230,6 @@ export function useBoardState(
     for (const id of movedTargetNotes(prev, next)) if (!isLocalId(id)) syncNote(id);
   }, [client, scheduleCanvas, syncChangedNotes, syncNote]);
 
-  /**
-   * Every commit re-glues bound arrow endpoints to their targets, so moves, resizes, deletes and undo all keep arrows
-   * attached, and frees notes whose object it deleted at their current spot.
-   */
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
     const n = commitVersioned(h, resolveBindingsFrom(h.present, detachOrphanNotes(h.present, next)));
@@ -272,7 +238,6 @@ export function useBoardState(
     syncFrames(h.present, n.present);
   }, [setHistory, syncFrames]);
 
-  /** Upgrades a shape's resolved DOM section anchor in place without adding a second undo step. */
   const patchShapeAnchor = useCallback(
     (shapeId: string, cardId: string, sectionAnchor: SectionAnchor) => {
       const h = historyRef.current;
@@ -287,7 +252,6 @@ export function useBoardState(
     [scheduleCanvas, setHistory],
   );
 
-  /** Swaps in browser-fitted agent section boxes (and re-glues arrows bound to them) without an undo step. */
   const fitShapes = useCallback(
     (fitted: readonly InkShape[]) => {
       const h = historyRef.current;
@@ -306,14 +270,11 @@ export function useBoardState(
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
-    // Edge edits commit their own PATCH; undo / redo re-sends the inbound edges of every target card it touched.
     for (const [to, edges] of changedIncomingEdges(h.present, n.present)) void client.patchIncomingEdges(to, edges);
   }, [client, setHistory, syncFrames]);
 
-  /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */
   const stashRef = useRef<CardStash | null>(null);
 
-  /** Layout-dependent changes need each snapshot's position before applying the update. */
   const applyRemoteAll = useCallback((fn: (b: Board) => Board) => {
     const stash = stashRef.current;
     const settle = (b: Board): Board => resolveBindingsFrom(b, detachOrphanNotes(b, hideStash(fn(b), stash)));
@@ -321,7 +282,6 @@ export function useBoardState(
     if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
 
-  /** Record remote changes once and reconcile dormant snapshots when undo or redo activates them. */
   const applyRemoteLive = useCallback((fn: (b: Board) => Board, pendingNotes = EMPTY_IDS, ev?: DeskEvent) => {
     const h = historyRef.current;
     const stash = stashRef.current;
@@ -343,7 +303,6 @@ export function useBoardState(
     }
   }, [applyRemoteAll, setDraft, setHistory]);
 
-  /** Debounced auto-fit PATCHes: the newest height each card still owes the server, and its pending timer. */
   const autoFitOwedRef = useRef(new Map<string, number>());
   const autoFitTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const blockedFitsRef = useRef(new Map<string, { rev: number; width: number; measuredH: number }>());
@@ -359,15 +318,10 @@ export function useBoardState(
     if (card && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
   }, [client]);
 
-  /**
-   * A live content height for an `auto` card: the card resizes in every history snapshot (never its own ⌘Z
-   * step), bound arrows re-glue through `applyRemote`, and the settled height PATCHes after `AUTOFIT_SYNC_MS`.
-   */
   const applyAutoFitHeight = useCallback((id: string, measuredH: number) => {
     const layout = draftRef.current ?? historyRef.current.present;
     const card = layout.cards.find((c) => c.id === id);
     if (!card) return;
-    // A delete can be undone for a few seconds. Reserve those cards' places until it settles.
     const stash = stashRef.current;
     const fit = (c: Card, b: Board) => autoFitTarget(c, measuredH, stash ? { ...b, cards: [...b.cards, ...stash.cards] } : b);
     const h = fit(card, layout);
@@ -376,7 +330,6 @@ export function useBoardState(
     } else blockedFitsRef.current.delete(id);
     if (h === null) return;
     const inkBefore = historyRef.current.present.ink;
-    // Undoing a move can put the obstacle back. Fit each snapshot against its own layout.
     applyRemoteAll((b) => {
       let changed = false;
       const cards = b.cards.map((c) => {
@@ -388,7 +341,6 @@ export function useBoardState(
       });
       return changed ? { ...b, cards } : b;
     });
-    // Arrows bound to the card's ports re-glued to its new edge; persist them like any other canvas edit.
     const present = historyRef.current.present;
     if (present.ink !== inkBefore) scheduleCanvas(present);
     autoFitOwedRef.current.set(id, h);
@@ -397,7 +349,6 @@ export function useBoardState(
     timers.set(id, setTimeout(() => sendAutoFit(id, false), AUTOFIT_SYNC_MS));
   }, [applyRemoteAll, scheduleCanvas, sendAutoFit]);
 
-  // A neighbor moving away doesn't resize the content, so no fresh measurement will arrive.
   const retryBlockedFits = useCallback(() => {
     for (const [id, fit] of blockedFitsRef.current) {
       const card = historyRef.current.present.cards.find((c) => c.id === id);
@@ -408,10 +359,6 @@ export function useBoardState(
   }, [applyAutoFitHeight]);
   useEffect(retryBlockedFits, [history.present.cards, history.present.frames, history.present.ink, history.present.primitives, retryBlockedFits]);
 
-  /**
-   * Cards leave every history snapshot (⌘Z must not resurrect what the server deleted), then
-   * `DELETE /v1/cards/:id` runs for each server card; local-only placeholders never hit the network.
-   */
   const deleteCards = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     const before = historyRef.current.present;
@@ -420,7 +367,6 @@ export function useBoardState(
     for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
   }, [applyRemoteAll, client, syncChangedNotes]);
 
-  /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
   const flushCardDeletes = useCallback(() => {
     const stash = stashRef.current;
     if (!stash) return;
@@ -429,10 +375,6 @@ export function useBoardState(
     retryBlockedFits();
   }, [client, retryBlockedFits]);
 
-  /**
-   * Undoable card delete: the cards (as they stood on `from`) leave every snapshot at once, and the server only
-   * hears about it on `flushCardDeletes` (the Undo toast timing out, a second delete, or leaving the board).
-   */
   const deleteCardsLater = useCallback((from: Board, ids: ReadonlySet<string>) => {
     flushCardDeletes();
     const stash = stashCards(from, ids);
@@ -440,23 +382,19 @@ export function useBoardState(
     stashRef.current = stash;
     const before = historyRef.current.present;
     applyRemoteAll((b) => b);
-    // Notes on the deleted cards are now free-floating; tell the server so an undo or reload agrees.
     syncChangedNotes(before, historyRef.current.present);
   }, [applyRemoteAll, flushCardDeletes, syncChangedNotes]);
 
-  /** Puts the just-deleted cards, their edges and arrow bindings back with no server delete; false when nothing is pending. */
   const restoreCards = useCallback((): boolean => {
     const stash = stashRef.current;
     if (!stash) return false;
     stashRef.current = null;
     applyRemoteAll((b) => restoreStash(b, stash));
     if (stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
-    // Someone else may have revised or deleted these cards while they were hidden.
     void refreshRemoteRef.current();
     return true;
   }, [applyRemoteAll, scheduleCanvas]);
 
-  /** Outside undo history: optimistic placeholders that the server's card replaces. */
   const addTransientCard = useCallback((card: Card) => {
     applyRemoteLive((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
   }, [applyRemoteLive]);
@@ -464,7 +402,6 @@ export function useBoardState(
   const reload = useCallback(async (signal?: AbortSignal) => {
     const result = await client.loadBoard(signal);
     if (signal?.aborted) return result;
-    // The demo Board only stands in for one that never loaded.
     if (!result.live && historyRef.current.present !== EMPTY) return result;
     setHistory(createVersionedHistory(resolveBindings(result.board), EMPTY_REMOTE_REBASE));
     canvas.setServerCanvas(result.board);
@@ -478,18 +415,11 @@ export function useBoardState(
   const refreshQueuedRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
 
-  /**
-   * Server canvas wins only when it changed elsewhere: never over an unsaved or in-flight local canvas save,
-   * and never for the echo of our own save, so ⌘Z history keeps its ink. Coalesced single-flight so bursts
-   * of SSE events never apply an older snapshot over a newer one.
-   */
   const refreshRemote = useCallback(async () => {
-    /** A card write or a newer event overtook this read, so it can hold older cards than the browser does. */
     const overtaken = (writes: number, seq: number, server: Board): boolean => {
       const latestSeq = historyRef.current.present.seq;
       return client.cardWriteCount !== writes || (latestSeq !== seq && server.seq < latestSeq);
     };
-    /** Merges a fresh read into the present (and any draft), rebasing all of undo history when ids vanished. */
     const applyServerBoard = (server: Board, keepCanvas: boolean): void => {
       const synced = canvas.serverCanvas();
       const h = historyRef.current;
@@ -584,7 +514,6 @@ export function useBoardState(
   }, [adoptServerPalette, applyRemoteLive, glowAgentWrite, pendingNoteIds, refreshRemote]);
 
   const onReconnect = useCallback(() => {
-    // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.
     for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) persistNoteRef.current(m.id);
     for (const id of failedCreatesRef.current.keys()) void persistNoteRef.current(id);
     void refreshRemote();
@@ -613,7 +542,6 @@ export function useBoardState(
     };
   }, [client, onEvent, onReconnect, reload, liveTransport]);
 
-  /** Sends every debounced edit now (canvas PUT, sticky-note POST / PATCH, auto-fit) so a reload drops nothing. */
   const flushPending = useCallback((keepalive: boolean) => {
     flushCanvas(keepalive);
     const timers = noteTimersRef.current;
@@ -664,14 +592,9 @@ export function useBoardState(
     };
   }, [client]);
 
-  /**
-   * Sends every queued note edit and every unsaved local note, then waits until no note save is queued or in flight.
-   * A save can queue another (canvas PUT, then the note's POST, then a PATCH for text typed meanwhile), hence the rounds.
-   */
   const settleNotes = useCallback(async (requested?: readonly string[]): Promise<boolean> => {
     const targeted = (mark: Mark) => !requested || requested.includes(mark.id) || (mark.clientKey !== undefined && requested.includes(mark.clientKey));
     const unsaved = (mark: Mark) => mark.status === "open" && targeted(mark) && failedNotesRef.current.has(mark.id);
-    // Retry failed writes once per explicit Send or Restore. Keep rejected text visible for another attempt.
     canvas.retryFailedSave();
     for (const mark of historyRef.current.present.marks) {
       if (unsaved(mark) && !isLocalId(mark.id) && !noteTimersRef.current.has(mark.id) && !notePromisesRef.current.has(mark.id)) {
@@ -699,15 +622,10 @@ export function useBoardState(
     return restored;
   }, [client, reload, settleNotes]);
 
-  /** Text of each note as this browser last sent it, so a note edited after sending can say so. */
   const [sentTexts, setSentTexts] = useState<ReadonlyMap<string, string>>(() => loadSentTexts(boardId));
   const sentTextsRef = useRef(sentTexts);
   sentTextsRef.current = sentTexts;
 
-  /**
-   * Waits for every note save, posts one `POST /v1/feedback/submit` batch, and stamps `submittedAt` locally. A
-   * per-note send whose notes are all unsaved sends nothing (`count: 0`) rather than the whole board.
-   */
   const submitFeedback = useCallback(
     async (req: SubmitFeedbackRequest = {}) => {
       if (!client.online) return null;
@@ -715,7 +633,6 @@ export function useBoardState(
       const { marks, seq } = historyRef.current.present;
       const scope = submitScope(req.markIds, marks);
       if (scope.kind === "none") return { seq, submittedAt: "", markIds: [], count: 0 };
-      // Edits made while the request is in flight still belong to the next review.
       const sent = new Map(marks.map((m) => [m.id, noteDraftsRef.current.get(m.id) ?? m.note?.text ?? ""]));
       const ids = scope.kind === "marks" ? scope.ids : marks.filter(m => !m.submittedAt && m.status === "open" && m.authorKind !== "agent").map(m => m.id);
       const result = await client.submitFeedback(
@@ -748,7 +665,6 @@ export function useBoardState(
     [boardId, client, setDraft, setHistory, settleNotes],
   );
 
-  /** Links ink to the mark that carries it to the agent, outside undo history; resolving the mark then hides the ink. */
   const tagMarkInk = useCallback(
     (shapeIds: ReadonlySet<string>, markId: string) => {
       const tag = (b: Board): Board =>
@@ -785,14 +701,11 @@ export function useBoardState(
     status,
     loaded,
     pendingWrites,
-    /** Public-read visitors and read-only embeds: no edit chrome, and the client drops every write. */
     readonly,
-    /** Bumps on every `trace.updated` event so an open Timeline refetches. */
     traceRev,
     agentWrites,
     syncNote,
     endNoteEdit,
-    /** POST a local note immediately, even before it has text. */
     persistNoteNow,
     submitFeedback,
     sentTexts,
@@ -805,7 +718,7 @@ export function useBoardState(
     addTransientCard,
     reload,
     restoreSnapshot,
-    /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */
+    // why: the live stream never echoes this browser's own writes, so callers must refresh after one.
     refresh: refreshRemote,
   };
 }

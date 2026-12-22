@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-/** Value imports and re-exports (`import type` / `export type` erase at build time; `import()` splits a chunk). */
 const STATIC_IMPORT = /^(?:import|export)\s+(?!type\b)(?:[^"';]*?\sfrom\s+)?["']([^"']+)["']/gm;
 
 function resolveLocal(from: string, spec: string): string | null {
@@ -12,7 +11,6 @@ function resolveLocal(from: string, spec: string): string | null {
   return [base, `${base}.ts`, `${base}.tsx`].find((p) => existsSync(p) && !p.endsWith("/")) ?? null;
 }
 
-/** Every module and bare package the entry reaches through static imports, i.e. what lands in its first-paint chunk. */
 function staticGraph(entry: string): { readonly files: ReadonlySet<string>; readonly packages: ReadonlySet<string> } {
   const files = new Set<string>();
   const packages = new Set<string>();

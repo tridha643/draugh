@@ -16,6 +16,7 @@ const oneWord = (name: string) => ({ message: new RegExp(`^Exported \`${name}\` 
 const domainReuse = (name: string, file: string) => ({
   message: new RegExp(`^src/domain/${file} already exports \`${name}\`.* delete it and import that one`),
 });
+const comment = { message: /^Comments go stale .* in a name, a type or a test\. .*`\/\/ why: <the fact>`\.$/ };
 
 tester.run("no-re-export", rules["no-re-export"], {
   valid: [
@@ -61,5 +62,39 @@ tester.run("no-domain-name-reuse", rules["no-domain-name-reuse"], {
     { code: "export const shapeBounds = 1;", errors: [domainReuse("shapeBounds", "canvas.ts")] },
     { code: "export function waypointBounds() {}", errors: [domainReuse("waypointBounds", "spline.ts")] },
     { code: "function shapeBounds() {}", errors: [domainReuse("shapeBounds", "canvas.ts")] },
+  ],
+});
+
+tester.run("no-comments", rules["no-comments"], {
+  valid: [
+    "// why: Safari drops clipboard permission once the click is spent.\nconst a = 1;",
+    "// @vitest-environment node\nconst a = 1;",
+    '/// <reference types="vite/client" />\nconst a = 1;',
+    '///<reference types="vite/client" />\nconst a = 1;',
+    "/** @jsxImportSource react */\nconst a = 1;",
+    "const a = /*@__PURE__*/ make();",
+    "// @ts-expect-error the fixture is malformed\nconst a = 1;",
+    "/** @public */\nexport const cardTitle = 1;",
+    "// oxlint-disable-next-line no-console\nconst a = 1;",
+    "const a = /* @__PURE__ */ make();",
+    "/*! Copyright 2026 Example\n * MIT */\nconst a = 1;",
+    "#!/usr/bin/env node\nconst a = 1;",
+    'const a = "// text", b = `/* css */`;',
+  ],
+  invalid: [
+    { code: "// Adds one.\nconst a = 1;", errors: [comment] },
+    { code: "const a = 1; // one", errors: [comment] },
+    { code: "/** The card's title. */\nconst a = 1;", errors: [comment] },
+    { code: "/**\n * The card's title.\n * @public\n */\nconst a = 1;", errors: [comment] },
+    { code: "/** @public\n * The card's title.\n */\nconst a = 1;", errors: [comment] },
+    { code: "/* why: blocks can grow */\nconst a = 1;", errors: [comment] },
+    { code: "// why:\nconst a = 1;", errors: [comment] },
+    { code: "// This is why: it broke.\nconst a = 1;", errors: [comment] },
+    { code: "// Callers of the @public API.\nconst a = 1;", errors: [comment] },
+    { code: "// Like /<reference but not one.\nconst a = 1;", errors: [comment] },
+    { code: "// Keep this!\nconst a = 1;", errors: [comment] },
+    { code: "// why: the first line is fine,\n// but it may not continue.\nconst a = 1;", errors: [comment] },
+    { code: "try { a(); } catch { /* ignored */ }", errors: [comment] },
+    { code: "const a = <p>{/* why: hidden */}</p>;", languageOptions: { parserOptions: { lang: "tsx" } }, errors: [comment] },
   ],
 });

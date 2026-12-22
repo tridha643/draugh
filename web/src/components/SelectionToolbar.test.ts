@@ -115,7 +115,6 @@ it("exposes line ends, palette, and inline formatting in More styles", () => {
   }
 });
 
-/** Each control group in order: its aria-label (or "-") and its buttons' labels, pressed ones starred. */
 function groupsOf(host: HTMLElement): string[] {
   return Array.from(host.querySelectorAll(".rig-tb__controls > *"), (group) => {
     const buttons = Array.from(group.querySelectorAll("button"), (b) => `${b.getAttribute("aria-label")}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);

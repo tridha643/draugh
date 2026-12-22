@@ -62,7 +62,6 @@ function AgentPermissions({
 
 type Consent = { name: string; label: string; redirect: string; scopes: string[] };
 
-/** "Claude Code" suggests claude@. The owner always types the rest, because anyone can supply the name. */
 const suggestedName = (client: string) => (client.toLowerCase().match(/[a-z0-9]+/)?.[0] ?? "agent").slice(0, 32) + "@";
 
 const selectedScopes = (access: Permissions) => [

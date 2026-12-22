@@ -5,11 +5,9 @@ import { Icon } from "./icons";
 
 interface ShortcutsModalProps {
   readonly onClose: () => void;
-  /** Playing its exit: inert and fading out. */
   readonly leaving?: boolean;
 }
 
-/** `?` cheatsheet: every keyboard shortcut, grouped by what you are doing. Loaded on first open. */
 export function ShortcutsModal({ onClose, leaving = false }: ShortcutsModalProps): ReactElement {
   const panelRef = useRef<HTMLDivElement>(null);
   const apple = isApplePlatform(navigator.platform);
@@ -30,7 +28,6 @@ export function ShortcutsModal({ onClose, leaving = false }: ShortcutsModalProps
       inert={leaving}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        // The sheet is modal: no key typed over it reaches the canvas.
         e.stopPropagation();
         if (e.key === "Escape" || e.key === "?") {
           e.preventDefault();

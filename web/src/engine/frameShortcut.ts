@@ -11,7 +11,6 @@ export function shortcutFrames(frames: readonly CanvasFrame[]): CanvasFrame[] {
   return frames.filter((frame) => frame.name.trim() && !isItemLocked(frames, frame));
 }
 
-// Try the top of the frame and the first row below each obstacle, sliding right on collision.
 function freeSlot(area: Bounds, item: Bounds, occupied: Bounds[]): Point | null {
   occupied.sort((a, b) => a.x - b.x);
   for (const gap of [24, 0]) {
@@ -71,7 +70,6 @@ export function moveToFrame(
   const slot = area.w > 0 && area.h > 0 ? freeSlot(area, bounds, occupied) : null;
   if (!slot) return { board, message: `No room in ${frame.name}. Enlarge the frame or move fewer items.` };
 
-  // A shape leaving its host starts at its displayed (possibly scrolled) position.
   const ink = !inkIds.size ? board.ink : board.ink.map((shape, index) => {
     if (!inkIds.has(shape.id) || (shape.cardId && cardIds.has(shape.cardId))) return shape;
     const { cardId, sectionAnchor, ...free } = visual[index]!;
@@ -85,7 +83,6 @@ export function moveToFrame(
     slot.x - bounds.x,
     slot.y - bounds.y,
   );
-  // Keep both ends glued, including connections back to the source. Don't clip cross-frame arrows.
   const next = resolveBindings({ ...board, cards: moved.cards, ink: moved.shapes });
   if (next.ink === board.ink) return { board: next, message: `Moved to ${frame.name}` };
   const connected = next.ink.map((shape, index) => {

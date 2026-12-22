@@ -66,16 +66,20 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     basePath,
     rewriteIndex: createIndexRewriter(basePath, opts.sandbox !== undefined, Boolean(opts.proxyLogin)),
   };
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = routedUrl(req, basePath);
     if (opts.sandbox !== undefined && url.pathname.startsWith("/s/")) {
       opts.sandbox.emit("request", req, res);
       return;
     }
     const noStore = url.pathname.startsWith("/auth/") || url.pathname === "/mcp/enroll";
-    dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) =>
-      sendErrorResponse(res, err, noStore),
-    );
+    try {
+      await dispatch({ req, res, url, opts, gate, agents, caches });
+    } catch (err) {
+      sendErrorResponse(res, err, noStore);
+    } finally {
+      if (!res.writableEnded) res.destroy();
+    }
   });
   const track = trackLiveSockets(server);
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
@@ -85,11 +89,15 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     );
   });
   const endpoint = opts.mcpUrl
-    ? createServer((req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        answerRemoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") }).catch(
-          (err: unknown) => sendErrorResponse(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined),
-        );
+    ? createServer(async (req, res) => {
+        try {
+          res.setHeader("Cache-Control", "no-store");
+          await answerRemoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") });
+        } catch (err) {
+          sendErrorResponse(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined);
+        } finally {
+          if (!res.writableEnded) res.destroy();
+        }
       })
     : undefined;
   return { server, remoteMcp: endpoint, getHeldConnections: gate.count };

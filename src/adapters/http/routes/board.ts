@@ -90,10 +90,7 @@ const sendPartialBoard = async ({ req, res }: AuthedCtx, payload: unknown) => {
 
 const board = async (ctx: AuthedCtx): Promise<void> => {
   const { url, req, res, opts, caller, handlers, boardId } = ctx;
-  const query =
-    url.rawQuery === ""
-      ? EMPTY_BOARD_QUERY
-      : decodeRequestInput(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
+  const query = decodeRequestInput(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
   const fields = queryFieldMask(url, BOARD_FIELDS);
   const view = await handlers.snapshot(query, caller);
   const readonly = !caller.scopes.has("write");

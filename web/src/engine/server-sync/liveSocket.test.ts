@@ -304,7 +304,6 @@ describe("writes made while the server is unreachable", () => {
     readonly body: unknown;
   }
 
-  /** A fake server: `down` rejects every request like a dead network; `status` answers with that HTTP status. */
   const server = () => {
     const state = { down: false, status: 200, calls: [] as Call[] };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -362,7 +361,6 @@ describe("writes made while the server is unreachable", () => {
     expect(pending.at(-1)).toBe(0);
   });
 
-  /** Holds every request until `answer` settles it. */
   const heldServer = () => {
     const sent: { readonly body: Record<string, unknown>; readonly answer: (reply: Response | Error) => void }[] = [];
     vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>

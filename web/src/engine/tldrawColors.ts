@@ -1,4 +1,3 @@
-/** Solid light-theme colors corresponding to tldraw's named style values. */
 export const TLDRAW_COLORS = {
   black: "#1d1d1d",
   grey: "#9fa8b2",

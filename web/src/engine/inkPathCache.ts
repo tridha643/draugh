@@ -1,10 +1,8 @@
 import type { InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
 
-/** Top-level fields that never change a shape's path data: identity, ownership, paint, and the rotate transform. */
 const NON_GEOMETRY_KEYS: ReadonlySet<string> = new Set(["id", "markId", "cardId", "sectionAnchor", "startBinding", "endBinding", "rotation", "color", "opacity"]);
 
-/** Matches `InkLayer`'s coordinate guard so extreme-coordinate shapes stay in world space and keep their oversized fallback. */
 const MAX_LOCAL_ORIGIN = 2 ** 50;
 const COORD_SCALE = 1e4;
 const MAX_ROUNDABLE = 1e11;
@@ -53,13 +51,11 @@ function rawOrigin(shape: Exclude<InkShape, { kind: "text" }>): Point {
   };
 }
 
-/** World-space origin applied via SVG `translate(x y)` when rendering a shape's cached local paths. */
 export function inkPathOrigin(shape: InkShape): Point {
   if (shape.kind === "text" || !isLocalizable(shape)) return ZERO_ORIGIN;
   return rawOrigin(shape);
 }
 
-/** Shifts a shape into local path coordinates relative to `inkPathOrigin(shape)` so pure translations reuse cached paths. */
 export function localizeInkShape<S extends InkShape>(shape: S): S {
   if (shape.kind === "text" || !isLocalizable(shape)) return shape;
   const origin = rawOrigin(shape);
@@ -113,11 +109,6 @@ function localizeEntry(shape: Exclude<InkShape, { kind: "text" }>, key: string, 
   return value;
 }
 
-/**
- * Translation-invariant content key for the local SVG path data a shape draws. Every field outside
- * `NON_GEOMETRY_KEYS` is part of it, so a geometry field added later changes the key by default and
- * never serves a stale path.
- */
 export function inkPathKey(shape: InkShape): string {
   const localizable = shape.kind !== "text" && isLocalizable(shape);
   const origin = localizable ? rawOrigin(shape) : ZERO_ORIGIN;
@@ -137,17 +128,10 @@ export interface InkPathCacheStats {
 }
 
 export interface InkPathCache<V> {
-  /** The cached paths for `shape`, running `compute` only when no shape with the same geometry has been seen. */
   readonly get: (shape: InkShape, compute: () => V) => V;
   readonly stats: () => InkPathCacheStats;
 }
 
-/**
- * Two-level memo for generated ink paths. An identity `WeakMap` answers re-renders of the same shape object for
- * free; a bounded LRU keyed by `inkPathKey` answers shapes rebuilt with equal geometry (a board refresh, undo,
- * a recolor), so only shapes whose geometry changed pay for rough.js or perfect-freehand again. Keys are pure
- * functions of the geometry, so entries never go stale; the LRU bound only caps memory.
- */
 export function createInkPathCache<V>(capacity: number): InkPathCache<V> {
   const byIdentity = new WeakMap<InkShape, V>();
   const byContent = new Map<string, V>();
@@ -164,7 +148,6 @@ export function createInkPathCache<V>(capacity: number): InkPathCache<V> {
     const value = known ?? compute();
     if (known === undefined) misses++;
     else hits++;
-    // Re-insert so Map order tracks recency; the oldest entry is evicted past capacity.
     byContent.delete(key);
     byContent.set(key, value);
     if (byContent.size > capacity) {

@@ -98,7 +98,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
 
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
-  /** Stable `noteKey`s of the selected sticky notes, so the selection survives each note's local → server id swap. */
   const [selectedNotes, setSelectedNotes] = useState<ReadonlySet<string>>(NO_NOTES);
   const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
@@ -106,7 +105,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
   const [engaged, setEngaged] = useState<string | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
-  /** Stable `noteKey` of the sticky note whose text has the caret, so it can be recolored without ending the edit. */
   const [editingNote, setEditingNote] = useState<string | null>(null);
 
   const selectAllRef = useRef<SelectAllSnapshot | null>(null);
@@ -129,7 +127,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     editingNote,
   };
 
-  /** The card-delete Undo toast, while it is offered. */
   const cardToastRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -138,7 +135,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [toasts],
   );
 
-  /** The board right after the last card delete, and whether that delete also committed (ink, edges, loosened arrows). */
   const cardDeleteRef = useRef<{ readonly present: Board; readonly committed: boolean } | null>(null);
 
   const clearAllSelections = useCallback(
@@ -205,12 +201,10 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     setSelectedEdge(snapshot.edge);
   }, []);
 
-  /** Undo for a card delete still inside its window (toast button or ⌘Z); false when there is none. */
   const undoCardDelete = useCallback((): boolean => {
     const boardState = stateRef.current;
     const record = cardDeleteRef.current;
     cardDeleteRef.current = null;
-    // Nothing else has touched the board since: the same undo also takes back what was deleted alongside the cards.
     const undoPairedCommit =
       record !== null && record.committed && boardState.present() === record.present;
     if (!boardState.restoreCards()) return false;
@@ -220,11 +214,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     return true;
   }, [stateRef, toasts]);
 
-  /**
-   * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); sticky notes resolve on the
-   * server (there is no mark delete); cards leave the board at once and can be brought back for `CARD_UNDO_MS`,
-   * after which `DELETE /v1/cards/:id` goes out. Right after ⌘A, every frame goes too.
-   */
   const deleteSelection = useCallback((): boolean => {
     const {
       selection: cardIds,
@@ -259,7 +248,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     const removedCardIds = new Set(
       [...cardIds].filter((id) => present.cards.some((card) => card.id === id)),
     );
-    // Arrows glued to a deleted card stay; only their binding goes (frames and shapes unbind on commit).
     if (removedCardIds.size > 0) {
       const unbound = resolveBindings({
         ...next,
@@ -293,7 +281,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     return true;
   }, [clearAllSelections, stateRef, toasts, undoCardDelete]);
 
-  /** Applies a rig transform to the present board over the current selection and commits it. */
   const commitRig = useCallback(
     (
       transform: (
@@ -374,7 +361,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [commitRig, rememberArrow, stateRef],
   );
 
-  /** Commits a board where edge `edgeId` changed and persists the inbound edges of its target card. */
   const commitEdge = useCallback(
     (next: Board, edgeId: string) => {
       const boardState = stateRef.current;
@@ -385,7 +371,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [stateRef],
   );
 
-  /** Restyles the selected card-bound edge; a routing switch drops any manual bend back to the auto shape. */
   const onEdgeLook = useCallback(
     (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => {
       const edgeId = selectionRef.current.selectedEdge;
@@ -401,7 +386,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [commitEdge, rememberArrow, stateRef],
   );
 
-  /** Arrow-key nudge: one undoable commit per press, painted instantly (keyboard-driven moves never animate). */
   const nudge = useCallback(
     (dx: number, dy: number) =>
       commitRig((board, cardIds, inkIds) =>
@@ -467,7 +451,6 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [stateRef],
   );
 
-  /** Escape from inside an engaged card's iframe: disengage and hand the keyboard back to the board. */
   const onCardEscape = useCallback((cardId: string) => {
     if (selectionRef.current.engaged !== cardId) return;
     setEngaged(null);

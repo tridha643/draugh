@@ -10,7 +10,6 @@ interface TextDraftInputProps {
 
 const nativeSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
 
-/** Auto-grows the textarea to its content in both directions. */
 function growTextarea(element: HTMLTextAreaElement): void {
   element.style.height = "auto";
   element.style.width = "auto";
@@ -19,14 +18,9 @@ function growTextarea(element: HTMLTextAreaElement): void {
   element.style.width = `${scrollWidth + 2}px`;
 }
 
-/**
- * Canvas text input. Enter or ⌘Enter commits, Shift+Enter adds a line, Escape cancels. The press that
- * opened it is still in flight when it mounts, so a two-frame guard re-focuses on any blur that lands
- * before then: pointerup never closes a fresh draft.
- */
 export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const readyRef = useRef(false);
+  const openingPressOverRef = useRef(false);
   const doneRef = useRef(false);
 
   const finish = (text: string | null): void => {
@@ -47,7 +41,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => {
-        readyRef.current = true;
+        openingPressOverRef.current = true;
       });
     });
     return () => {
@@ -77,7 +71,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
       onInput={nativeSizing ? undefined : (event) => growTextarea(event.currentTarget)}
       onBlur={(event) => {
         const element = event.currentTarget;
-        if (readyRef.current) {
+        if (openingPressOverRef.current) {
           finish(element.value);
           return;
         }

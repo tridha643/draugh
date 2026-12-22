@@ -7,7 +7,7 @@ import type { AuthedCtx, RequestCtx } from "./request-context.ts";
 import type { ParsedUrl } from "./request-url.ts";
 
 export const wantsNdjson = ({ url, req }: Pick<RequestCtx, "url" | "req">): boolean => {
-  const format = url.rawQuery === "" ? null : url.searchParams().get("format");
+  const format = url.searchParams().get("format");
   if (format !== null) {
     if (format === "ndjson") return true;
     if (format === "json") return false;
@@ -21,7 +21,6 @@ export const wantsNdjson = ({ url, req }: Pick<RequestCtx, "url" | "req">): bool
 };
 
 export const queryFieldMask = (url: ParsedUrl, allowed: ReadonlySet<string>): ReadonlyArray<string> | null => {
-  if (url.rawQuery === "") return null;
   const raw = url.searchParams().get("fields");
   if (raw === null) return null;
   const parsed = parseFieldMask(raw, allowed);
@@ -45,8 +44,7 @@ export const headerValue = (req: IncomingMessage, name: string): string | null =
   return value === undefined || value.trim() === "" ? null : value.trim();
 };
 
-export const decodePathParam = (raw: string | undefined): string => {
-  if (raw === undefined) return "";
+export const decodePathParam = (raw = ""): string => {
   try {
     return decodeURIComponent(raw);
   } catch {
@@ -70,7 +68,6 @@ const NUMERIC_QUERY_KEYS: ReadonlySet<string> = new Set(["since", "limit"]);
 
 /** Query string as a decodable record: `since` / `limit` become numbers, other keys stay strings. */
 export const queryRecord = (url: ParsedUrl, keys: ReadonlyArray<string>) => {
-  if (url.rawQuery === "") return {};
   const params = url.searchParams();
   return Object.fromEntries(
     keys.flatMap((key) => {
@@ -82,7 +79,6 @@ export const queryRecord = (url: ParsedUrl, keys: ReadonlyArray<string>) => {
 };
 
 export const queryFlag = (url: ParsedUrl, key: string): boolean => {
-  if (url.rawQuery === "") return false;
   const value = url.searchParams().get(key);
   return value === "1" || value === "true";
 };

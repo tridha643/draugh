@@ -8,7 +8,6 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A card as React renders it: position and stack rank in inline style. */
 function cardEl(x: number, y: number, z: number): HTMLElement {
   const el = document.createElement("div");
   el.className = "card";
@@ -25,7 +24,6 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
   return el;
 }
 
-/** Records which revert steps ran; it has no way to commit, so a cancel can never reach the board or undo. */
 function recorder(): GestureRevert & { readonly calls: string[] } {
   const journal = createDomJournal();
   const calls: string[] = [];
@@ -89,7 +87,6 @@ describe("createDomJournal", () => {
     journal.rewind();
     journal.rewind();
     expect(el.style.transform).toBe("translate3d(0px, 0px, 0)");
-    // React commits a new position between gestures; the next drag must rewind to that, not the first one.
     el.style.transform = "translate3d(40px, 0px, 0)";
     journal.style(el, "transform", "translate3d(90px, 0px, 0)");
     journal.rewind();
@@ -98,7 +95,6 @@ describe("createDomJournal", () => {
 });
 
 describe("frame drag over card-anchored ink", () => {
-  /** A frame holding a card whose anchored ink renders inside the card's group, plus one free shape. */
   function scene() {
     const layer = svgEl("svg");
     const group = svgEl("g", { "data-card-ink-group": "c1" }, layer);

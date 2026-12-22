@@ -18,7 +18,7 @@ const trimTrailingSlashes = (pathname: string): string => {
 const makeParsedUrl = (pathname: string, rawQuery: string): ParsedUrl => {
   let cached: URLSearchParams | null = null;
   return {
-    pathname: trimTrailingSlashes(pathname || "/"),
+    pathname: trimTrailingSlashes(pathname),
     rawQuery,
     searchParams: () => {
       cached ??= new URLSearchParams(rawQuery);

@@ -74,7 +74,6 @@ describe("inkPathKey", () => {
         expect(inkPathKey(moved)).toBe(baseKey);
       }
     }
-    // Reversed closed-shape corners share the same local box and key.
     expect(inkPathKey(rect({ x1: 140, y1: 120, x2: 100, y2: 100 }))).toBe(inkPathKey(rect()));
   });
 
@@ -96,7 +95,6 @@ describe("inkPathKey", () => {
     expect(inkPathKey({ ...stroke, points: [[0, 0, 0.5], [4, 4, 0.8]] })).not.toBe(inkPathKey(stroke));
     expect(inkPathKey({ ...stroke, size: 6 })).not.toBe(inkPathKey(stroke));
     expect(inkPathKey({ ...stroke, highlighter: true })).not.toBe(inkPathKey(stroke));
-    // Reversing an arrow changes its local vector and key.
     const arrow = arrowShape({ curve: undefined, routing: "straight" });
     expect(inkPathKey({ ...arrow, x1: arrow.x2, y1: arrow.y2, x2: arrow.x1, y2: arrow.y1 })).not.toBe(inkPathKey(arrow));
     expect(inkPathKey({ ...arrow, arrowheadEnd: "diamond" })).not.toBe(inkPathKey(arrow));

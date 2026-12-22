@@ -5,25 +5,21 @@ import { lineVertices, translateShape } from "./rigging";
 import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
 import { followInkBindings, isLineInk, snapTargets, targetMap } from "./snap";
 
-/** Watched DOM section descriptor posted to a card's sandbox iframe (`desk:watch-anchors`). */
 export interface WatchedAnchor {
   readonly key: string;
   readonly selector: string;
   readonly textSnippet: string;
 }
 
-/** Live scroll and element bounding boxes reported by one sandboxed card iframe. */
 export interface CardAnchorLayout {
   readonly scrollTop: number;
   readonly rects: Readonly<Record<string, AnchorRect | null>>;
 }
 
-/** Stable dedup key shared between parent and iframe for one `(selector, textSnippet)` anchor. */
 export function anchorKey(anchor: Pick<SectionAnchor, "selector" | "textSnippet">): string {
   return `${anchor.selector}\0${anchor.textSnippet ?? ""}`;
 }
 
-/** Card-local `(x, y)` sample point inside `frame` to query `document.elementFromPoint` for a drawn shape. */
 export function anchorSamplePoint(shape: InkShape, frame: Frame): Point {
   const b = inkShapeBounds(shape);
   const cx = b.x + b.w / 2 - frame.x;
@@ -34,7 +30,6 @@ export function anchorSamplePoint(shape: InkShape, frame: Frame): Point {
   };
 }
 
-/** Captures a `SectionAnchor` linking `shape`'s bounds top-left to a resolved DOM element inside `frame`. */
 export function buildSectionAnchor(
   shape: InkShape,
   frame: Frame,
@@ -53,7 +48,6 @@ export function buildSectionAnchor(
   };
 }
 
-/** Pure document-scroll anchor when no inner DOM selector is available yet (or for `x-post` / fallback). */
 export function buildDocumentAnchor(shape: InkShape, frame: Frame, scrollTop: number): SectionAnchor {
   const b = inkShapeBounds(shape);
   const localX = b.x - frame.x;
@@ -67,7 +61,6 @@ export function buildDocumentAnchor(shape: InkShape, frame: Frame, scrollTop: nu
   };
 }
 
-/** Shifts a stored `SectionAnchor` by `(dx, dy)` when the user explicitly drags an anchored shape. */
 export function shiftSectionAnchor(anchor: SectionAnchor, dx: number, dy: number): SectionAnchor {
   return {
     ...anchor,
@@ -78,7 +71,6 @@ export function shiftSectionAnchor(anchor: SectionAnchor, dx: number, dy: number
   };
 }
 
-/** Collect each card's distinct anchor selectors in drawing order, in one pass over the ink. */
 export function watchListsByCard(ink: readonly InkShape[]): Map<string, WatchedAnchor[]> {
   const lists = new Map<string, WatchedAnchor[]>();
   const seen = new Map<string, Set<string>>();
@@ -104,11 +96,6 @@ function pointInFrame(p: Point, frame: Frame): boolean {
   return p.x >= frame.x && p.x <= frame.x + frame.w && p.y >= frame.y && p.y <= frame.y + frame.h;
 }
 
-/**
- * True when `shape` lives inside `frame` and should anchor/clip to a DOM section of that card.
- * Cross-boundary lines/arrows (with any vertex outside `frame`) stay unclipped in free canvas space
- * so callout arrows pointing from inside a card out into the canvas are never chopped off at the card edge.
- */
 export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
   if (isLineInk(shape)) {
     return lineVertices(shape).every((p) => pointInFrame(p, frame));
@@ -117,7 +104,6 @@ export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
   return pointInFrame({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, frame);
 }
 
-/** True when a line/arrow spans across the boundary of `frame` (vertices both inside and outside). */
 function crossesCardBoundary(shape: InkShape, frame: Frame): boolean {
   if (!isLineInk(shape)) return false;
   const vertices = lineVertices(shape);
@@ -125,7 +111,6 @@ function crossesCardBoundary(shape: InkShape, frame: Frame): boolean {
   return vertices.some((p) => pointInFrame(p, frame) !== startInside);
 }
 
-/** Resolves one anchored shape relative to a card frame (`origin = (frame.x, frame.y)`). */
 export function resolveAnchoredShape(
   shape: InkShape,
   frame: Frame,
@@ -146,7 +131,6 @@ export function resolveAnchoredShape(
   return { shape: shifted, dx, dy, visible: rectsOverlap(sb, frame) };
 }
 
-/** Resolves one anchored shape into Deep Dive iframe-local coordinates (`origin = (0, 0)`). */
 export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayout | undefined): InkShape | null {
   const anchor = shape.sectionAnchor;
   if (!anchor) return null;
@@ -160,7 +144,6 @@ export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayou
   return dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
 }
 
-/** Resolves every anchored shape on the board to its live scrolled/reflowed world position and re-glues bound arrows. */
 export function resolveBoardInk(
   ink: readonly InkShape[],
   cards: readonly Card[],
@@ -190,7 +173,6 @@ export function resolveBoardInk(
     if (!s.cardId || !s.sectionAnchor) return s;
     const card = byId.get(s.cardId);
     if (!card) return s;
-    // Legacy or edited cross-boundary arrows stay unclipped so callouts pointing outside the card remain visible.
     if (crossesCardBoundary(s, card.frame)) return s;
     const out = resolveAnchoredShape(s, card.frame, layouts.get(card.id));
     if (crossesCardBoundary(out.shape, card.frame)) return s;
@@ -201,7 +183,6 @@ export function resolveBoardInk(
     return out.shape;
   });
 
-  // Unclipped arrows bound to a scrolled/reflowed anchored shape keep their attached endpoint glued to its port.
   const needsFollow =
     anchoredMoved.size > 0 &&
     resolved.some(
@@ -220,10 +201,6 @@ export function resolveBoardInk(
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-/**
- * An agent-pinned box (`sectionAnchor.fitPadding`) sized to its element's live rect grown by that padding, with the
- * measured offsets stored and `fitPadding` dropped. Null until the sandbox reports the element, and for non-box shapes.
- */
 export function fitSectionShape(shape: InkShape, frame: Frame, layout: CardAnchorLayout | undefined): InkShape | null {
   const anchor = shape.sectionAnchor;
   if (!anchor || anchor.fitPadding === undefined) return null;
@@ -250,7 +227,6 @@ export function fitSectionShape(shape: InkShape, frame: Frame, layout: CardAncho
   };
 }
 
-/** Every agent-pinned box on the board whose element the browser has now measured, fitted to it. */
 export function fitSectionShapes(ink: readonly InkShape[], cards: readonly Card[], layouts: ReadonlyMap<string, CardAnchorLayout>): InkShape[] {
   const byId = new Map(cards.map((c) => [c.id, c]));
   return ink.flatMap((s) => {
@@ -260,21 +236,18 @@ export function fitSectionShapes(ink: readonly InkShape[], cards: readonly Card[
   });
 }
 
-/** True when a card supports live DOM section anchoring (sandboxed HTML, Markdown, Diff, Shader iframes). */
 export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
   return card.kind !== "x-post" && card.kind !== "image" && card.kind !== "trace";
 }
 
 type CardAtPoint = (cards: readonly Card[], p: Point) => Card | null | undefined;
 
-/** The card under a shape's center, when the shape lives inside it. */
 function cardHolding(shape: InkShape, cards: readonly Card[], cardAtPoint: CardAtPoint): Card | null {
   const b = inkShapeBounds(shape);
   const hit = cardAtPoint(cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
   return hit && shapeLivesInsideCard(shape, hit.frame) ? hit : null;
 }
 
-/** A shape dropped where no section can hold it: bake in its visual position if it had an anchor or card, and link it to `card` if any. */
 function dropAnchor(moved: InkShape, orig: InkShape, visual: InkShape, card: Card | null): InkShape {
   const link = card ? { cardId: card.id } : {};
   if (!orig.sectionAnchor && !orig.cardId) return card ? { ...moved, ...link } : moved;
@@ -282,13 +255,6 @@ function dropAnchor(moved: InkShape, orig: InkShape, visual: InkShape, card: Car
   return { ...rest, ...link } as InkShape;
 }
 
-/**
- * Reconciles `cardId` and `sectionAnchor` for shapes explicitly dragged by `(dx, dy)` on the canvas.
- * - Shapes dragged along with their own card keep their anchor unchanged.
- * - Shapes dragged onto a different spot on the same card shift their anchor offsets immediately and return in `reanchor`.
- * - Shapes dragged onto another anchorable card bake their visual position and switch to the new card (`reanchor`).
- * - Shapes dragged off all cards bake their visual position and clear `cardId` / `sectionAnchor`.
- */
 export function reconcileMovedAnchors(
   shapes: readonly InkShape[],
   baseShapes: readonly InkShape[],

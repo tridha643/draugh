@@ -145,7 +145,6 @@ it("copies a frame across editor remounts and centers it in the destination with
 it("shares only the last copy with another tab that presents its token", async () => {
   const source = captureSelection(board, selection, false, "source")!;
   rememberSelection(source);
-  // A separate module instance has its own editor memory, like a second tab.
   vi.resetModules();
   const other = await import("./selectionClipboard");
   expect(other.findSelection("not-a-clipboard-token")).toBeNull();

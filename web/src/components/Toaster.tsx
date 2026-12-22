@@ -1,10 +1,6 @@
 import { useEffect, useSyncExternalStore, type CSSProperties, type ReactElement } from "react";
 import type { ToastStore } from "../engine/toasts";
 
-/**
- * The toast stack at the top of the board: newest at the bottom, so a toast you are reaching for never moves when
- * another arrives. Countdowns hold while the pointer or keyboard focus is on a toast and while the page is hidden.
- */
 export function Toaster({ store }: { readonly store: ToastStore }): ReactElement {
   const queue = useSyncExternalStore(store.subscribe, store.snapshot);
 
@@ -30,7 +26,6 @@ export function Toaster({ store }: { readonly store: ToastStore }): ReactElement
       onBlur={() => store.pause("focus", false)}
     >
       {queue.map((toast) => {
-        // A leaving toast fades where it stood while the ones below slide up into its row.
         const at = toast.leaving ? row : row++;
         return (
           <div key={toast.id} className="toast" role="status" data-leaving={toast.leaving || undefined} style={{ "--row": at } as CSSProperties}>

@@ -219,12 +219,9 @@ describe("engaged-card gesture forwarding", () => {
     expect(frameExpectedOrigin(srcdocFrame, SANDBOX)).toBe("null");
     expect(frameExpectedOrigin(evilSrc, SANDBOX)).toBeNull();
 
-    // Direct matching sandbox origin passes.
     expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: SANDBOX }, [sandboxed], SANDBOX)).toBe(sandboxed);
-    // Opaque-origin ("null") passes ONLY for a verified opaque-sandboxed card iframe whose src belongs to sandboxOrigin (or srcdoc).
     expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "null" }, [sandboxed], SANDBOX)).toBe(sandboxed);
     expect(findTrustedSourceFrame({ source: srcdocFrame.contentWindow, origin: "null" }, [srcdocFrame], SANDBOX)).toBe(srcdocFrame);
-    // Spoofed origins, empty origins, unknown sources, evil iframe src, and non-opaque "null" origins are rejected!
     expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "https://evil.example" }, [sandboxed], SANDBOX)).toBeNull();
     expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "http://127.0.0.1:9999" }, [sandboxed], SANDBOX)).toBeNull();
     expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "" }, [sandboxed], SANDBOX)).toBeNull();

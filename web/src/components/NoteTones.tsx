@@ -1,10 +1,11 @@
-import { memo, useRef, type ReactElement } from "react";
+import { memo, useRef, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
 import { MARK_TONES, type MarkTone } from "../../../src/domain/board-values";
 import { useOriginToward } from "./motion";
 
 const TONE_LABELS: Record<MarkTone, string> = { default: "Paper", butter: "Butter", rose: "Rose", mist: "Mist", sage: "Sage" };
 
-/** The five sticky-note paper tones as one radio group. */
+const keepCaretInNote = (e: ReactMouseEvent): void => e.preventDefault();
+
 export function NoteToneGroup({ value, onPick }: { readonly value: MarkTone | undefined; readonly onPick: (tone: MarkTone) => void }): ReactElement {
   return (
     <div className="note-tones" role="radiogroup" aria-label="Note color">
@@ -18,8 +19,7 @@ export function NoteToneGroup({ value, onPick }: { readonly value: MarkTone | un
           title={TONE_LABELS[t]}
           className="tone-swatch"
           data-tone={t}
-          // Keeps the caret in a note being edited, so its tone changes without ending the edit.
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={keepCaretInNote}
           onClick={() => onPick(t)}
         />
       ))}
@@ -27,7 +27,6 @@ export function NoteToneGroup({ value, onPick }: { readonly value: MarkTone | un
   );
 }
 
-/** Note tool armed: a calm glass sub-bar above the dock picks the paper tone new sticky notes use. */
 export const NoteToneBar = memo(function NoteToneBar({ tone, onTone }: { readonly tone: MarkTone; readonly onTone: (tone: MarkTone) => void }): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   useOriginToward(ref, '[data-dock-tool="note"]', true);

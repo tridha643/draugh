@@ -6,21 +6,17 @@ import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction"
 import type { TargetBoard } from "./notes";
 import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
 
-/** Topmost shape whose stroke (or fill) passes within `tolerance` of `p`. */
 const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): InkShape | undefined =>
   ink.findLast((sh) => hitTestShape(sh, p, tolerance));
 
-/** Topmost closed shape or text whose bounds hold `p`, even when it is unfilled. */
 const shapeAround = (ink: readonly InkShape[], p: Point): InkShape | undefined =>
   ink.findLast((sh) => (sh.kind === "text" || isClosedShape(sh)) && containsPoint(inkShapeBounds(sh), p));
 
-/** `outer` holds all of `inner`. */
 const encloses = (outer: Bounds, inner: Bounds): boolean =>
   containsPoint(outer, inner) && containsPoint(outer, { x: inner.x + inner.w, y: inner.y + inner.h });
 
 const grown = (b: Bounds, pad: number): Bounds => ({ x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 });
 
-/** The card under `p`, else the frontmost card within `pad` of it. */
 export function cardNear(cards: readonly Card[], p: Point, pad: number): Card | null {
   const hit = cardAt(cards, p);
   if (hit) return hit;
@@ -38,7 +34,6 @@ function primitiveHit(p: AgentPrimitive, at: Point, tolerance: number): boolean 
   return ink !== null && (hitTestShape(ink, at, tolerance) || shapeAround([ink], at) !== undefined);
 }
 
-/** A frame catches a press on its outline or title, or anywhere inside it while it groups nothing. */
 function frameAt(frames: readonly CanvasFrame[], board: Pick<TargetBoard, "cards" | "ink">, p: Point, tolerance: number): string | null {
   const edge = frameEdgeAt(frames, p, tolerance);
   if (edge !== null) return edge;
@@ -46,11 +41,6 @@ function frameAt(frames: readonly CanvasFrame[], board: Pick<TargetBoard, "cards
   return frames.findLast((f) => containsPoint(f, p) && empty(f))?.id ?? null;
 }
 
-/**
- * The object a Note-tool press at `p` pins its note to, or `null` for a free-floating note on the floor. Priority:
- * an ink shape's stroke, a card, the inside of a closed ink shape, a card within `tolerance`, a card-to-card edge,
- * an agent primitive, then a canvas frame. `board.ink` should hold only the ink that is drawn.
- */
 export function noteTargetAt(board: TargetBoard, p: Point, tolerance: number): MarkTargetRef | null {
   const arrow = board.ink.findLast((sh) => sh.kind === "arrow" && hitTestShape(sh, p, tolerance));
   if (arrow) return { kind: "shape", id: arrow.id };

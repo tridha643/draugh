@@ -150,9 +150,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
   const cameraRef = useRef<Camera>(IDENTITY);
   const cameraSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cameraSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** The saved camera is only overwritten once the board has loaded and restored (or fit) it. */
   const cameraRestoredRef = useRef(false);
-  /** Zoom as painted this frame, for screen-constant selection chrome. */
   const [liveZoom] = useState(() => createLiveZoom(IDENTITY.z));
 
   const lastWrittenZRef = useRef<number>(IDENTITY.z);
@@ -182,15 +180,8 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     [liveZoom, minimapRef, worldRef, zoomTextRef],
   );
 
-  /**
-   * Zero-React-re-render camera fast path for pan & zoom:
-   * - Continuous gestures write `world.style.transform` only on rAF (deferring inherited `--z` style
-   *   recalcs across `.world` until settle), then commit React state once after idle so hairline strokes & LOD stay crisp.
-   * - Discrete actions (fit, keyboard/button zoom) update DOM and commit immediately.
-   */
   const applyCamera = useCallback(
     (raw: Camera, immediateCommit: boolean | "hold") => {
-      // A camera at rest sits on the device pixel grid, so text and iframes land crisp instead of half-pixel blurred.
       const next =
         immediateCommit === true ? snapCameraToDpr(raw, window.devicePixelRatio || 1) : raw;
       cameraRef.current = next;
@@ -205,7 +196,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       }
 
       if (immediateCommit === "hold") {
-        // Minimap drag: DOM-only until its pointerup commits.
         if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
         cameraSettleRef.current = null;
         onCameraMovingChange(true);
@@ -222,7 +212,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
         return;
       }
 
-      // The screen-space selection toolbar fades until the camera settles instead of trailing a frame behind.
       onCameraMovingChange(true);
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
       cameraSettleRef.current = setTimeout(() => {
@@ -252,7 +241,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     };
   }, [boardId]);
 
-  // ── unified camera motion: flights, anchored wheel zoom, pan inertia ───
   const motionRef = useRef<CameraMotion | null>(null);
   const motionFrameRef = useRef<number | null>(null);
   const motionLastRef = useRef<number | null>(null);
@@ -270,7 +258,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
 
   const stopCameraMotion = useCallback(() => {
     if (cancelCameraMotion()) {
-      // Interrupted in-flight motion ran in "hold" mode; schedule a settle so `--z` and React state catch up.
       applyCamera(cameraRef.current, false);
     }
   }, [applyCamera, cancelCameraMotion]);
@@ -346,11 +333,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     [applyCamera, cancelCameraMotion, gestureRef, onCameraMovingChange, stepMotion, stopCameraMotion],
   );
 
-  /**
-   * Critically damped spring flight in world-center + log-zoom space for Fit, zoom keys and buttons, reveal, card
-   * focus, and minimap jumps. A retarget mid-flight keeps the flight's velocity, so rapid presses stay continuous.
-   * Under reduced motion it lands in one frame.
-   */
   const glideCamera = useCallback(
     (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
       const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
@@ -366,13 +348,11 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     [applyCamera, cancelCameraMotion, runCameraMotion],
   );
 
-  /** Where the camera is headed: an in-flight glide's target, else the live camera. Zoom steps compound from here. */
   const flightBase = useCallback((): Camera => {
     const current = motionRef.current;
     return current?.kind === "glide" ? current.target : cameraRef.current;
   }, []);
 
-  /** A stepped mouse-wheel zoom eases to its goal around the cursor; trackpad pinch and scroll track 1:1. */
   const wheelCamera = useCallback(
     (input: WheelInput, schedule: () => void): void => {
       if ((input.ctrlKey || input.metaKey) && isDiscreteWheel(input) && !prefersReducedMotion()) {
@@ -432,7 +412,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     [snapToBounds],
   );
 
-  /** First load: the browser's last camera when one is saved, else fit the whole board. */
   const restoreCamera = useCallback(
     (board: Board) => {
       const saved = loadSavedCamera(boardId);
@@ -461,7 +440,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }, []);
 
-  /** Glides the camera to center `frame` unless it already sits fully in view. */
   const revealFrame = useCallback(
     (frame: Bounds) => {
       const view = viewportWorld();
@@ -482,7 +460,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     [glideCamera, viewportWorld],
   );
 
-  /** Shift+1: fly to frame the whole board. */
   const fit = useCallback(() => {
     const bounds = boardBounds(getPresentBoard());
     if (bounds) glideToBounds(bounds);
@@ -514,7 +491,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     glideCamera(resetZoom(flightBase(), viewportRef.current));
   }, [flightBase, glideCamera, setInstantUi]);
 
-  // ── viewport resize, wheel, Safari pinch, and iframe bridge ──────────────
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -533,9 +509,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     resizeObserver.observe(root);
 
     let wheelLock: WheelLockState = { target: null, at: 0 };
-    // Each event folds into `cameraRef` right away; the DOM write, minimap sync and settle timer run once per frame.
     const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
-    /** Safari trackpad pinch (`gesture*` events): the camera and anchor at `gesturestart`. */
     let safariPinch: { readonly start: Camera; readonly anchor: Point } | null = null;
 
     const toLocal = (clientX: number, clientY: number): Point => ({
@@ -572,8 +546,8 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
       const zooming = event.ctrlKey || event.metaKey;
-      // Safari may echo its pinch as ctrl-wheel; the gesture events already drive it.
-      if (zooming && safariPinch) return;
+      const isSafariPinchEcho = zooming && safariPinch !== null;
+      if (isSafariPinchEcho) return;
       if (handleCardWheel(event)) return;
       const anchor = toLocal(event.clientX, event.clientY);
       wheelCamera(
@@ -618,7 +592,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       (phase) => [`gesture${phase}`, makeGestureListener(phase)] as const,
     );
 
-    // An engaged card's bridge forwards the wheel ticks, Safari pinches, and canvas shortcuts its document did not use.
     const onFrameMessage = (event: MessageEvent): void => {
       const message = parseBridgeMessage(event.data);
       if (message?.kind !== "wheel" && message?.kind !== "gesture" && message?.kind !== "key") {
@@ -667,7 +640,6 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       );
     };
 
-    // Over the minimap every wheel zooms the canvas about its center.
     minimapWheelRef.current = (event) => {
       const rect = rootRectRef.current;
       wheelCamera(

@@ -197,36 +197,6 @@
       "note": "Performance cache in server cardHistory: omitting caches.cardHistory.set falls through to handlers.cardHistory and returns the exact same JSON body and headers."
     },
     {
-      "review_key": "7eff4fb4ef614613",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server wantsNdjson: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('format') is still null."
-    },
-    {
-      "review_key": "330bfcf69bce8220",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server wantsNdjson: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'format' param)."
-    },
-    {
-      "review_key": "791dc6bbe3e8c812",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server fieldMask: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('fields') is still null."
-    },
-    {
-      "review_key": "7dc9694d93dd9b7d",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server fieldMask: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'fields' param)."
-    },
-    {
-      "review_key": "09cc9d2567019c1d",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server listMarks: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('wait') is still null."
-    },
-    {
-      "review_key": "2805c69bc6f49727",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in server listMarks: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'wait' param)."
-    },
-    {
       "review_key": "474da168bf2dc007",
       "verdict": "equivalent",
       "note": "Performance cache in server memoJsonBuf: omitting cache.set re-serializes Buffer.from(JSON.stringify(value), 'utf8') with identical bytes."
@@ -257,7 +227,7 @@
       "note": "Performance cache bypass in server readTrace: when fields is null, projectList(view.steps, null) returns view.steps unchanged, so sendJson serializes the exact same JSON as traceBuf(view)."
     },
     {
-      "review_key": "ecb38df9e9330965",
+      "review_key": "ae445450173f7828",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server listMarks: when fields is null, projectList(page.items, null) returns page.items unchanged, so sendJson serializes the exact same JSON as marksBuf(page)."
     },
@@ -457,9 +427,99 @@
       "note": "Both isTailnetOrLoopbackIp('') and isTailnetOrLoopbackIp('fallow') return false when socket.remoteAddress is undefined."
     },
     {
-      "review_key": "d6a2b8a505ed72ce",
+      "review_key": "924b1fc5e1914d59",
       "verdict": "equivalent",
       "note": "The remoteMcp server already calls res.setHeader('Cache-Control', 'no-store') before dispatching, and sendJson preserves it via writeHead merge regardless of sendFailure's noStore flag."
+    },
+    {
+      "review_key": "8b1a6e6c516aac46",
+      "verdict": "equivalent",
+      "note": "createHoldGate: held starts at 0 and grows by one only after this check, so it never passes max and >= agrees with ==."
+    },
+    {
+      "review_key": "ed02ac3782995170",
+      "verdict": "equivalent",
+      "note": "putStaticCache: each insert grows the map by at most one and evicts first at the limit, so its size never passes MAX_STATIC_CACHE_ENTRIES and >= agrees with ==."
+    },
+    {
+      "review_key": "1e093aada41ffb78",
+      "verdict": "equivalent",
+      "note": "trimTrailingSlashes: a pathname always starts with '/', so end starts at 1 or more and drops by one; > 1 agrees with != 1."
+    },
+    {
+      "review_key": "3c447dab5065a38f",
+      "verdict": "equivalent",
+      "note": "readBodyBytes: without req.off, later chunks of an oversized body only repeat req.resume() and a reject on a promise that is already settled; nothing is buffered either way."
+    },
+    {
+      "review_key": "6585fe9eb4b194dc",
+      "verdict": "equivalent",
+      "note": "Performance cache in cardMarkdownBuf: always starting a new per-card map only forgets earlier URLs, which are rendered again with identical bytes."
+    },
+    {
+      "review_key": "e672ad352b0d4ba7",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in cardMarkdownBuf: ignoring MAX_MARKDOWN_URLS changes only how many rendered copies are kept, never the response bytes."
+    },
+    {
+      "review_key": "42ce9d93cc3b44cf",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in dispatch is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "c1dbf17329c89d26",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in rejectCrossSite is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "dd693e2f76ee5d01",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in readJsonBody is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "f41c2f7aa8b6b4de",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.url as a string; the ?? '/' fallback in requestUrl is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "477470be0c07f9ed",
+      "verdict": "equivalent",
+      "note": "requestUrl: a bare 'fallow' query adds only a parameter no route reads, so it behaves like an empty query."
+    },
+    {
+      "review_key": "8d713064c294ed67",
+      "verdict": "equivalent",
+      "note": "readBodyBytes: req.off('') leaves the data listener in place, which is the same as removing the req.off call: later chunks only repeat req.resume() and a reject on a settled promise."
+    },
+    {
+      "review_key": "99baf788da5c2876",
+      "verdict": "equivalent",
+      "note": "With includes('') every route goes through the ordered pattern scan instead of the exact-path map. No :id pattern in API_ROUTES matches a fixed path of the same method, so the scan finds the same route with the same empty params."
+    },
+    {
+      "review_key": "261a8bf58997024d",
+      "verdict": "equivalent",
+      "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
+    },
+    {
+      "review_key": "57811528133763b0",
+      "verdict": "equivalent",
+      "note": "sendErrorResponse: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
+    },
+    {
+      "review_key": "4da2b7bd2e29b369",
+      "verdict": "equivalent",
+      "note": "tooLarge: Node drains the rest of a rejected body without req.resume(). A stream that was already being read keeps flowing after its data listener is removed, and an unread one is dumped when the 413 response finishes. Tests check that the next request on the connection still works."
+    },
+    {
+      "review_key": "b31619087cb93959",
+      "verdict": "equivalent",
+      "note": "readBodyBytes: an oversized body has already rejected the promise, so resolving it at 'end' does nothing. The check only saves joining up to 16 MiB that nobody reads."
+    },
+    {
+      "review_key": "6cc0605b61c44aaf",
+      "verdict": "equivalent",
+      "note": "decodePathParam: every caller runs on a route whose pattern has a named :id group that matches one or more characters, so the default is only for TypeScript narrowing."
     }
   ]
 }

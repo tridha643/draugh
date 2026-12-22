@@ -207,7 +207,6 @@ describe("cardOrder", () => {
       kind: "frame",
       id: "f3",
     });
-    // Stepping right from a manually selected card-grouping frame still glides spatially to the next stop.
     expect(findDirectionalStop(cards, edges, allFrames, { kind: "frame", id: "grp" }, "right")).toMatchObject({
       kind: "frame",
       id: "f2",

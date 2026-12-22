@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { EXIT_MS } from "../components/motion";
 import { dismissToast, elapseToasts, MAX_TOASTS, nextToastDeadline, pushToast, TOAST_EXIT_MS, TOAST_MS, ToastStore, type ToastQueue } from "./toasts";
 
 const undo = { label: "Undo", run: () => undefined };
@@ -163,4 +165,10 @@ describe("ToastStore", () => {
     vi.advanceTimersByTime(60_000);
     expect(live(store.snapshot())).toEqual(["Deleted 1 card"]);
   });
+});
+
+it("keeps toasts and panels mounted until their CSS exit ends", () => {
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const cssExitMs = Number(/--dur-exit: (\d+)ms;/.exec(css)?.[1]);
+  expect(Math.min(TOAST_EXIT_MS, EXIT_MS)).toBeGreaterThanOrEqual(cssExitMs);
 });

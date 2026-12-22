@@ -1,6 +1,5 @@
 import { isObj } from "./loose";
 
-/** One board snapshot in the Activity drawer, newest first from `GET /v1/board/history`. */
 export interface BoardSnapshot {
   readonly sha: string;
   readonly shortSha: string;
@@ -13,7 +12,6 @@ export interface BoardSnapshot {
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const SHA_RE = /^[0-9a-f]{7,64}$/;
 
-/** Wire → snapshots; entries without a valid SHA are dropped. */
 export function toSnapshots(raw: unknown): BoardSnapshot[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((v): BoardSnapshot[] => {
@@ -35,7 +33,6 @@ const LABELS: readonly (readonly [RegExp, (m: RegExpExecArray) => string])[] = [
   [/^restore snapshot (\S+)$/, (m) => `Restored snapshot ${m[1]}`],
 ];
 
-/** Commit subject → short human summary; card-write messages pass through with a capital first letter. */
 export function snapshotLabel(message: string): string {
   for (const [re, format] of LABELS) {
     const m = re.exec(message);
@@ -45,7 +42,6 @@ export function snapshotLabel(message: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** `just now`, `5m ago`, `3h ago`, `2d ago`, then the ISO date. */
 export function relativeTime(at: string, now: number): string {
   const t = Date.parse(at);
   if (!Number.isFinite(t)) return "";
