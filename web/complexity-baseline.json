@@ -170,23 +170,11 @@
       }
     },
     "src/engine/boardMerge.ts": {
-      "complexity_critical": {
-        "count": 5
-      },
-      "complexity_high": {
-        "count": 2
-      },
       "complexity_moderate": {
-        "count": 11
-      },
-      "crap_critical": {
-        "count": 5
-      },
-      "crap_high": {
-        "count": 2
+        "count": 3
       },
       "crap_moderate": {
-        "count": 7
+        "count": 2
       }
     },
     "src/engine/bridge.ts": {
@@ -201,14 +189,8 @@
       }
     },
     "src/engine/cardOrder.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 3
-      },
-      "crap_critical": {
-        "count": 1
+        "count": 4
       },
       "crap_moderate": {
         "count": 1
@@ -296,16 +278,10 @@
       }
     },
     "src/engine/invariants.test.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
         "count": 1
       },
       "complexity_moderate": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       },
       "crap_high": {
@@ -345,16 +321,10 @@
       }
     },
     "src/engine/notes.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
         "count": 1
       },
       "complexity_moderate": {
-        "count": 2
-      },
-      "crap_critical": {
         "count": 1
       }
     },
@@ -369,10 +339,10 @@
       }
     },
     "src/engine/sectionAnchor.ts": {
-      "complexity_critical": {
+      "complexity_high": {
         "count": 1
       },
-      "crap_critical": {
+      "crap_high": {
         "count": 1
       }
     },
@@ -390,17 +360,11 @@
       }
     },
     "src/engine/snap.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
         "count": 1
       },
       "complexity_moderate": {
         "count": 4
-      },
-      "crap_critical": {
-        "count": 1
       },
       "crap_high": {
         "count": 1
@@ -420,31 +384,16 @@
       }
     },
     "src/engine/tldrExport.ts": {
-      "complexity_critical": {
-        "count": 2
-      },
-      "crap_critical": {
-        "count": 2
+      "complexity_moderate": {
+        "count": 1
       }
     },
     "src/engine/tldrImport.ts": {
-      "complexity_critical": {
-        "count": 2
-      },
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 5
-      },
-      "crap_critical": {
-        "count": 2
-      },
-      "crap_high": {
-        "count": 1
+        "count": 6
       },
       "crap_moderate": {
-        "count": 4
+        "count": 5
       }
     },
     "src/engine/wireDecode.ts": {
@@ -929,17 +878,6 @@
       }
     },
     "src/engine/boardMerge.ts\u0000<arrow>": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000mergeServerBoard": {
       "complexity_moderate": {
         "count": 1
       }
@@ -952,111 +890,11 @@
         "count": 1
       }
     },
-    "src/engine/boardMerge.ts\u0000needsFullRebase": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000reconcileBoard": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000reconcileByEpoch": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000recordBoardCoreDiff": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000recordCollectionChanges": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/boardMerge.ts\u0000reuseById": {
       "complexity_moderate": {
         "count": 1
       },
       "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameCanvas": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameCard": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameInkShape": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameMark": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000samePrimitive": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameReplies": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameRichText": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameSectionAnchor": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000sameXPost": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       }
     },
@@ -1092,10 +930,7 @@
       }
     },
     "src/engine/cardOrder.ts\u0000findDirectionalStop": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
+      "complexity_moderate": {
         "count": 1
       }
     },
@@ -1247,14 +1082,6 @@
         "count": 1
       }
     },
-    "src/engine/invariants.test.ts\u0000forAllOps(\"versioned-vs-eager\")": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/engine/linePath.ts\u0000markerPath": {
       "complexity_moderate": {
         "count": 1
@@ -1316,19 +1143,6 @@
         "count": 1
       }
     },
-    "src/engine/notes.ts\u0000detachOrphanNotes": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/notes.ts\u0000hasTarget": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/engine/rigging.ts\u0000distributeSelection": {
       "complexity_moderate": {
         "count": 1
@@ -1380,10 +1194,10 @@
       }
     },
     "src/engine/sectionAnchor.ts\u0000next": {
-      "complexity_critical": {
+      "complexity_high": {
         "count": 1
       },
-      "crap_critical": {
+      "crap_high": {
         "count": 1
       }
     },
@@ -1405,14 +1219,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts\u0000cardTargetsChanged": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       }
     },
@@ -1465,18 +1271,7 @@
       }
     },
     "src/engine/tldrExport.ts\u0000exportTldr": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrExport.ts\u0000writeInk": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
+      "complexity_moderate": {
         "count": 1
       }
     },
@@ -1501,22 +1296,6 @@
         "count": 1
       }
     },
-    "src/engine/tldrImport.ts\u0000inkProps": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts\u0000readPages": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/engine/tldrImport.ts\u0000strokePoints": {
       "complexity_moderate": {
         "count": 1
@@ -1526,17 +1305,11 @@
       }
     },
     "src/engine/tldrImport.ts\u0000visit": {
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
+        "count": 2
       },
       "crap_moderate": {
-        "count": 1
+        "count": 2
       }
     },
     "src/engine/wireDecode.ts\u0000toCard": {

@@ -199,6 +199,51 @@ export function orderBoardStops(
   return units.flatMap((unit) => unit.stops);
 }
 
+const sameStop = (a: ActiveNavStop, b: ActiveNavStop): boolean => a.kind === b.kind && a.id === b.id;
+
+/** The best-aligned stop in `dir`, with a boost for the card's own parent and children. */
+function nearestStop(
+  stops: readonly BoardNavStop[],
+  from: BoardNavStop,
+  dir: NavDirection,
+  { parent, children }: Pick<CardNeighborhood, "parent" | "children">,
+): BoardNavStop | null {
+  const origin = boundsCenterOf(from.bounds);
+  const vec = DIR_VEC[dir];
+  const linkedCards = new Set([parent, ...children].map((linked) => linked?.card.id));
+  let best: BoardNavStop | null = null;
+  let bestScore = Infinity;
+  for (const other of stops) {
+    if (sameStop(other, from)) continue;
+    const c = boundsCenterOf(other.bounds);
+    const dx = c.x - origin.x;
+    const dy = c.y - origin.y;
+    const along = dx * vec.x + dy * vec.y;
+    if (along <= 16) continue;
+    const perp = Math.abs(dx * -vec.y + dy * vec.x);
+    const boost = other.kind === "card" && linkedCards.has(other.id) ? 0.65 : 1;
+    const score = (along + perp * 2.2) * boost;
+    if (score < bestScore) {
+      bestScore = score;
+      best = other;
+    }
+  }
+  return best;
+}
+
+/** Nothing lies in `dir`: step through reading order sideways and through the card tree vertically. */
+function orderedStop(
+  stops: readonly BoardNavStop[],
+  index: number,
+  dir: NavDirection,
+  tree: Pick<CardNeighborhood, "parent" | "children">,
+): BoardNavStop | null {
+  if (dir === "right") return stops[index + 1] ?? null;
+  if (dir === "left") return stops[index - 1] ?? null;
+  const card = (dir === "up" ? tree.parent : tree.children[0])?.card;
+  return card ? cardToStop(card) : null;
+}
+
 /**
  * Spatial + reading-order directional stepping across both cards and Excalidraw layer frames for Arrow keys.
  * Picks the best-aligned stop in `dir` (boosting direct card parent/child links), and falls back to reading-order
@@ -212,56 +257,17 @@ export function findDirectionalStop(
   dir: NavDirection,
 ): BoardNavStop | null {
   const stops = orderBoardStops(cards, edges, frames);
-  if (stops.length === 0) return null;
+  const edgeStop = (dir === "left" || dir === "up" ? stops.at(-1) : stops[0]) ?? null;
+  if (!edgeStop || !active) return edgeStop;
 
-  const activeIdx = active ? stops.findIndex((s) => s.kind === active.kind && s.id === active.id) : -1;
-  let from: BoardNavStop | null = activeIdx >= 0 ? (stops[activeIdx] ?? null) : null;
-  if (!from && active?.kind === "frame") {
-    const manualFrame = frames.find((f) => f.id === active.id);
-    if (manualFrame) from = frameToStop(manualFrame);
-  }
-  if (!from) {
-    return dir === "left" || dir === "up" ? (stops.at(-1) ?? null) : (stops[0] ?? null);
-  }
+  const activeIdx = stops.findIndex((s) => sameStop(s, active));
+  const from = stops[activeIdx] ?? frames.map(frameToStop).find((f) => sameStop(f, active));
+  if (!from) return edgeStop;
 
-  const origin = boundsCenterOf(from.bounds);
-  const vec = DIR_VEC[dir];
-  const directLinks = new Set<string>();
-  let cardNav: CardNeighborhood | null = null;
-  if (from.kind === "card") {
-    cardNav = cardNeighborhood(orderCards(cards, edges), from.id);
-    if (cardNav.parent) directLinks.add(cardNav.parent.card.id);
-    for (const child of cardNav.children) directLinks.add(child.card.id);
-  }
-
-  let best: BoardNavStop | null = null;
-  let bestScore = Infinity;
-
-  for (const other of stops) {
-    if (other.kind === from.kind && other.id === from.id) continue;
-    const c = boundsCenterOf(other.bounds);
-    const dx = c.x - origin.x;
-    const dy = c.y - origin.y;
-    const along = dx * vec.x + dy * vec.y;
-    if (along <= 16) continue;
-    const perp = Math.abs(dx * -vec.y + dy * vec.x);
-    let score = along + perp * 2.2;
-    if (other.kind === "card" && directLinks.has(other.id)) score *= 0.65;
-    if (score < bestScore) {
-      bestScore = score;
-      best = other;
-    }
-  }
-
-  if (best) return best;
-  if (activeIdx >= 0) {
-    if (dir === "right") return stops[activeIdx + 1] ?? null;
-    if (dir === "left") return stops[activeIdx - 1] ?? null;
-    if (dir === "up" && cardNav?.parent) return cardToStop(cardNav.parent.card);
-    if (dir === "down" && cardNav?.children[0]) return cardToStop(cardNav.children[0].card);
-    return null;
-  }
-  return dir === "left" || dir === "up" ? (stops.at(-1) ?? null) : (stops[0] ?? null);
+  const tree = cardNeighborhood(orderCards(cards, edges), from.kind === "card" ? from.id : null);
+  const nearest = nearestStop(stops, from, dir, tree);
+  if (nearest) return nearest;
+  return activeIdx >= 0 ? orderedStop(stops, activeIdx, dir, tree) : edgeStop;
 }
 
 /**

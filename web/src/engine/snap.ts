@@ -399,33 +399,19 @@ export function resolveBindings(board: Board): Board {
   return ink === board.ink ? board : { ...board, ink };
 }
 
+const cardMoved = ({ frame: a }: Card, { frame: b }: Card): boolean =>
+  a !== b && (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h);
+
 function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boolean {
   if (prev === next) return false;
   if (next.length < prev.length) return true;
-  let fast = true;
-  for (let i = 0; i < prev.length; i++) {
-    const a = prev[i]!;
-    const b = next[i]!;
-    if (a === b) continue;
-    if (a.id !== b.id) {
-      fast = false;
-      break;
-    }
-    if (a.frame !== b.frame && (a.frame.x !== b.frame.x || a.frame.y !== b.frame.y || a.frame.w !== b.frame.w || a.frame.h !== b.frame.h)) {
-      return true;
-    }
-  }
-  if (fast) return false;
-  const nextById = new Map<string, Card>();
-  for (const c of next) nextById.set(c.id, c);
-  for (const a of prev) {
-    const b = nextById.get(a.id);
-    if (!b) return true;
-    if (a.frame !== b.frame && (a.frame.x !== b.frame.x || a.frame.y !== b.frame.y || a.frame.w !== b.frame.w || a.frame.h !== b.frame.h)) {
-      return true;
-    }
-  }
-  return false;
+  // Ids usually line up by position, which saves building the map.
+  if (prev.every((card, i) => card.id === next[i]!.id)) return prev.some((card, i) => cardMoved(card, next[i]!));
+  const nextById = new Map(next.map((card) => [card.id, card]));
+  return prev.some((card) => {
+    const now = nextById.get(card.id);
+    return !now || cardMoved(card, now);
+  });
 }
 
 /**

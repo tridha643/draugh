@@ -1,4 +1,4 @@
-import type { Board, CanvasFrame, InkShape, Point, RichTextRun } from "../types";
+import type { ArrowStyle, Board, Bounds, CanvasFrame, InkShape, Point, RichTextRun, TextStyle } from "../types";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import type { Loose } from "./loose";
 import { boundsCenter, linePolyline, lineRouting, rotatePoint, shapeBounds, strokeStyleOf } from "./rigging";
@@ -62,158 +62,274 @@ function documentText(text: string, runs?: readonly RichTextRun[]) {
 const indexKey = (i: number) => "c" + i.toString(36).padStart(3, "0");
 const relative = (p: Point, base: Point) => ({ x: p.x - base.x, y: p.y - base.y });
 
+type Size = "s" | "m" | "l" | "xl";
+type InkOf<Kind extends InkShape["kind"]> = Extract<InkShape, { kind: Kind }>;
+type RoughShape = Extract<InkShape, { x1: number }>;
+
+/** What every writer shares: the shape's bounds, its tldraw color and size, and where Draugh-only details go. */
+interface Pen {
+  readonly bounds: Bounds;
+  readonly base: { readonly color: string; readonly size: Size; readonly scale: number };
+  readonly meta: Loose;
+  readonly warnings: Set<string>;
+}
+
+interface NativeShape {
+  readonly type: string;
+  readonly props: Loose;
+}
+
+function sizeName(strokeWidth: number): Size {
+  if (strokeWidth <= 2) return "s";
+  if (strokeWidth <= 4) return "m";
+  return strokeWidth <= 7 ? "l" : "xl";
+}
+
 function writeInk(s: InkShape, warnings: Set<string>) {
-  const b = shapeBounds(s);
+  const bounds = shapeBounds(s);
   const visibleColor = s.kind === "text" ? (s.labelColor ?? s.color) : s.color;
   const color = paletteName(visibleColor);
-  const size =
-    (s.strokeWidth ?? 4) <= 2 ? "s" : (s.strokeWidth ?? 4) <= 4 ? "m" : (s.strokeWidth ?? 4) <= 7 ? "l" : "xl";
-  const base = { color, size, scale: 1 };
+  const base = { color, size: sizeName(s.strokeWidth ?? 4), scale: 1 };
   const meta: Loose = { draughColor: visibleColor, draughPalette: color, draughStrokeWidth: s.strokeWidth };
-  function record(type: string, props: Loose) {
-    const at = rotatePoint(b, boundsCenter(b), s.rotation ?? 0);
-    return {
-      type,
-      props,
-      meta,
-      x: at.x,
-      y: at.y,
-      rotation: s.rotation ?? 0,
-      opacity: Math.max(0, Math.min(1, s.opacity ?? 1)),
-    };
-  }
-  if (s.kind === "stroke") {
-    const points = s.points.map(([x, y, z]) => ({ x: x - b.x, y: y - b.y, z }));
-    const defaultWeight = s.highlighter
-      ? { s: 18, m: 24, l: 36, xl: 44 }[size] * 1.12
-      : { s: 2, m: 3.5, l: 5, xl: 10 }[size];
-    const pen = {
+  const { type, props } = writeShape(s, { bounds, base, meta, warnings });
+  const rotation = s.rotation ?? 0;
+  const at = rotatePoint(bounds, boundsCenter(bounds), rotation);
+  return { type, props, meta, x: at.x, y: at.y, rotation, opacity: Math.max(0, Math.min(1, s.opacity ?? 1)) };
+}
+
+function writeShape(s: InkShape, pen: Pen): NativeShape {
+  if (s.kind === "stroke") return writeStroke(s, pen);
+  if (s.kind === "text") return writeText(s, pen);
+  const label = writeLabel(s, pen);
+  const stroke = { dash: writeDash(s, pen), fill: fillName(s.fillStyle) };
+  if (s.kind === "line") return writeLine(s, pen, label.richText, stroke.dash);
+  if (s.kind === "arrow") return writeArrow(s, pen, { ...label, ...stroke });
+  const align = { align: s.align ?? "middle", verticalAlign: s.verticalAlign ?? "middle" };
+  if (s.kind === "note") return writeNote(pen, { ...label, ...align });
+  return writeGeo(s, pen, { ...label, ...align, ...stroke });
+}
+
+function writeStroke(s: InkOf<"stroke">, { bounds, base, meta }: Pen): NativeShape {
+  const points = s.points.map(([x, y, z]) => ({ x: x - bounds.x, y: y - bounds.y, z }));
+  const defaultWeight = s.highlighter
+    ? { s: 18, m: 24, l: 36, xl: 44 }[base.size] * 1.12
+    : { s: 2, m: 3.5, l: 5, xl: 10 }[base.size];
+  const props = {
+    ...base,
+    scale: Math.max(0.1, (s.size * (s.strokeWidth ?? 4)) / 4) / defaultWeight,
+    segments: [{ type: "free", points }],
+    isComplete: true,
+    isPen: points.some((p) => p.z !== 0.5),
+  };
+  meta.draughSize = s.size;
+  return s.highlighter
+    ? { type: "highlight", props }
+    : { type: "draw", props: { ...props, dash: "draw", fill: "none", isClosed: false } };
+}
+
+const fontName = (font: TextStyle["fontFamily"]) =>
+  font === "excalidraw" || font === "tldraw" || !font ? "draw" : font;
+
+function writeText(s: InkOf<"text">, { bounds, base, meta }: Pen): NativeShape {
+  if (s.fontFamily === "excalidraw" || !s.fontFamily) meta.draughFont = "excalidraw";
+  return {
+    type: "text",
+    props: {
       ...base,
-      scale: Math.max(0.1, (s.size * (s.strokeWidth ?? 4)) / 4) / defaultWeight,
-      segments: [{ type: "free", points }],
-      isComplete: true,
-      isPen: points.some((p) => p.z !== 0.5),
-    };
-    meta.draughSize = s.size;
-    return s.highlighter
-      ? record("highlight", pen)
-      : record("draw", { ...pen, dash: "draw", fill: "none", isClosed: false });
-  }
-  const richText = documentText(s.kind === "text" ? s.text : (s.label ?? ""), s.richText);
-  const font = s.fontFamily === "excalidraw" || s.fontFamily === "tldraw" || !s.fontFamily ? "draw" : s.fontFamily;
-  if (s.fontFamily === "excalidraw" || (!s.fontFamily && s.kind === "text")) meta.draughFont = "excalidraw";
-  if (s.kind === "text") {
-    return record("text", {
-      ...base,
-      font,
-      richText,
-      w: Math.max(1, b.w),
+      font: fontName(s.fontFamily),
+      richText: documentText(s.text, s.richText),
+      w: Math.max(1, bounds.w),
       size: "m",
       scale: Math.max(1, s.size) / 24,
       autoSize: s.autoSize ?? true,
       textAlign: s.align ?? "start",
-    });
-  }
+    },
+  };
+}
+
+function writeLabel(s: RoughShape, { meta }: Pen) {
+  if (s.fontFamily === "excalidraw") meta.draughFont = "excalidraw";
   const labelColor = paletteName(s.labelColor ?? (s.fillStyle === "fill" ? "#ffffff" : s.color));
   if (s.labelColor) {
     meta.draughLabelColor = s.labelColor;
     meta.draughLabelPalette = labelColor;
   }
   if (s.autoSize) meta.draughAutoSize = true;
-  const label = { font, richText, labelColor };
-  const align = { align: s.align ?? "middle", verticalAlign: s.verticalAlign ?? "middle" };
+  return { font: fontName(s.fontFamily), richText: documentText(s.label ?? "", s.richText), labelColor };
+}
+
+const DASHES: Record<ArrowStyle, string> = {
+  smooth: "solid",
+  sketchy: "draw",
+  dashed: "dashed",
+  dotted: "dotted",
+  flow: "dashed",
+  none: "none",
+};
+
+function writeDash(s: RoughShape, { meta, warnings }: Pen): string {
   const style = strokeStyleOf(s);
   if (style === "flow") {
     meta.draughFlow = true;
     warnings.add("Flow arrows appear dashed in tldraw");
   }
-  const dash = style === "smooth" ? "solid" : style === "sketchy" ? "draw" : style === "flow" ? "dashed" : style;
-  const fill = s.fillStyle === "hachure" || s.fillStyle === "cross-hatch" ? "pattern" : (s.fillStyle ?? "none");
-  const start = { x: s.x1, y: s.y1 },
-    end = { x: s.x2, y: s.y2 };
-  if (s.kind === "line") {
-    const route = lineRouting(s);
-    const pts = route === "elbow" || !s.waypoints?.length ? linePolyline(s) : [start, ...s.waypoints, end];
-    if ((s.arrowheadStart && s.arrowheadStart !== "none") || (s.arrowheadEnd && s.arrowheadEnd !== "none")) {
-      meta.draughLineStart = s.arrowheadStart;
-      meta.draughLineEnd = s.arrowheadEnd;
-      warnings.add("Line markers are only visible in Draugh");
-    }
-    if (s.label || s.richText?.length) {
-      meta.draughLineLabel = richText;
-      warnings.add("Line labels are only visible in Draugh");
-    }
-    const points = Object.fromEntries(
-      pts.map((pt, i) => {
-        const key = indexKey(i);
-        return [key, { id: key, index: key, ...relative(pt, b) }];
-      }),
-    );
-    return record("line", {
-      ...base,
-      dash,
-      points,
-      spline: route === "curved" && s.waypoints?.length ? "cubic" : "line",
-    });
+  return DASHES[style];
+}
+
+function fillName(fill: RoughShape["fillStyle"]): string {
+  return fill === "hachure" || fill === "cross-hatch" ? "pattern" : (fill ?? "none");
+}
+
+const hasArrowhead = (head: RoughShape["arrowheadStart"]): boolean => Boolean(head) && head !== "none";
+
+/** Keep what a native line can't show in its metadata. */
+function writeLineMeta(s: RoughShape, { meta, warnings }: Pen, richText: Loose): void {
+  if (hasArrowhead(s.arrowheadStart) || hasArrowhead(s.arrowheadEnd)) {
+    meta.draughLineStart = s.arrowheadStart;
+    meta.draughLineEnd = s.arrowheadEnd;
+    warnings.add("Line markers are only visible in Draugh");
   }
-  if (s.kind === "arrow") {
-    const dx = s.x2 - s.x1,
-      dy = s.y2 - s.y1;
-    const bend =
-      s.curve && lineRouting(s) === "curved"
-        ? ((s.curve.y - s.y1) * dx - (s.curve.x - s.x1) * dy) / (2 * (Math.hypot(dx, dy) || 1))
-        : 0;
-    if (s.waypoints?.length) {
-      meta.draughWaypoints = s.waypoints.map((p) => relative(p, b));
-      meta.draughSpline = s.spline;
-      warnings.add("Intermediate arrow vertices are only visible in Draugh");
-    }
-    return record("arrow", {
+  if (s.label || s.richText?.length) {
+    meta.draughLineLabel = richText;
+    warnings.add("Line labels are only visible in Draugh");
+  }
+}
+
+function writeLine(s: RoughShape, pen: Pen, richText: Loose, dash: string): NativeShape {
+  writeLineMeta(s, pen, richText);
+  const { bounds, base } = pen;
+  const route = lineRouting(s);
+  const vertices = route !== "elbow" && s.waypoints?.length ? s.waypoints : null;
+  const pts = vertices ? [{ x: s.x1, y: s.y1 }, ...vertices, { x: s.x2, y: s.y2 }] : linePolyline(s);
+  const points = Object.fromEntries(
+    pts.map((pt, i) => {
+      const key = indexKey(i);
+      return [key, { id: key, index: key, ...relative(pt, bounds) }];
+    }),
+  );
+  const spline = route === "curved" && vertices ? "cubic" : "line";
+  return { type: "line", props: { ...base, dash, points, spline } };
+}
+
+function arrowBend(s: RoughShape): number {
+  if (!s.curve || lineRouting(s) !== "curved") return 0;
+  const dx = s.x2 - s.x1,
+    dy = s.y2 - s.y1;
+  return ((s.curve.y - s.y1) * dx - (s.curve.x - s.x1) * dy) / (2 * (Math.hypot(dx, dy) || 1));
+}
+
+function writeArrow(s: RoughShape, { bounds, base, meta, warnings }: Pen, style: Loose): NativeShape {
+  if (s.waypoints?.length) {
+    meta.draughWaypoints = s.waypoints.map((p) => relative(p, bounds));
+    meta.draughSpline = s.spline;
+    warnings.add("Intermediate arrow vertices are only visible in Draugh");
+  }
+  return {
+    type: "arrow",
+    props: {
       ...base,
-      ...label,
-      dash,
-      fill,
-      start: relative(start, b),
-      end: relative(end, b),
+      ...style,
+      start: relative({ x: s.x1, y: s.y1 }, bounds),
+      end: relative({ x: s.x2, y: s.y2 }, bounds),
       kind: s.routing === "elbow" ? "elbow" : "arc",
-      bend,
+      bend: arrowBend(s),
       elbowMidPoint: 0.5,
       labelPosition: 0.5,
       arrowheadStart: s.arrowheadStart ?? "none",
       arrowheadEnd: s.arrowheadEnd ?? "arrow",
-    });
+    },
+  };
+}
+
+function writeNote({ bounds, base, meta, warnings }: Pen, style: Loose): NativeShape {
+  const scale = Math.max(1, bounds.w) / 200;
+  if (bounds.h < bounds.w) {
+    meta.draughNoteRatio = bounds.h / bounds.w;
+    warnings.add("Wide notes appear square in tldraw");
   }
-  if (s.kind === "note") {
-    const scale = Math.max(1, b.w) / 200;
-    if (b.h < b.w) {
-      meta.draughNoteRatio = b.h / b.w;
-      warnings.add("Wide notes appear square in tldraw");
-    }
-    return record("note", {
+  return {
+    type: "note",
+    props: {
       ...base,
-      ...label,
-      ...align,
+      ...style,
       url: "",
       scale,
-      growY: Math.max(0, b.h / scale - 200),
+      growY: Math.max(0, bounds.h / scale - 200),
       fontSizeAdjustment: 1,
       textLastEditedBy: null,
+    },
+  };
+}
+
+function writeGeo(s: RoughShape, { bounds, base }: Pen, style: Loose): NativeShape {
+  return {
+    type: "geo",
+    props: {
+      ...base,
+      ...style,
+      geo: s.kind === "rect" ? "rectangle" : s.kind,
+      w: Math.max(1, bounds.w),
+      h: Math.max(1, bounds.h),
+      growY: 0,
+      url: "",
+      flipX: false,
+      flipY: false,
+    },
+  };
+}
+
+/** Finds or creates the native group record for one Draugh group under one parent. */
+function groupWriter(records: Loose[]) {
+  const groups = new Map<string, string>();
+  return (parentId: string, groupId: string): string => {
+    const key = JSON.stringify([parentId, groupId]);
+    const existing = groups.get(key);
+    if (existing) return existing;
+    const id = "shape:g" + groups.size;
+    groups.set(key, id);
+    records.push({
+      id,
+      type: "group",
+      typeName: "shape",
+      x: 0,
+      y: 0,
+      parentId,
+      index: indexKey(records.length),
+      isLocked: false,
+      rotation: 0,
+      opacity: 1,
+      props: {},
+      meta: {},
+    });
+    return id;
+  };
+}
+
+/** Where a side sits along one axis, from 0 to 1. */
+function along(anchor: string, low: string, high: string): number {
+  if (anchor.includes(low)) return 0;
+  return anchor.includes(high) ? 1 : 0.5;
+}
+
+function writeBindings(s: RoughShape, ids: ReadonlyMap<string, string>, records: Loose[], warnings: Set<string>) {
+  for (const [terminal, binding] of [["start", s.startBinding], ["end", s.endBinding]] as const) {
+    if (!binding) continue;
+    const toId = ids.get(binding.targetId);
+    if (!toId || binding.targetKind === "card" || s.kind === "line") {
+      warnings.add("Some connectors are exported unbound");
+      continue;
+    }
+    const normalizedAnchor = { x: along(binding.anchor, "w", "e"), y: along(binding.anchor, "n", "s") };
+    records.push({
+      typeName: "binding",
+      type: "arrow",
+      id: "binding:b" + records.length,
+      fromId: ids.get(s.id),
+      toId,
+      meta: {},
+      props: { terminal, normalizedAnchor, isPrecise: true, isExact: false, snap: "none" },
     });
   }
-  return record("geo", {
-    ...base,
-    ...label,
-    ...align,
-    geo: s.kind === "rect" ? "rectangle" : s.kind,
-    w: Math.max(1, b.w),
-    h: Math.max(1, b.h),
-    dash,
-    fill,
-    growY: 0,
-    url: "",
-    flipX: false,
-    flipY: false,
-  });
 }
 
 export function exportTldr(board: Board) {
@@ -232,32 +348,11 @@ export function exportTldr(board: Board) {
   const frameById = new Map(frames.map((f) => [f.id, f]));
   const ids = new Map([...frames, ...ink].map((s, i) => [s.id, "shape:d" + i]));
   if (ids.size !== frames.length + ink.length) throw Error("Rename duplicate canvas IDs before exporting");
-  const groups = new Map<string, string>();
+  const groupFor = groupWriter(records);
   for (const s of [...frames, ...ink]) {
     const parent = s.parentId ? frameById.get(s.parentId) : undefined;
-    let parentId = parent ? ids.get(parent.id)! : page;
-    if (s.groupId) {
-      const key = JSON.stringify([parentId, s.groupId]);
-      if (!groups.has(key)) {
-        const id = "shape:g" + groups.size;
-        groups.set(key, id);
-        records.push({
-          id,
-          type: "group",
-          typeName: "shape",
-          x: 0,
-          y: 0,
-          parentId,
-          index: indexKey(records.length),
-          isLocked: false,
-          rotation: 0,
-          opacity: 1,
-          props: {},
-          meta: {},
-        });
-      }
-      parentId = groups.get(key)!;
-    }
+    const holder = parent ? ids.get(parent.id)! : page;
+    const parentId = s.groupId ? groupFor(holder, s.groupId) : holder;
     const item = "kind" in s ? writeInk(s, warnings) : writeFrame(s);
     records.push({
       ...item,
@@ -268,30 +363,7 @@ export function exportTldr(board: Board) {
       parentId,
       isLocked: s.locked ?? false,
     });
-    if (!("kind" in s) || (s.kind !== "line" && s.kind !== "arrow")) continue;
-    for (const terminal of ["start", "end"] as const) {
-      const binding = s[terminal === "start" ? "startBinding" : "endBinding"];
-      if (!binding) continue;
-      const toId = ids.get(binding.targetId);
-      if (!toId || binding.targetKind === "card" || s.kind === "line") {
-        warnings.add("Some connectors are exported unbound");
-        continue;
-      }
-      const a = binding.anchor;
-      const normalizedAnchor = {
-        x: a.includes("w") ? 0 : a.includes("e") ? 1 : 0.5,
-        y: a.includes("n") ? 0 : a.includes("s") ? 1 : 0.5,
-      };
-      records.push({
-        typeName: "binding",
-        type: "arrow",
-        id: "binding:b" + records.length,
-        fromId: ids.get(s.id),
-        toId,
-        meta: {},
-        props: { terminal, normalizedAnchor, isPrecise: true, isExact: false, snap: "none" },
-      });
-    }
+    if ("kind" in s && (s.kind === "line" || s.kind === "arrow")) writeBindings(s, ids, records, warnings);
   }
   return {
     json: JSON.stringify({ tldrawFileFormatVersion: 1, schema: { schemaVersion: 2, sequences }, records }),

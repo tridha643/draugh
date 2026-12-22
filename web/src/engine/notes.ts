@@ -260,89 +260,55 @@ export function notesInLasso(marks: readonly Mark[], targets: TargetLookup, poly
   return openNoteBoxes(marks, targets).flatMap((n) => (pointInPolygon({ x: n.box.x + n.box.w / 2, y: n.box.y + n.box.h / 2 }, poly) ? [n.key] : []));
 }
 
+/** Id membership that indexes `items` on the first lookup only. */
+function lazyIds(items: readonly { readonly id: string }[]): (id: string) => boolean {
+  let ids: Set<string> | undefined;
+  return (id) => {
+    ids ??= new Set(items.map((item) => item.id));
+    return ids.has(id);
+  };
+}
+
+type TargetPresence = Record<MarkTargetRef["kind"], (id: string) => boolean>;
+
+const always = (): boolean => true;
+
+/** Which objects `next` still holds, trusting any list it shares with `prev`. */
+function targetPresence(prev: TargetBoard, next: TargetBoard): TargetPresence {
+  const cardsSame = prev.cards === next.cards;
+  const hasCard = lazyIds(next.cards);
+  let edgeById: Map<string, Edge> | undefined;
+  const hasEdge = (id: string): boolean => {
+    edgeById ??= new Map(next.edges.map((e) => [e.id, e]));
+    const edge = edgeById.get(id);
+    return edge !== undefined && hasCard(edge.from) && hasCard(edge.to);
+  };
+  return {
+    card: cardsSame ? always : hasCard,
+    shape: prev.ink === next.ink ? always : lazyIds(next.ink),
+    frame: prev.frames === next.frames ? always : lazyIds(next.frames),
+    primitive: prev.primitives === next.primitives ? always : lazyIds(next.primitives ?? []),
+    edge: prev.edges === next.edges && cardsSame ? always : hasEdge,
+  };
+}
+
 /**
  * `next` with every note whose object `prev` held but `next` dropped turned free-floating at its current world
  * position, so deleting a card, shape, frame, edge, or primitive never strands or loses a note; `next` itself when none.
  */
 export function detachOrphanNotes<B extends TargetBoard & { readonly marks: readonly Mark[] }>(prev: TargetBoard, next: B): B {
   if (prev === next || next.marks.length === 0) return next;
-  const cardsSame = prev.cards === next.cards;
-  const inkSame = prev.ink === next.ink;
-  const framesSame = prev.frames === next.frames;
-  const edgesSame = prev.edges === next.edges && cardsSame;
-  const primsSame = prev.primitives === next.primitives;
-  if (cardsSame && inkSame && framesSame && edgesSame && primsSame) return next;
+  const has = targetPresence(prev, next);
 
-  let cardIds: Set<string> | undefined;
-  let inkIds: Set<string> | undefined;
-  let frameIds: Set<string> | undefined;
-  let primIds: Set<string> | undefined;
-  let edgeById: Map<string, Edge> | undefined;
   let before: TargetLookup | undefined;
-
-  const hasCard = (id: string): boolean => {
-    if (!cardIds) {
-      cardIds = new Set();
-      for (const c of next.cards) cardIds.add(c.id);
-    }
-    return cardIds.has(id);
-  };
-
-  const hasTarget = (ref: MarkTargetRef): boolean => {
-    switch (ref.kind) {
-      case "card":
-        return cardsSame || hasCard(ref.id);
-      case "shape":
-        if (inkSame) return true;
-        if (!inkIds) {
-          inkIds = new Set();
-          for (const s of next.ink) inkIds.add(s.id);
-        }
-        return inkIds.has(ref.id);
-      case "frame":
-        if (framesSame) return true;
-        if (!frameIds) {
-          frameIds = new Set();
-          for (const f of next.frames) frameIds.add(f.id);
-        }
-        return frameIds.has(ref.id);
-      case "primitive":
-        if (primsSame) return true;
-        if (!primIds) {
-          primIds = new Set();
-          for (const p of next.primitives ?? []) primIds.add(p.id);
-        }
-        return primIds.has(ref.id);
-      case "edge": {
-        if (edgesSame) return true;
-        if (!edgeById) {
-          edgeById = new Map();
-          for (const e of next.edges) edgeById.set(e.id, e);
-        }
-        const e = edgeById.get(ref.id);
-        return e !== undefined && hasCard(e.from) && hasCard(e.to);
-      }
-    }
-  };
-
-  let out: Mark[] | null = null;
-  for (let i = 0; i < next.marks.length; i++) {
-    const m = next.marks[i]!;
-    if (m.note) {
-      const ref = markRef(m);
-      if (ref && !hasTarget(ref)) {
-        before ??= targetLookup(prev);
-        const was = before(ref);
-        if (was) {
-          if (!out) out = next.marks.slice(0, i);
-          out.push({ ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } });
-          continue;
-        }
-      }
-    }
-    if (out) out.push(m);
-  }
-  return out ? { ...next, marks: out } : next;
+  const marks = next.marks.map((m) => {
+    const ref = m.note ? markRef(m) : null;
+    if (!m.note || !ref || has[ref.kind](ref.id)) return m;
+    before ??= targetLookup(prev);
+    const was = before(ref);
+    return was ? { ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } } : m;
+  });
+  return marks.every((m, i) => m === next.marks[i]) ? next : { ...next, marks };
 }
 
 const noteAnchorPoint = (box: Bounds, note: Pick<MarkNoteData, "dx" | "dy">): { dx: number; dy: number } => {

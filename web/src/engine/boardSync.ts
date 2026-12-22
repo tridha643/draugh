@@ -22,17 +22,19 @@ export {
   canvasChanges,
   canvasKey,
   changedIncomingEdges,
-  EMPTY_REMOTE_REBASE,
   isAgentEvent,
   mergeServerBoard,
+  removeCards,
+  sameCanvas,
+} from "./boardMerge";
+export {
+  EMPTY_REMOTE_REBASE,
   needsFullRebase,
   reconcileBoard,
   recordRemoteBoardDiff,
   recordRemoteRefresh,
-  removeCards,
-  sameCanvas,
   type RemoteRebaseState,
-} from "./boardMerge";
+} from "./boardRebase";
 export {
   boardPath,
   cardBoard,

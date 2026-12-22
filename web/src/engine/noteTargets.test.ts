@@ -172,6 +172,9 @@ describe("detachOrphanNotes", () => {
     const edgePrev = { ...board, marks: [pinned({ kind: "edge", id: "hero->notes" })] };
     const edgeOrphaned = detachOrphanNotes(edgePrev, { ...edgePrev, cards: [board.cards[0]!] });
     expect(edgeOrphaned.marks[0]).toMatchObject({ cardId: null, targetRef: undefined, note: { dx: mid.x + 30, dy: mid.y + 10 } });
+    // The same holds when only the edges changed and one now points at a card the board never had.
+    const rewired = { ...edgePrev, edges: [{ ...board.edges[0]!, id: "hero->notes", to: "ghost" }] };
+    expect(detachOrphanNotes(edgePrev, rewired).marks[0]?.targetRef).toBeUndefined();
     // adoptServerMark returns the same board reference for dormant snapshots lacking the local mark.
     const serverMark: Mark = { id: "m99", label: "#m99", cardId: null, status: "open", note: { text: "ok", dx: 0, dy: 0 } };
     expect(adoptServerMark(prev, "local-missing", new Set(), serverMark)).toBe(prev);
