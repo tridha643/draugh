@@ -3,12 +3,12 @@ import type { Board, Card, ConnectionStatus, Edge, Frame, Mark } from "../../typ
 import type { CardKind, Palette } from "../../../../src/domain/board-values";
 import type { Bounds } from "../../../../src/domain/geo";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
-import { toSnapshots, type BoardSnapshot } from "../activity";
+import type { BoardSnapshot } from "../activity";
 import { FALLBACK_BOARD } from "../fallbackBoard";
 import type { RegionMark } from "../generate";
 import { updateProps, type CardProps, type PropValues } from "../cardProps";
 import { isObj } from "../loose";
-import { toTraceSteps, type TraceStep } from "../trace";
+import type { TraceStep } from "../trace";
 import { readNumber, toArray } from "./wireFields";
 import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
@@ -150,12 +150,16 @@ export class DeskClient {
 
   async boardHistory(limit = 40): Promise<BoardSnapshot[] | null> {
     const output = await this.#outbox.send(`/v1/board/history?limit=${limit}`, "GET");
-    return isObj(output) ? toSnapshots(output.snapshots) : null;
+    if (!isObj(output)) return null;
+    const { toSnapshots } = await import("../activity");
+    return toSnapshots(output.snapshots);
   }
 
   async trace(limit = 500): Promise<TraceStep[] | null> {
     const output = await this.#outbox.send(`/v1/trace?limit=${limit}`, "GET");
-    return isObj(output) ? toTraceSteps(output.steps) : null;
+    if (!isObj(output)) return null;
+    const { toTraceSteps } = await import("../trace");
+    return toTraceSteps(output.steps);
   }
 
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
