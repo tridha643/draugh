@@ -22,7 +22,7 @@ export class WriteOutbox {
   readonly #mayRequest: (method: string) => boolean;
   readonly #reportPending: (count: number) => void;
   readonly #owed: OwedWrite[] = [];
-  #replaying = false;
+  #replaying: Promise<void> | null = null;
   #replayTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #sent = new Map<string, number>();
   #writeSeq = 0;
@@ -83,9 +83,24 @@ export class WriteOutbox {
     return pending;
   }
 
-  async replay(): Promise<void> {
-    if (this.#replaying) return;
-    this.#replaying = true;
+  sendOnce(path: string, method: string, body: unknown): Promise<unknown> {
+    return this.send(path, method, body, {}, true);
+  }
+
+  replay(): Promise<void> {
+    if (this.#owed.length === 0) return Promise.resolve();
+    this.#replaying ??= this.#replayOwed();
+    return this.#replaying;
+  }
+
+  async runAfterReplay(run: () => void): Promise<void> {
+    // why: a replay that began before the reconnect can fail on the old connection, so one more try follows it.
+    if (this.#replaying) await this.#replaying;
+    if (this.#owed.length > 0) await this.replay();
+    run();
+  }
+
+  async #replayOwed(): Promise<void> {
     if (this.#replayTimer !== null) clearTimeout(this.#replayTimer);
     this.#replayTimer = null;
     try {
@@ -101,14 +116,9 @@ export class WriteOutbox {
         next.settle(output);
       }
     } finally {
-      this.#replaying = false;
+      this.#replaying = null;
       if (this.#owed.length > 0) this.#scheduleReplay();
     }
-  }
-
-  runAfterReplay(run: () => void): void {
-    if (this.#owed.length === 0) run();
-    else void this.replay().then(run);
   }
 
   #track(writes: Set<Promise<unknown>>, pending: Promise<unknown>): void {

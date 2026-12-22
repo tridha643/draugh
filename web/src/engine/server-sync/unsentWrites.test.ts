@@ -404,24 +404,58 @@ describe("card frame writes", () => {
     expect(await next).toEqual({ answered: "PATCH" });
   });
 
-  it("sends a flushed move once, with keepalive, and a later move only after it", async () => {
+  it("copies a waiting move once at page close, then sends it and later moves in order", async () => {
     const sent = heldServer();
     const { client } = liveClient();
     void client.patchFrame(cardAt(10), 0);
     const waiting = client.patchFrame(cardAt(20), 0);
     client.flushFrames();
     client.flushFrames();
-    const later = client.patchFrame(cardAt(30), 0);
     expect(steps(sent)).toEqual(["PATCH /v1/cards/hero/frame 10", "PATCH /v1/cards/hero/frame 20"]);
     expect(sent.map(({ keepalive }) => keepalive)).toEqual([true, true]);
+    const later = client.patchAutoFitHeight("hero", 400);
     await sent[0]!.answer(200);
     expect(sent).toHaveLength(2);
     await sent[1]!.answer(200);
-    expect(sent).toHaveLength(3);
     await sent[2]!.answer(200);
+    await sent[3]!.answer(200);
+    expect(steps(sent.slice(2))).toEqual(["PATCH /v1/cards/hero/frame 20", "PATCH /v1/cards/hero/frame 400"]);
     expect(await Promise.all([waiting, later])).toEqual([{ answered: "PATCH" }, { answered: "PATCH" }]);
     client.flushFrames();
+    expect(sent).toHaveLength(4);
+  });
+
+  it("copies the newest version again when the page closes a second time, and waits for both copies", async () => {
+    const sent = heldServer();
+    const { client } = liveClient();
+    void client.patchFrame(cardAt(10), 0);
+    void client.patchFrame(cardAt(20), 0);
+    client.flushFrames();
+    void client.patchFrame(cardAt(30), 0);
+    client.flushFrames();
+    expect(steps(sent.slice(1))).toEqual(["PATCH /v1/cards/hero/frame 20", "PATCH /v1/cards/hero/frame 30"]);
+    await sent[0]!.answer(200);
+    await sent[2]!.answer(200);
     expect(sent).toHaveLength(3);
+    await sent[1]!.answer(200);
+    expect(steps(sent.slice(3))).toEqual(["PATCH /v1/cards/hero/frame 30"]);
+  });
+
+  it.each([200, "lost"] as const)("keeps a failed move and the restack behind it when a closing page survives (copy: %s)", async (copy) => {
+    const sent = heldServer();
+    const { client, pending } = liveClient();
+    const moved = client.patchFrame(cardAt(50), 0);
+    const restacked = client.patchFrame(cardAt(50), 4, false);
+    client.flushFrames();
+    await sent[1]!.answer(copy);
+    await sent[0]!.answer("lost");
+    expect(pending).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    await sent[2]!.answer(200);
+    await sent[3]!.answer(200);
+    expect(sent.slice(2).map(({ body }) => body)).toEqual([{ x: 50, y: 0, w: 100, h: 100, zIndex: 0 }, { zIndex: 4 }]);
+    expect(await Promise.all([moved, restacked])).toEqual([{ answered: "PATCH" }, { answered: "PATCH" }]);
+    expect(pending).toEqual([1, 0]);
   });
 
   it("starts fresh for a card once its last move is answered", async () => {
@@ -553,6 +587,51 @@ describe("closing the page and reconnecting", () => {
     await sent[2]!.answer(200);
     expect(onReconnect).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it("waits for a replay that was already running when the stream reconnects", async () => {
+    const sent = heldServer();
+    const { client } = liveClient();
+    const { onReconnect, stop } = connect(client);
+    FakeStream.latest?.onerror?.();
+    void client.deleteCard("a");
+    await sent[0]!.answer("lost");
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    FakeStream.latest?.onopen?.();
+    await settle();
+    expect(sent).toHaveLength(2);
+    expect(onReconnect).not.toHaveBeenCalled();
+    await sent[1]!.answer(200);
+    expect(sent).toHaveLength(2);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("tries the owed writes once more when the replay that was running fails, then refreshes either way", async () => {
+    const sent = heldServer();
+    const { client } = liveClient();
+    const { onReconnect, stop } = connect(client);
+    FakeStream.latest?.onerror?.();
+    void client.deleteCard("a");
+    await sent[0]!.answer("lost");
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    FakeStream.latest?.onopen?.();
+    await sent[1]!.answer("lost");
+    expect(sent).toHaveLength(3);
+    expect(onReconnect).not.toHaveBeenCalled();
+    await sent[2]!.answer("lost");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("still replays later writes after a replay with nothing to send", async () => {
+    const sent = heldServer();
+    const { client } = liveClient();
+    await client.replay();
+    void client.deleteCard("a");
+    await sent[0]!.answer("lost");
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(sent).toHaveLength(2);
   });
 
   it("refreshes at once when nothing is owed", () => {

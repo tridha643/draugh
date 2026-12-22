@@ -6,7 +6,9 @@
  * PATCH waiting behind it goes next. A client that isn't online drops every write. The first good board read puts it
  * online, and a later failed read leaves it there.
  *
- * Left out: refused writes, the outbox limit, page unload, other cards, and edits from other people.
+ * A closing page sends a copy of each waiting PATCH, and the originals stay in line in case the page survives.
+ *
+ * Left out: refused writes, the outbox limit, other cards, and edits from other people.
  */
 type Write = { field: "x" | "z"; value: number };
 
@@ -61,6 +63,11 @@ export const writeSettles = () => {
     outbox = [...outbox, flying];
     flying = null;
   }
+};
+
+/** The copies may be lost. */
+export const pageCloses = (arrives: boolean) => {
+  if (arrives && network === "up") waiting.forEach(save);
 };
 
 export const outboxReplays = () => {

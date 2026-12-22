@@ -250,7 +250,7 @@ export class DeskClient {
       markOnline: () => {
         this.online = true;
       },
-      afterOwedWrites: (run) => this.#outbox.runAfterReplay(run),
+      afterOwedWrites: (run) => void this.#outbox.runAfterReplay(run),
     });
   }
 
