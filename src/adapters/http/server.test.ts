@@ -498,14 +498,16 @@ describe("adapters/http/server auth", () => {
     const { base } = await harness({ authOptions: {} });
     const page = { doing: "touch from 200,142", cards: 5, build: "index-a.js" };
     const entry = {
-      event: "opened",
+      event: "error",
+      message: "boom",
       board: "main",
       screen: "402x714@3",
       page: { ...page, doing: "idle" },
       previousPage: { ...page, secondsAgo: 1, killedByBrowser: true },
     };
     const report = { method: "POST", json: entry, headers: { "user-agent": "iPhone Safari" } };
-    expect((await call(base, "/v1/browser-log", report)).status).toBe(202);
+    const accepted = await call(base, "/v1/browser-log", report);
+    expect([accepted.status, await body(accepted)]).toEqual([202, { logged: true }]);
     const line = String(logged.mock.calls[0]?.[0]);
     expect(JSON.parse(line.replace("browser ", ""))).toMatchObject({ ...entry, userAgent: "iPhone Safari" });
     const grant = { method: "POST", json: { instance: "codex@vm", scopes: ["read"] } };
@@ -513,6 +515,17 @@ describe("adapters/http/server auth", () => {
     expect((await call(base, "/v1/browser-log", { ...report, token })).status).toBe(403);
     const tooLong = { ...entry, message: "x".repeat(2_001) };
     expect((await call(base, "/v1/browser-log", { ...report, json: tooLong })).status).toBe(400);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+  it("logs an unexpected failure without its query, and stays quiet about expected ones", async () => {
+    const logged = vi.spyOn(console, "error");
+    const outage = new Error("database is down");
+    const { base } = await harness({ authenticate: () => Promise.reject(outage) });
+    expect((await call(base, "/v1/board?secret=private")).status).toBe(500);
+    expect(logged.mock.calls).toEqual([["request failed: GET /v1/board", outage]]);
+    const healthy = await harness();
+    expect((await call(healthy.base, "/v1/cards/missing")).status).toBe(404);
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
   });
