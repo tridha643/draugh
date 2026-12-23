@@ -18,14 +18,14 @@ interface Sent {
 
 const SHAPE: InkShape = { id: "ink-box", seed: 1, kind: "rect", x1: 0, y1: 0, x2: 120, y2: 80 };
 
-function fakeServer() {
+function fakeServer(initialMarks: readonly object[] = []) {
   const sent: Sent[] = [];
   const rejected = new Set<string>();
   const lost = new Set<string>();
   const held = new Map<string, Promise<void>>();
   const marks = new Map<string, object>();
   const reply = (route: string, body: Record<string, unknown>, key: string): unknown => {
-    if (route === "GET /v1/board") return { cards: [], marks: [], ink: [], frames: [], seq: 1 };
+    if (route === "GET /v1/board") return { cards: [], marks: initialMarks, ink: [], frames: [], seq: 1 };
     if (route === "POST /v1/marks") {
       const id = `m${marks.size + 1}`;
       const mark = marks.get(key) ?? { id, label: `#${id}`, status: "open", text: body.text, target: body.target, anchor: body.anchor };
@@ -469,6 +469,7 @@ it("lets a constrained auto card grow when the card below moves away and restore
   flushSync(() => now().undo());
   expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
   window.dispatchEvent(new Event("pagehide"));
+  await now().client.cardWritesSettled();
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
 });
 
@@ -480,6 +481,7 @@ it("sends a move that waits for an earlier one when the page closes", async () =
   expect(server.routes()).toEqual(["PATCH /v1/cards/a/frame"]);
   window.dispatchEvent(new Event("pagehide"));
   expect(server.sent.at(-1)?.body).toMatchObject({ x: 20 });
+  await now().client.cardWritesSettled();
 });
 
 it("keeps space for a deleted neighbor until its undo window closes", async () => {
@@ -684,20 +686,26 @@ describe("a note whose first save is never answered", () => {
 });
 
 describe("ordering and failure of writes before handoff", () => {
-  it("retains a rejected edit and retries it before recording the note as sent", async () => {
-    const server = fakeServer();
-    const board = await mountBoard();
-    addNote(board.now(), note("m1", "old"));
-    board.now().syncNote("m1", "new text");
+  it.each([
+    { id: "m1", badge: "open", fields: {} },
+    { id: "m7", badge: "addressed", fields: { submittedAt: "2026-12-08T10:00:00Z", seenBy: { "agent@dev": "addressed" } } },
+  ])("retries a rejected edit before sending a note with the $badge badge", async ({ id, badge, fields }) => {
+    const server = fakeServer([{ id, text: "old", status: "open", ...fields }]);
+    const { now } = await mountBoard();
+    const scope = { markIds: [id] };
+    now().syncNote(id, "new text");
     server.rejected.add("PATCH /v1/marks/:id");
-    const scope = { markIds: ["m1"] };
-    expect(await board.now().submitFeedback(scope)).toBeNull();
+    expect(await now().submitFeedback(scope)).toBeNull();
     expect(server.routes()).toEqual(["PATCH /v1/marks/:id"]);
-    expect(board.now().sentTexts.has("m1")).toBe(false);
+    expect(now().sentTexts.has(id)).toBe(false);
+
     server.rejected.clear();
-    expect(await board.now().submitFeedback(scope)).toMatchObject({ count: 1 });
+    expect(await now().submitFeedback(scope)).toMatchObject({ count: 1, markIds: [id] });
+    expect(server.routes()).toEqual(["PATCH /v1/marks/:id", "PATCH /v1/marks/:id", "POST /v1/feedback/submit"]);
     expect(server.sent.at(-2)?.body).toMatchObject({ text: "new text" });
-    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("new text"));
+    expect(server.sent.at(-1)?.body).toEqual(scope);
+    expect(now().present().marks[0]?.status).toBe(badge);
+    await vi.waitFor(() => expect(now().sentTexts.get(id)).toBe("new text"));
   });
 
   it("stops a batch when creation failed and sends nothing until retry", async () => {
