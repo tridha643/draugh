@@ -45,7 +45,7 @@ const isSameWay = (a: WheelTick, b: WheelTick): boolean => a.deltaX * b.deltaX +
 // why: a busy page gets several ticks added into one, so a larger tick can still be slower. Rounding can also turn 1 px into 2.
 function isSlowing(scroll: Scroll, tick: WheelTick, at: number): boolean {
   const wait = at - scroll.at;
-  // WebKit can deliver a step and a larger, combined step together, sometimes straddling a millisecond boundary.
+  // why: WebKit can report events from one batch on opposite sides of a millisecond boundary.
   if (wait <= 1) return true;
   const hadFadedOut = wait >= SWIPE_GAP_MS && scroll.size <= FADING_STEP_PX;
   const merged = hadFadedOut ? 0 : scroll.speed * wait;

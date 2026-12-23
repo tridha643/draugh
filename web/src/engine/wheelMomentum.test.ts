@@ -69,12 +69,11 @@ describe("createWheelMomentum", () => {
       tick(13);
       tick(12, {}, 0);
       if (!metaKey) ignoreRest();
-      // Recorded in macOS WebKit. Fit was pressed just before the first pair.
-      const batches = [
+      const recordedBatches = [
         [35, 11, 10], [34, 9, 8], [36, 7, 7], [33, 6, 5], [36, 5, 8], [53, 4, 6],
         [52, 3, 4], [50, 2, 4], [55, 1, 2], [53, 1, 2], [53, 1, 3], [67, 1, 3],
       ] as const;
-      for (const [wait, first, second] of batches) {
+      for (const [wait, first, second] of recordedBatches) {
         expect([tick(first, { metaKey }, wait), tick(second, { metaKey }, 0)]).toEqual([held, held]);
       }
       expect(tick(24, { metaKey })).toBe(fresh);
