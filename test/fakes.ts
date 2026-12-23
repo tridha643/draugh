@@ -44,6 +44,7 @@ import {
   NotFoundError,
   UnavailableError,
 } from "../src/ports/errors.ts";
+import { resolveSubmittedMarks } from "../src/ports/review.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import {
   BoardStore,
@@ -51,6 +52,7 @@ import {
   type BoardStoreShape,
   type EdgeUpdate,
   type MutationEvent,
+  type Submission,
 } from "../src/ports/board-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
@@ -143,6 +145,7 @@ interface GitState {
   readonly revisions: Map<string, StoredRevision[]>;
   readonly marks: Map<string, MarkRecord>;
   readonly idempotency: Map<string, IdempotentResult>;
+  readonly submissions: Map<string, { payload: string; receipt: Omit<Submission, "replayed"> }>;
 }
 
 interface FakeGitStore {
@@ -511,14 +514,29 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       state.marks.set(id, mark);
       return { mark, changed: true };
     }),
-  submitMarks: (ids, submittedAt) =>
-    Effect.sync(() => {
-      state.seq += 1;
-      for (const id of ids) {
-        const mark = state.marks.get(id);
-        if (mark !== undefined) state.marks.set(id, { ...mark, submittedAt });
+  submitMarks: (picked, submittedAt, author, request) =>
+    Effect.gen(function* () {
+      const slot = JSON.stringify([author, request.idempotencyKey]);
+      const payload = JSON.stringify([request.markIds, request.message]);
+      const prior = state.submissions.get(slot);
+      if (prior) {
+        if (prior.payload !== payload)
+          return yield* new ConflictError({
+            message: "Idempotency-Key reused with a different payload",
+            currentBaseVersion: null,
+          });
+        return { ...prior.receipt, replayed: true };
       }
-      return { seq: state.seq, submittedAt, markIds: ids, replayed: false };
+      const current = picked.flatMap((id) => state.marks.get(id) ?? []);
+      const marks = resolveSubmittedMarks(current, request.markIds);
+      if (!Array.isArray(marks)) return yield* marks;
+      const markIds = marks.map((mark) => mark.id);
+      if (!marks.length && !request.message?.trim()) return { seq: state.seq, submittedAt, markIds, replayed: true };
+      state.seq += 1;
+      for (const mark of marks) state.marks.set(mark.id, { ...mark, submittedAt });
+      const receipt = { seq: state.seq, submittedAt, markIds };
+      if (request.idempotencyKey !== undefined) state.submissions.set(slot, { payload, receipt });
+      return { ...receipt, marks, replayed: false };
     }),
   readMarks: () => Effect.sync(() => [...state.marks.values()]),
   getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
@@ -602,6 +620,7 @@ export const makeFakeBoardStore = (
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),
     idempotency: new Map(),
+    submissions: new Map(),
   };
   for (const card of cards) commitRevision(state, card, `seed ${card.id}`);
   const shape = makeGitShape(state);

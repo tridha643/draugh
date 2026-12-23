@@ -131,3 +131,19 @@ export const saveRevision = async (
   await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
     values (${key},${sha},${"state" in data},${state},${delta},${author},${message},${at},${id},${kind},${rev},${writeVersionOf(card)})`;
 };
+
+export const saveRestoredCards = (tx: Sql, key: string, sha: string, board: BoardFile) =>
+  insertBatched(
+    tx,
+    "draugh_restored_cards",
+    board.cards
+      .filter((card) => card.seq === board.seq)
+      .map(({ id, kind, rev, baseVersion }) => ({
+        board: key,
+        sha,
+        card: id,
+        kind,
+        rev,
+        version: baseVersion,
+      })),
+  );
