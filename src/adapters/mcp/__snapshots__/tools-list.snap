@@ -4186,7 +4186,8 @@
             "light",
             "peach",
             "black",
-            "night"
+            "night",
+            "claude"
           ],
           "description": "Palette to switch to."
         }

@@ -69,8 +69,8 @@ describe("adapters/http/sandbox sandboxCsp", () => {
 
 describe("adapters/http/sandbox palettes", () => {
   it("exposes raw Draugh tokens and maps each palette onto --desk-* and Sideshow --color-* roles", () => {
-    expect(PALETTE_TOKENS["--night"]).toBe("#101028");
-    expect(PALETTE_TOKENS["--void"]).toBe("#09090b");
+    expect(PALETTE_TOKENS["--night"]).toBe("#1b1c1d");
+    expect(PALETTE_TOKENS["--void"]).toBe("#08090a");
     expect(PALETTE_TOKENS["--ground-light"]).toBe("#ffffff");
     expect(PALETTE_TOKENS["--ground-peach"]).toBe("#faf2e9");
 
@@ -91,8 +91,8 @@ describe("adapters/http/sandbox palettes", () => {
     expect(black).toContain("--desk-ground:var(--void)");
     expect(black).toContain("--desk-rule:var(--void-rule)");
     expect(black).toContain("--color-background-primary:var(--void)");
-    expect(black).toContain("--color-background-info:rgba(47, 60, 255, 0.18)");
-    expect(black).toContain("--color-border-primary:#363640");
+    expect(black).toContain("--color-background-info:rgba(94, 106, 210, 0.2)");
+    expect(black).toContain("--color-border-primary:#383b42");
 
     const light = paletteCss("light");
     expect(light).toContain("--desk-ground:var(--ground-light)");

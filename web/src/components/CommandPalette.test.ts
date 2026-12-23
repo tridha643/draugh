@@ -23,7 +23,7 @@ interface Mounted {
 
 function mount(): Mounted {
   const log: string[] = [];
-  const command = (id: string, group: Command["group"], title: string): Command => ({ id, group, title, run: () => log.push(id) });
+  const command = (id: string, group: Command["group"], title: string): Command => ({ icon: "board", id, group, title, run: () => log.push(id) });
   const commands = [command("action:fit", "Actions", "Zoom to fit"), command("card:c1", "Cards", "Retry flow"), command("card:c2", "Cards", "Billing"), command("board:spec", "Boards", "Auth spec")];
   const el = document.createElement("div");
   document.body.appendChild(el);

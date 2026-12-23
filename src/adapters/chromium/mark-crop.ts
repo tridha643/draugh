@@ -32,6 +32,7 @@ const MARK_COLOR = {
   peach: "#d62839",
   black: "#f43f5e",
   night: "#f43f5e",
+  claude: "#f43f5e",
 } satisfies Record<Palette, string>;
 
 const HEAD_RE = /<head\b[^>]*>/i;

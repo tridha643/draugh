@@ -10,7 +10,7 @@ export function useMenuDismiss(ref: RefObject<HTMLElement | null>, onClose: () =
     };
     const onDown = (e: PointerEvent): void => {
       const el = e.target instanceof Element ? e.target : null;
-      if (!ref.current?.contains(el) && !el?.closest("[data-overflow-toggle], .palette-switcher")) onClose();
+      if (!ref.current?.contains(el) && !el?.closest("[data-overflow-toggle]")) onClose();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);

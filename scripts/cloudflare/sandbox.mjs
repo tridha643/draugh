@@ -205,7 +205,7 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
 }
 
 export function renderSandboxHtml(card, palette, mainOrigin) {
-  const pal = ["light", "peach", "black", "night"].includes(palette) ? palette : "night";
+  const pal = ["light", "peach", "black", "night", "claude"].includes(palette) ? palette : "night";
   const palCss = paletteCss(pal);
   const bridge = bridgeScript(card.id, mainOrigin);
   if (card.kind === "shader") {

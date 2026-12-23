@@ -1255,7 +1255,7 @@ describe("adapters/http/server cards", () => {
     const badPalette = await call(base, "/v1/cards/hero?png=1&palette=beige");
     expect([badPalette.status, await badPalette.text()]).toEqual([
       400,
-      expect.stringContaining("palette must be one of light, peach, black, night"),
+      expect.stringContaining("palette must be one of light, peach, black, night, claude"),
     ]);
     for (const size of ["", "640", "x480", "1234567x1", "1x1234567", "640x480px", "a640x480"]) {
       const refused = await call(base, `/v1/cards/hero?png=1&size=${size}`);

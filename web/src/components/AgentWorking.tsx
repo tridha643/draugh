@@ -14,6 +14,7 @@ const DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
   black: [152, 160, 255],
   light: [47, 60, 255],
   peach: [47, 60, 255],
+  claude: [121, 169, 235],
 };
 
 const FRAME_MS = 42;

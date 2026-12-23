@@ -9,7 +9,7 @@ const PROTOCOL_VERSION = "2025-03-26";
 export const CF_DESIGN_GUIDE = `# Draugh Design Guide (Cloudflare Edition)
 
 - **Write clean, focused cards** (\`html\`, \`md\`, \`diff\`, \`code\`, \`json\`, \`terminal\`, \`shader\`, \`trace\`).
-- **Use theme CSS variables** (\`--desk-ground\`, \`--desk-surface\`, \`--desk-ink\`, \`--desk-soft\`, \`--desk-rule\`, \`--desk-accent\`) so cards re-theme cleanly across Light, Cream Peach, Black, and Night.
+- **Use theme CSS variables** (\`--desk-ground\`, \`--desk-surface\`, \`--desk-ink\`, \`--desk-soft\`, \`--desk-rule\`, \`--desk-accent\`) so cards re-theme cleanly across Light, Cream Peach, Black, Night, and Claude.
 - **Keep cards self-contained**: scripts/styles may be inline or loaded from allowlisted CDNs (\`cdnjs.cloudflare.com\`, \`esm.sh\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`).
 - **Review loop**: read \`userFeedback[]\` returned on writes or call \`list_marks\`, acknowledge via \`ack_mark\`, and revise cards via \`write_card\`.
 `;
@@ -62,7 +62,7 @@ const TOOLS = [
   toolSpec("board_feed", "Read recent cross-board activity events.", { limit: { type: "integer" } }),
   toolSpec("read_trace", "Read board Timeline trace steps.", { limit: { type: "integer" }, board: { type: "string" } }),
   toolSpec("sync_trace", "Sync trace steps into the board Timeline.", { source: { type: "string" }, steps: { type: "array" }, board: { type: "string" } }, ["steps"]),
-  toolSpec("set_palette", "Switch board palette (light | peach | black | night).", { palette: { type: "string" }, board: { type: "string" } }, ["palette"]),
+  toolSpec("set_palette", "Switch board palette (light | peach | black | night | claude).", { palette: { type: "string" }, board: { type: "string" } }, ["palette"]),
   toolSpec("upload_asset", "Upload a base64-encoded asset to R2 under /a/<id>.<ext>.", { mimeType: { type: "string" }, dataBase64: { type: "string" } }, ["mimeType", "dataBase64"]),
 ];
 

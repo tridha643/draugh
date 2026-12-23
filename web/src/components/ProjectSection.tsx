@@ -77,11 +77,11 @@ function ProjectHeader({
         onClick={onToggle}
         onDoubleClick={() => setEditing({ kind: "rename-project", id: project.id })}
       >
-        <span className="ws-chevron" data-collapsed={collapsed || undefined}>
-          <Icon name="tuck" size={11} />
-        </span>
         <span className="ws-project__name">{project.name}</span>
-        {activeCount > 0 && <span className="ws-project__count">{activeCount}</span>}
+        <span className="ws-chevron" data-collapsed={collapsed || undefined}>
+          <Icon name="play" size={8} filled />
+        </span>
+        {collapsed && activeCount > 0 && <span className="ws-project__count">{activeCount}</span>}
       </button>
       <span className="ws-project__actions">
         <SidebarIconButton

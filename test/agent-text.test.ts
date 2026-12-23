@@ -87,14 +87,14 @@ describe("docs and prompts name the live tool surface", () => {
     expect(read("docs/api-contract.md")).toContain(`The ${TOOL_NAMES.length} MCP tools`);
   });
 
-  it("the design guide's MCP tool list is the live tool list, and it names all four palettes", () => {
+  it("the design guide's MCP tool list is the live tool list, and it names all five palettes", () => {
     const publishing = section(DESIGN_GUIDE_MARKDOWN, "Publishing");
     const list = publishing.slice(publishing.indexOf("Via MCP tools"), publishing.indexOf("Via CLI"));
     expect(toolMentions(list)).toEqual(TOOL_NAMES);
-    expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
+    expect(PALETTES).toEqual(["light", "peach", "black", "night", "claude"]);
     const guide = DESIGN_GUIDE_MARKDOWN.replaceAll(/\s+/g, " ");
-    expect(guide).toContain(`all four Draugh palettes (${PALETTES.join(", ")})`);
-    expect(guide).toContain("Light, Cream Peach, Black, and Night");
+    expect(guide).toContain(`all five Draugh palettes (${PALETTES.join(", ")})`);
+    expect(guide).toContain("Light, Cream Peach, Black, Night, and Claude");
   });
 
   it.each([

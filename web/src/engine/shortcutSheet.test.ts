@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowCombos, SHORTCUT_SECTIONS } from "./shortcutSheet";
+import { isGesture, rowCombos, SHORTCUT_SECTIONS } from "./shortcutSheet";
 
 describe("shortcut sheet", () => {
   it("groups the shortcuts by Canvas, Tools, Selection, Review, Views and Sidebar", () => {
@@ -30,6 +30,12 @@ describe("rowCombos", () => {
 
   it("keeps each alternative as its own combo", () => {
     expect(rowCombos({ label: "Select", keys: ["V", "1"] }, true)).toEqual([["V"], ["1"]]);
+  });
+
+  it("tells hand gestures apart from the keys held with them", () => {
+    const gestures = SHORTCUT_SECTIONS.flatMap((s) => s.rows.flatMap((row) => rowCombos(row, true).flat().filter(isGesture)));
+    expect(new Set(gestures)).toEqual(new Set(["drag", "scroll", "pinch"]));
+    expect(rowCombos({ label: "Pan", keys: ["Space drag"] }, true)[0]?.map(isGesture)).toEqual([false, true]);
   });
 
   it("swaps in the PC keys where they differ by more than the modifier", () => {

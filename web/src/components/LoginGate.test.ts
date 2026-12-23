@@ -100,7 +100,7 @@ it("opens the Board without asking who is signed in, and asks only when Account 
     path === "/auth/me" ? Response.json(identity) : Response.json({ pending: [], grants: [] }),
   );
   vi.stubGlobal("fetch", fetch);
-  open("/", createElement(AccountButton));
+  open("/", accountButton());
   window.dispatchEvent(new Event("focus"));
   expect(fetch).not.toHaveBeenCalled();
   button("Account").click();
@@ -112,13 +112,36 @@ it("explains a refused account inside the Account dialog and lets you close it",
   tag.name = "draugh-login";
   document.head.append(tag);
   vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
-  open("/", createElement(AccountButton));
+  open("/", accountButton());
   button("Account").click();
   await vi.waitFor(() => expect(host.textContent).toContain("Check your Draugh access"));
   button("Close").click();
   await vi.waitFor(() => expect(host.textContent).toBe("Account"));
 });
 
+it("changes the theme from the Account dialog, even when the account is refused", async () => {
+  const tag = document.createElement("meta");
+  tag.name = "draugh-login";
+  document.head.append(tag);
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  const onPalette = vi.fn();
+  open("/", accountButton(onPalette));
+  button("Account").click();
+  await vi.waitFor(() => expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Night Indigo"));
+  button("Claude").click();
+  expect(onPalette).toHaveBeenCalledWith("claude");
+});
+
+it("offers only the theme on a server without sign-in", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  open("/", accountButton());
+  button("Theme").click();
+  await vi.waitFor(() => expect(host.querySelectorAll('[role="radio"]')).toHaveLength(5));
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+const accountButton = (onPalette = vi.fn()) => createElement(AccountButton, { palette: "night", onPalette });
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
 const url = "https://desk.ts.net:8443/mcp";
 

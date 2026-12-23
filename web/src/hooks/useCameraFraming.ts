@@ -2,18 +2,16 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { fitBounds, PHONE_FIT_PADDING, phoneInsets, screenToWorld, type Camera, type Viewport, type ViewportInsets } from "../engine/camera";
 import { loadSavedCamera } from "../engine/savedCamera";
 import { normalizeRect } from "../engine/planeGeometry";
-import { DRAWER_MAX_PX } from "../engine/workspace";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { boardBounds } from "./boardBounds";
 import { pointInRoot, type RootRect } from "./rootRect";
 
-const SIDEBAR_INSET_PX = 260;
+const BOARD_BAR_PX = 44;
 const ACTIVITY_INSET_PX = 320;
 
 interface UseCameraFramingOptions {
   readonly boardId: string;
-  readonly sidebarOpen: boolean;
   readonly activityOpen: boolean;
   readonly timelineOpen: boolean;
   readonly viewport: Viewport;
@@ -40,7 +38,6 @@ export interface CameraFraming {
 export function useCameraFraming(options: UseCameraFramingOptions): CameraFraming {
   const {
     boardId,
-    sidebarOpen,
     activityOpen,
     timelineOpen,
     viewport,
@@ -56,8 +53,8 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
   phonePaddingRef.current = phone ? PHONE_FIT_PADDING : undefined;
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
-    left: sidebarOpen && viewport.w > DRAWER_MAX_PX ? SIDEBAR_INSET_PX : 0,
-    right: (activityOpen || timelineOpen) && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
+    top: BOARD_BAR_PX,
+    right: (activityOpen || timelineOpen) && viewport.w > 640 ? ACTIVITY_INSET_PX : 0,
     ...phone,
   };
 

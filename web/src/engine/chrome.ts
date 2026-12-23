@@ -16,13 +16,12 @@ export function phoneRowStacks(viewportW: number, dockW: number, viewControlsW: 
 }
 
 const CSS_STAGE_LEFT_PX = 8;
-const CSS_STAGE_LEFT_WITH_SIDEBAR_PX = 261;
 const CSS_STAGE_RIGHT_PX = { activity: 298, timeline: 338 } as const;
 const POPOVER_MIN_STAGE_PX = 300;
 
-export function stageCramped(viewportW: number, sidebarDocked: boolean, drawer: keyof typeof CSS_STAGE_RIGHT_PX | null): boolean {
+export function stageCramped(viewportW: number, drawer: keyof typeof CSS_STAGE_RIGHT_PX | null): boolean {
   if (drawer === null) return false;
-  return viewportW - (sidebarDocked ? CSS_STAGE_LEFT_WITH_SIDEBAR_PX : CSS_STAGE_LEFT_PX) - CSS_STAGE_RIGHT_PX[drawer] < POPOVER_MIN_STAGE_PX;
+  return viewportW - CSS_STAGE_LEFT_PX - CSS_STAGE_RIGHT_PX[drawer] < POPOVER_MIN_STAGE_PX;
 }
 
 export function isBoardEmpty(board: Board): boolean {

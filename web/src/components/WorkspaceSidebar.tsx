@@ -5,17 +5,19 @@ import { isEditableTarget } from "../hooks/editableTarget";
 import { isNewBoardKey, settledBoards, type ProjectGroup } from "../engine/workspace";
 import { Icon } from "../primitives/icons";
 import { usePresence, useSwipeDismiss } from "./motion";
+import { Logo } from "./Logo";
 import { BoardFilter } from "./BoardFilter";
 import { type ProjectListProps, ProjectSection } from "./ProjectSection";
+import { RecentButton } from "./RecentButton";
 import { SettledBoards } from "./SettledBoards";
-import { SidebarIconButton } from "./SidebarActionMenu";
 import { SidebarNameInput } from "./SidebarNameInput";
 import type { SidebarEdit, SidebarMenu } from "./sidebarEdit";
 import { orderProjectGroups, matchesBoardQuery } from "./sidebarGroups";
 import { sidebarRenameTarget, toggleSidebarRow, sidebarKeyRow, SIDEBAR_ROW_STEP, focusSidebarRow } from "./sidebarRowKeys";
 import { SIDEBAR_TOGGLE_LABEL } from "./sidebarShortcuts";
+import type { ThemePickerProps } from "./ThemePicker";
 
-export interface WorkspaceSidebarProps extends ProjectListProps {
+export interface WorkspaceSidebarProps extends ProjectListProps, ThemePickerProps {
   readonly groups: readonly ProjectGroup[];
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -175,8 +177,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
         }}
       >
         <header className="ws-head">
-          {!props.hideBrand && <span className="ws-brand">Draugh</span>}
-          <SidebarIconButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
+          {!props.hideBrand && <span className="ws-brand"><Logo size={22} />Draugh</span>}
           <button
             type="button"
             className="ws-icon-btn"
@@ -191,6 +192,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
         </header>
 
         <BoardFilter query={query} filtering={filtering} setQuery={setQuery} />
+        <RecentButton unreadCount={unread.size} onOpen={onOpenFeed} />
 
         <div ref={scrollRef} className="ws-scroll">
           {editing?.kind === "new-project" && (
@@ -243,11 +245,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
               setEditing({ kind: "new-project" });
             }}
           >
-            <Icon name="plus" size={13} />
+            <Icon name="plus" size={14} />
             <span>New project</span>
           </button>
         </footer>
-        <AccountButton />
+        <AccountButton palette={props.palette} onPalette={props.onPalette} />
       </nav>
     </>
   );

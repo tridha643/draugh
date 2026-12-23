@@ -1,6 +1,6 @@
 import type { OrderedCard } from "../engine/cardOrder";
 import type { TargetLookup } from "../engine/noteTargetBounds";
-import type { Drawer } from "../hooks/boardPanels";
+import type { Drawer, WorkspaceNav } from "../hooks/boardPanels";
 import type { TextDraft } from "../hooks/textDraft";
 import type { BoardChromeController } from "../hooks/useBoardChrome";
 import type { CameraController } from "../hooks/useCameraController";
@@ -22,6 +22,8 @@ export interface HudRefs {
 }
 
 export interface BoardHudProps {
+  readonly boardId: string;
+  readonly nav?: WorkspaceNav;
   readonly state: ReturnType<typeof useBoardState>;
   readonly camera: CameraController;
   readonly selection: SelectionController;

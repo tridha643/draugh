@@ -2,9 +2,10 @@ import type { Board, Card, InkPoint, InkShape } from "../types";
 import { PALETTE_TOKEN } from "./srcdocPalette";
 
 const DOC_TOKENS = `
-html[data-palette="light"]{--ground:#ffffff;--surface:#f6f6f7;--ink:#111113;--soft:#52525b;--faint:#8e8e93;--rule:#e5e5ea;--blue:#2f3cff;--blue-soft:#6366f1}
-html[data-palette="black"]{--ground:#09090b;--surface:#111114;--ink:#f2f2f2;--soft:#a1a1aa;--faint:#71717a;--rule:#232329;--blue:#2f3cff;--blue-soft:#98a0ff}
-html[data-palette="night"]{--ground:#101028;--surface:#0a0a1e;--ink:#f2f2f2;--soft:#adb0d0;--faint:#7275a0;--rule:#2a2c57;--blue:#2f3cff;--blue-soft:#98a0ff}
+html[data-palette="light"]{--ground:#ffffff;--surface:#f9f9f9;--ink:#1b1c1f;--soft:#4a4d54;--faint:#6c6d74;--rule:#e6e6e8;--blue:#5e6ad2;--blue-soft:#5e6ad2}
+html[data-palette="black"]{--ground:#08090a;--surface:#0f1011;--ink:#f7f8f8;--soft:#a9adb6;--faint:#83878f;--rule:#23252a;--blue:#5e6ad2;--blue-soft:#949df5}
+html[data-palette="night"]{--ground:#1b1c1d;--surface:#141516;--ink:#f7f8f8;--soft:#b3b5ba;--faint:#8d9096;--rule:#2c2d30;--blue:#5e6ad2;--blue-soft:#949df5}
+html[data-palette="claude"]{--ground:#20201f;--surface:#1a1a19;--ink:#f0efec;--soft:#c3c2b7;--faint:#898781;--rule:#323230;--blue:#4874b8;--blue-soft:#79a9eb}
 *{box-sizing:border-box;margin:0}
 html,body{background:var(--surface);color:var(--ink)}
 body{font:400 14px/1.5 "Instrument Sans",system-ui,sans-serif;text-wrap:pretty;-webkit-font-smoothing:antialiased}

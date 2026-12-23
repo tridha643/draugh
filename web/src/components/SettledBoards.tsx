@@ -40,10 +40,10 @@ export function SettledBoards({
         aria-expanded={open}
         onClick={onToggleOpen}
       >
-        <span className="ws-chevron" data-collapsed={!open || undefined}>
-          <Icon name="tuck" size={11} />
-        </span>
         <span className="ws-settled__label">Settled</span>
+        <span className="ws-chevron" data-collapsed={!open || undefined}>
+          <Icon name="play" size={8} filled />
+        </span>
         <span className="ws-project__count">{boards.length}</span>
       </button>
       {open && (

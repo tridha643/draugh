@@ -15,8 +15,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Canvas",
     rows: [
-      { label: "Pan", keys: ["Space drag", "Scroll"] },
-      { label: "Zoom", keys: ["Mod Scroll", "Pinch"] },
+      { label: "Pan", keys: ["Space drag", "scroll"] },
+      { label: "Zoom", keys: ["Mod scroll", "pinch"] },
       { label: "Zoom in / out", keys: ["Mod +", "Mod −"] },
       { label: "Reset zoom to 100%", keys: ["Mod 0"] },
       { label: "Fit the whole board", keys: ["⇧ 1"] },
@@ -49,7 +49,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Selection",
     rows: [
-      { label: "Select an area", keys: ["Drag", "⇧ drag"] },
+      { label: "Select an area", keys: ["drag", "⇧ drag"] },
       { label: "Copy / paste selection", keys: ["Mod C", "Mod V"] },
       { label: "Select everything", keys: ["Mod A"] },
       { label: "Clear selection", keys: ["Esc"] },
@@ -99,6 +99,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     ],
   },
 ];
+
+const GESTURES: ReadonlySet<string> = new Set(["drag", "scroll", "pinch"]);
+
+export const isGesture = (cap: string): boolean => GESTURES.has(cap);
 
 export function rowCombos(row: ShortcutRow, apple: boolean): string[][] {
   const keys = apple ? row.keys : (row.pcKeys ?? row.keys);

@@ -48,7 +48,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
     };
     const onDown = (e: PointerEvent): void => {
       const target = e.target instanceof Element ? e.target : null;
-      if (target && !rootRef.current?.contains(target) && !target.closest("[data-activity-toggle]")) onClose();
+      if (target && !rootRef.current?.contains(target) && !target.closest(".history-toggle")) onClose();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);

@@ -30,7 +30,7 @@ describe("domain/board", () => {
     expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"]);
     expect(DIFF_LAYOUTS).toEqual(["unified", "split"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
-    expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
+    expect(PALETTES).toEqual(["light", "peach", "black", "night", "claude"]);
     expect(SCOPES).toEqual(["read", "write", "edit", "webhooks"]);
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
     expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);

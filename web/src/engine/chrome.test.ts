@@ -86,20 +86,19 @@ describe("originTowardTrigger", () => {
 
 describe("stageCramped", () => {
   it("is never cramped without a drawer", () => {
-    expect(stageCramped(360, false, null)).toBe(false);
-    expect(stageCramped(800, true, null)).toBe(false);
+    expect(stageCramped(360, null)).toBe(false);
+    expect(stageCramped(800, null)).toBe(false);
   });
 
-  it("leaves room for a popover beside a drawer on a wide board", () => {
-    expect(stageCramped(1280, true, "timeline")).toBe(false);
-    expect(stageCramped(900, true, "timeline")).toBe(false);
-    expect(stageCramped(700, false, "activity")).toBe(false);
+  it("leaves room for a popover beside a drawer on a wide canvas", () => {
+    expect(stageCramped(1020, "timeline")).toBe(false);
+    expect(stageCramped(646, "timeline")).toBe(false);
+    expect(stageCramped(606, "activity")).toBe(false);
   });
 
-  it("makes the drawer and the popovers take turns once the stage is too narrow", () => {
-    expect(stageCramped(390, false, "activity")).toBe(true);
-    expect(stageCramped(640, false, "timeline")).toBe(true);
-    expect(stageCramped(880, true, "timeline")).toBe(true);
-    expect(stageCramped(880, true, "activity")).toBe(false);
+  it("makes the drawer and the popovers take turns once the canvas is too narrow", () => {
+    expect(stageCramped(390, "activity")).toBe(true);
+    expect(stageCramped(605, "activity")).toBe(true);
+    expect(stageCramped(645, "timeline")).toBe(true);
   });
 });
