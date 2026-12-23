@@ -4,6 +4,7 @@ export type WheelTick = Omit<WheelInput, "x" | "y">;
 
 export const WHEEL_GESTURE_GAP_MS = 150;
 const SHORTEST_TICK_MS = 8;
+const SAFARI_NOTCH_PX = 40;
 
 export interface WheelMomentum {
   readonly ignoreRest: () => void;
@@ -21,6 +22,13 @@ interface Scroll {
 }
 
 const sizeOf = (tick: WheelTick): number => Math.hypot(tick.deltaX, tick.deltaY);
+
+// why: Safari reports a mouse wheel notch as 40 px in pixel mode, too small for `isDiscreteWheel`, and Shift turns a notch sideways.
+function isNotch(tick: WheelTick): boolean {
+  const size = sizeOf(tick);
+  if (tick.deltaX !== 0 && tick.deltaY !== 0) return false;
+  return size % SAFARI_NOTCH_PX === 0 || isDiscreteWheel({ deltaMode: tick.deltaMode, deltaX: 0, deltaY: size });
+}
 
 const isSameWay = (a: WheelTick, b: WheelTick): boolean => a.deltaX * b.deltaX + a.deltaY * b.deltaY > 0;
 
@@ -48,7 +56,7 @@ export function createWheelMomentum(): WheelMomentum {
       smallest: rest && running ? Math.min(running.smallest, size) : size,
       heading: rest && running ? running.heading : tick,
       metaKey: tick.metaKey,
-      isTrackpad: running?.isTrackpad || !isDiscreteWheel(tick),
+      isTrackpad: running?.isTrackpad || !isNotch(tick),
     };
   };
 

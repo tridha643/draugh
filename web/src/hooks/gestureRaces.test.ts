@@ -458,11 +458,11 @@ describe("trackpad momentum", () => {
   });
 
   it("keeps scrolling the selected card when ⌘ goes down during a coast", async () => {
-    scrollStates.set("a", { top: 0, max: 400 });
     const cardA = '.card[data-card-id="a"]';
     point(cardA, "pointerdown", 150, 150);
     point(".canvas", "pointerup", 150, 150);
     const before = await settled();
+    scrollStates.set("a", { top: 0, max: 400 });
     coast([4, 30, 80], false, cardA);
     coast([70, 40], true, cardA);
     expect(scrollStates.get("a")?.top).toBe(224);

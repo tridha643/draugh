@@ -56,12 +56,15 @@ describe("createWheelMomentum", () => {
     expect([1, 1, 2, 3, 4].map((d) => tick(d))).toEqual(["drop", "drop", "drop", "pan", "pan"]);
   });
 
-  it("never drops mouse wheel notches", () => {
+  it.each([100, 40])("never drops %s px mouse wheel notches", (notch) => {
     const { tick, ignoreRest } = scroll();
-    each(3, () => tick(100, {}, 40));
+    each(3, () => tick(notch, {}, 40));
     ignoreRest();
-    expect(each(3, () => tick(100, {}, 40))).toEqual(["pan", "pan", "pan"]);
-    expect(each(3, () => tick(100, { metaKey: true }, 40))).toEqual(["zoom", "zoom", "zoom"]);
+    expect(each(3, () => tick(notch, {}, 40))).toEqual(["pan", "pan", "pan"]);
+    expect(each(3, () => tick(notch, { metaKey: true }, 40))).toEqual(["zoom", "zoom", "zoom"]);
+    expect(tick(0, { deltaX: notch })).toBe("pan");
+    ignoreRest();
+    expect(tick(0, { deltaX: notch })).toBe("pan");
   });
 
   it("lets a pinch through at once", () => {
