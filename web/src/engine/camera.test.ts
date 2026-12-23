@@ -206,9 +206,9 @@ describe("createSwipeDetector", () => {
   };
 
   it.each([
-    ["a swipe that ramps up", [[0, 9], [100, 1], [16, 3], [16, 7], [16, 15]], 3],
-    ["a swipe after the longest gap", [[0, 20], [WHEEL_LOCK_MS, 8], [16, 16], [16, 17], [16, 40]], 3],
-    ["a swipe back or sideways", [[0, 20], [80, -1], [16, 0, -4]], 2],
+    ["a swipe that ramps up", [[0, 9], [16, 1], [100, 1], [16, 3], [16, 7], [16, 15]], 4],
+    ["a swipe after the longest gap", [[0, 20], [16, 3], [WHEEL_LOCK_MS, 8], [16, 16], [16, 17], [16, 40]], 2],
+    ["a swipe back or sideways", [[0, 20], [16, 1], [80, -1], [16, 0, -4]], 3],
   ] as const)("finds %s once", (_name, steps, at) => {
     expect(swipesIn(steps)).toEqual(steps.map((_, i) => i === at));
   });

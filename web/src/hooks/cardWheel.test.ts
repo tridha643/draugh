@@ -79,6 +79,27 @@ describe("createCardWheel", () => {
     expect(reader.scrollTop).toBe(29);
   });
 
+  it.each([
+    [100, [20, 20, 20]],
+    [300, [20, 20, 20]],
+    [100, [45, 45, 45]],
+    [100, [6, 8, 10, 12]],
+  ] as const)("routes every step of a new swipe after a fading pan and a %d ms pause (%j)", (gap, steps) => {
+    const { reader, wheel } = mountTraceCard(1);
+    for (const dy of [30, 12, 3, 1]) wheel(document.body, dy);
+    steps.forEach((dy, i) => expect(wheel(reader, dy, i === 0 ? gap : 16)).toBe(true));
+    expect(reader.scrollTop).toBe(steps.reduce<number>((sum, dy) => sum + dy, 0));
+  });
+
+  it("keeps a steady Board pan on the Board when fingers pause and reverse over a selected Card", () => {
+    const { reader, wheel } = mountTraceCard(1);
+    reader.scrollTop = 150;
+    for (const dy of [10, 10, 10]) wheel(document.body, dy);
+    expect(wheel(reader, -1, 200)).toBe(false);
+    for (const dy of [-3, -9, -14]) expect(wheel(reader, dy)).toBe(false);
+    expect(reader.scrollTop).toBe(150);
+  });
+
   it("keeps scrolling a Card whose id is canvas", () => {
     const { reader, wheel } = mountTraceCard(1, "canvas");
     expect([wheel(reader, 10), wheel(reader, 10)]).toEqual([true, true]);

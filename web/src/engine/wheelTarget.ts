@@ -19,18 +19,19 @@ export interface WheelHitInfo {
 const SWIPE_GAP_MS = 80;
 const FADING_STEP_PX = 3;
 
-// why: wheel events carry no gesture phase, but momentum never grows, so steps that more than double after a gap mean a new swipe.
+// why: Safari hides the gesture phase. After a pause, compare against the fading tail so even a steady new swipe can take over.
 export function createSwipeDetector(): (event: Pick<WheelEvent, "deltaX" | "deltaY" | "timeStamp">) => boolean {
   let at = -Infinity;
+  let lastStep = Infinity;
   let swipeAbove = Infinity;
   return ({ deltaX, deltaY, timeStamp }) => {
     const wait = timeStamp - at;
     const distance = Math.max(Math.abs(deltaX), Math.abs(deltaY));
     at = timeStamp;
     if (wait >= SWIPE_GAP_MS) {
-      swipeAbove = wait <= WHEEL_LOCK_MS ? Math.max(FADING_STEP_PX, distance * 2) : Infinity;
-      return false;
+      swipeAbove = wait <= WHEEL_LOCK_MS && lastStep <= FADING_STEP_PX ? Math.max(FADING_STEP_PX, lastStep * 2) : Infinity;
     }
+    lastStep = distance;
     if (distance <= swipeAbove) return false;
     swipeAbove = Infinity;
     return true;

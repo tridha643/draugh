@@ -996,6 +996,7 @@ describe("adapters/http/sandbox bridge", () => {
       bridge.resize(300);
       bridge.window["scrollY"] = 240;
       expect(wheel({ deltaY: 12, timeStamp: 1000 })).toBe(true);
+      expect(wheel({ deltaY: 1, timeStamp: 1016 })).toBe(true);
       expect(wheel({ deltaY: -1, timeStamp: 1100 })).toBe(true);
       expect(wheel({ deltaY: -9, timeStamp: 1116 })).toBe(false);
       bridge.window["scrollY"] = 0;
@@ -1003,10 +1004,12 @@ describe("adapters/http/sandbox bridge", () => {
     });
 
     it.each([
-      ["a swipe that ramps up", "100,-1 16,-3 16,-4", "board board card"],
-      ["a swipe after the longest gap", `${WHEEL_LOCK_MS},-8 16,-16 16,-17`, "board board card"],
-      ["a swipe after the shortest gap", "80,-1 16,-4,3", "board card"],
-      ["a sideways swipe", "100,0,1 16,0,9", "board card"],
+      ["a swipe that ramps up", "16,1 100,-1 16,-3 16,-4", "board board board card"],
+      ["a swipe after the longest gap", `16,3 ${WHEEL_LOCK_MS},-8 16,-16 16,-17`, "board card card card"],
+      ["a swipe after the shortest gap", "16,1 80,-1 16,-4,3", "board board card"],
+      ["a sideways swipe", "16,1 100,0,1 16,0,9", "board board card"],
+      ["a steady new swipe after momentum", "16,1 100,-20 16,-20", "board card card"],
+      ["a pause and accelerating reversal", "16,10 200,-1 16,-3 16,-9 16,-14", "board board board board board"],
       ["momentum after a busy page", "112,-70 16,-10 0,-9 33,-18", "board board board board"],
       ["a gesture that speeds up without a gap", "79,-1 16,-30", "board board"],
       ["fingers that rest, then turn back at a steady speed", "228,-6 16,-7 16,-6", "board board board"],
