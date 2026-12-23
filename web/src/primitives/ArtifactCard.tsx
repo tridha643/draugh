@@ -123,11 +123,10 @@ export const ArtifactCard = memo(function ArtifactCard({
 
   // why: a page reports its scroll position only once it scrolls, so a page that opens again needs its range set here.
   useEffect(() => {
-    if (!png.live) return;
     const max = measuredH === undefined ? 0 : Math.max(0, Math.ceil(measuredH - h));
     const prev = scrollStates.get(card.id);
     const top = prev ? Math.min(prev.top, max) : 0;
-    scrollStates.set(card.id, { top, max });
+    if (png.live) scrollStates.set(card.id, { top, max });
     setAtBottom(max <= 0 || top >= max - 2);
   }, [card.id, h, measuredH, png.live]);
 

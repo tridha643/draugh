@@ -418,13 +418,17 @@ it.each([
     flushSync(() => find(`.card[data-card-id="${id}"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, clientX: x, clientY: 150, shiftKey })));
     point(".canvas", "pointerup", x, 150);
   };
-  says({ type: "desk:height", height: 2_000 });
-  says({ type: "desk:layers", needed: true });
-  expect(live()).toBe(false);
+  await vi.waitFor(() => expect(live()).toBe(true));
+  await vi.waitFor(() => {
+    says({ type: "desk:height", height: 2_000 });
+    says({ type: "desk:layers", needed: true });
+    expect(live()).toBe(false);
+  });
   click("a", 150);
   expect(find('.card[data-card-id="a"]').hasAttribute("data-selected")).toBe(true);
   expect(live()).toBe(!touch);
   if (touch) return;
+  await vi.waitFor(() => expect(scrollStates.get("a")?.max).toBeGreaterThan(0));
   find('.card[data-card-id="a"]').dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 200, clientX: 150, clientY: 150 }));
   await vi.waitFor(() => expect(source.postMessage).toHaveBeenCalledWith({ type: "desk:scroll", dy: 200 }, "*"));
   click("b", 550, true);
