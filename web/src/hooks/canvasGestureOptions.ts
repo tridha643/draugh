@@ -5,7 +5,7 @@ import type { SnapTargetIndex } from "../engine/snap";
 import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Card, Frame, InkShape, Tool } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import type { Gesture } from "./gestureTypes";
+import type { Gesture, StartCardSwipe } from "./gestureTypes";
 import type { TextDraft } from "./textDraft";
 import type { CameraController } from "./useCameraController";
 import type { SectionAnchorsController } from "./useSectionAnchors";
@@ -19,6 +19,7 @@ export interface CanvasRefs {
   readonly selectionOverlayRef: React.RefObject<SelectionOverlayHandle | null>;
   readonly laserRef: React.RefObject<LaserOverlayHandle | null>;
   readonly rigRef: React.RefObject<RiggingBoxHandle | null>;
+  readonly cardSwipeRef: React.RefObject<StartCardSwipe | null>;
 }
 
 export interface UseCanvasGesturesOptions {

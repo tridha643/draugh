@@ -5,7 +5,7 @@ import { panBy, pinchCamera } from "../engine/camera";
 import { trackVelocity } from "../engine/spring";
 import type { Point } from "../../../src/domain/geo";
 import { NO_HITS } from "./emptyCollections";
-import { PINCH_PREEMPTS, type GestureOf } from "./gestureTypes";
+import { PINCH_PREEMPTS, type CardSwipe, type GestureOf } from "./gestureTypes";
 import { FLING_STALE_MS } from "./pointerThresholds";
 import type { GestureRuntime } from "./gestureRuntime";
 import { withinTapSlop } from "./gestureTouch";
@@ -31,6 +31,7 @@ export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDiv
   capturePointer(event.pointerId);
   event.preventDefault();
   panFrame.cancel();
+  if (current?.kind === "pan") current.swipe?.end(null);
   activeInkRef.current?.setDraft(null);
   selectionOverlayRef.current?.setMarquee(null);
   selectionOverlayRef.current?.setLasso(null);
@@ -44,7 +45,7 @@ export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDiv
   return true;
 }
 
-export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point, tapAt?: Point): void {
+export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point, tapAt?: Point, swipe?: CardSwipe | null): void {
   const isTouch = event.pointerType === "touch";
   // why: cancelling a touch keeps focus, so tapping the Board would not finish a note.
   if (!isTouch) event.preventDefault();
@@ -55,6 +56,7 @@ export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivEl
     ys: [{ t: event.timeStamp, x: screen.y }],
     velocity: { x: 0, y: 0 },
     at: event.timeStamp,
+    swipe,
     ...(isTouch && tapAt ? { tapUntilMoved: { event, world: tapAt } } : {}),
   });
 }
@@ -77,6 +79,7 @@ export function movePan(
 ): void {
   if (gesture.tapUntilMoved && withinTapSlop(screen, gesture.last)) return;
   gesture.tapUntilMoved = undefined;
+  if (gesture.swipe) return gesture.swipe.move(screen, event.timeStamp);
   const { cameraRef } = run;
   cameraRef.current = panBy(
     cameraRef.current,
@@ -100,6 +103,7 @@ export function finishPan(
 ): void {
   const { cameraRef, applyCamera, runCameraMotion } = run;
   run.panFrame.cancel();
+  if (gesture.swipe) return gesture.swipe.end(event.timeStamp);
   const shouldCoast =
     event.timeStamp - gesture.at <= FLING_STALE_MS &&
     Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_PX_PER_S &&

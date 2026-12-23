@@ -12,11 +12,13 @@ import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card, Frame, InkShape, Tool } from "../types";
 import type { useBoardState } from "../hooks/useBoardState";
 import type { MinimapHandle } from "../hooks/canvasHandles";
+import type { StartCardSwipe } from "../hooks/gestureTypes";
 
 export interface HudRefs {
   readonly imageInputRef: React.RefObject<HTMLInputElement | null>;
   readonly zoomTextRef: React.RefObject<HTMLButtonElement | null>;
   readonly minimapRef: React.RefObject<MinimapHandle | null>;
+  readonly cardSwipeRef: React.RefObject<StartCardSwipe | null>;
 }
 
 export interface BoardHudProps {

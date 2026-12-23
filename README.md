@@ -62,6 +62,8 @@ For automatic delivery to the owning T3 Code thread, follow the [bridge and rela
 
 Hold a toolbar button with a small corner triangle and slide to switch tools. Tap the last button, **⋮**, to see them all.
 
+When a Card fills the screen, swipe left, right, up or down to move to the next one. Tap the map button to see every Card, or hold it and slide to the Card you want. Zoom out to move the Board freely again.
+
 ## More ways to review
 
 <details>

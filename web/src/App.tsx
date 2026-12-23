@@ -10,7 +10,7 @@ import type { ToastStore } from "./engine/toasts";
 import type { BoardActivity } from "./engine/workspace";
 import type { Drawer, WorkspaceNav } from "./hooks/boardPanels";
 import type { TextDraft } from "./hooks/textDraft";
-import type { Gesture } from "./hooks/gestureTypes";
+import type { Gesture, StartCardSwipe } from "./hooks/gestureTypes";
 import { useBoardChrome } from "./hooks/useBoardChrome";
 import { useCameraController } from "./hooks/useCameraController";
 import type { CanvasRefs } from "./hooks/canvasGestureOptions";
@@ -67,12 +67,13 @@ export function App({
   const zoomTextRef = useRef<HTMLButtonElement>(null);
   const rigRef = useRef<RiggingBoxHandle>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const cardSwipeRef = useRef<StartCardSwipe>(null);
 
   const canvasRefs = useMemo<CanvasRefs>(
-    () => ({ rootRef, worldRef, activeInkRef, selectionOverlayRef, laserRef, rigRef }),
+    () => ({ rootRef, worldRef, activeInkRef, selectionOverlayRef, laserRef, rigRef, cardSwipeRef }),
     [],
   );
-  const hudRefs = useMemo<HudRefs>(() => ({ imageInputRef, zoomTextRef, minimapRef }), []);
+  const hudRefs = useMemo<HudRefs>(() => ({ imageInputRef, zoomTextRef, minimapRef, cardSwipeRef }), []);
 
   const { tool, setToolState, toolLocked, toolLockedRef, instantUi, setInstantUi, setToolFromPointer, setToolFromKeyboard, afterCreate, setLock } = useToolMode(toasts);
   const [spaceHeld, setSpaceHeld] = useState(false);

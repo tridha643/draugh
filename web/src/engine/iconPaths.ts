@@ -61,6 +61,7 @@ export const ICON_PATHS = {
   upload: "M10 3.8 v8.6 M6.8 7 L10 3.8 L13.2 7 M4.5 15.8 h11",
   download: "M10 3.8 v8.6 M6.8 9.2 L10 12.4 L13.2 9.2 M4.5 15.8 h11",
   send: "M3.5 9.8 L16.5 4.2 L12.2 16.5 L9.8 11.4 Z M16.5 4.2 L9.8 11.4",
+  sendUp: "M10 16 V4.5 M5 9.5 L10 4.5 L15 9.5",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
