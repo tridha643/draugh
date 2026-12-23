@@ -10,7 +10,6 @@ import "./PhoneMap";
 
 const BUTTON = ".phone-map button";
 const PANEL = ".phone-map__panel:not([data-leaving])";
-const PEEK = ".phone-map__peek:not([data-leaving])";
 let root: Root;
 let host: HTMLElement;
 let vibrate: ReturnType<typeof vi.fn>;
@@ -127,25 +126,24 @@ it("swipes the Board between Cards in all four directions while a Card fills the
   expect(centered()).toBe("b");
   await drag(".canvas", 120, 0);
   expect(centered()).toBe("a");
-  expect(host.querySelector(PEEK)).toBeNull();
 });
 
-it("shows where a swipe leads, ticks once when it will land, and goes back when the phone cancels it", async () => {
+it("keeps the bottom bar still during a swipe, ticks once when it will land, and goes back when the phone cancels it", async () => {
   await openCard("a");
   vibrate.mockClear();
   await send(".canvas", "pointerdown", 200, 300);
   await send(".canvas", "pointermove", 180, 300);
-  expect(find(PEEK).textContent).toBe("b2/3");
-  expect(find(PEEK).dataset.aimed).toBeUndefined();
+  expect(vibrate).not.toHaveBeenCalled();
   await send(".canvas", "pointermove", 100, 300);
   await send(".canvas", "pointermove", 90, 300);
-  expect(find(PEEK).dataset.aimed).toBe("true");
   expect(vibrate).toHaveBeenCalledTimes(1);
+  expect(find(".phone-map").textContent).toBe("");
+  expect(find(BUTTON).dataset.held).toBeUndefined();
   await send(".canvas", "pointercancel", 90, 300);
   expect(centered()).toBe("a");
   await send(".canvas", "pointerdown", 200, 300);
   await send(".canvas", "pointermove", 320, 300);
-  expect(find(PEEK).textContent).toBe("No Card to the left");
+  expect(find(".phone-map").textContent).toBe("");
   await send(".canvas", "pointerup", 320, 300);
   expect(centered()).toBe("a");
 });
@@ -155,7 +153,6 @@ it("hands the Board to a second finger for pinching", async () => {
   await send(".canvas", "pointerdown", 200, 300);
   await send(".canvas", "pointermove", 100, 300);
   await send(".canvas", "pointerdown", 300, 300, { pointerId: 2, isPrimary: false });
-  expect(host.querySelector(PEEK)).toBeNull();
   await send(".canvas", "pointermove", 200, 300, { pointerId: 2, isPrimary: false });
   await send(".canvas", "pointerup", 200, 300, { pointerId: 2, isPrimary: false });
   await send(".canvas", "pointerup", 100, 300);
@@ -180,18 +177,14 @@ it("still swipes after a tap selects the Card, but drags a selected shape", asyn
   await send(".canvas", "pointerup", x, y);
   await send(".canvas", "pointerdown", x + 20, y + 20);
   await send(".canvas", "pointermove", x - 100, y + 20);
-  expect(host.querySelector(PEEK)).toBeNull();
+  expect(centered()).toBe("a");
   await send(".canvas", "pointerup", x - 100, y + 20);
   expect(centered()).toBe("a");
 });
 
 it("still pans freely when no Card fills the screen", async () => {
-  const before = find(".world").style.transform;
-  await send(".canvas", "pointerdown", 200, 300);
-  await send(".canvas", "pointermove", 100, 260);
-  expect(host.querySelector(PEEK)).toBeNull();
-  await send(".canvas", "pointerup", 100, 260);
-  expect(find(".world").style.transform).not.toBe(before);
+  await drag(".canvas", -100, -40);
+  expect(find(".world").style.transform).toBe(cameraTransform(panBy({ x: 0, y: 0, z: 0.3 }, -100, -40)));
 });
 
 it("swipes from the button and does not also open the map", async () => {

@@ -75,7 +75,7 @@ interface SwipeOptions {
   readonly fit: (card: Card) => Camera;
 }
 
-export interface SwipeFrame {
+interface SwipeFrame {
   readonly camera: Camera;
   readonly direction: NavDirection;
   readonly target: Card | null;

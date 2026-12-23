@@ -13,7 +13,7 @@ import type { SelectionController } from "../hooks/useSelectionState";
 import type { Board, Card } from "../types";
 import { Presence } from "./motion";
 import { MapButton } from "./PhoneMapButton";
-import { aimUnder, MapPanel, MapPeek, type MapAim } from "./PhoneMapPanel";
+import { aimUnder, MapPanel, type MapAim } from "./PhoneMapPanel";
 import { useBoardSwipe } from "./useBoardSwipe";
 
 const HOLD_MS = 280;
@@ -47,15 +47,13 @@ interface PhoneMapProps {
 export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapProps): ReactElement {
   const { cards } = board;
   const { viewport } = cam;
-  const { peek, fit, startSwipe } = useBoardSwipe(board, cam, selection, swipeRef);
+  const { fit, startSwipe } = useBoardSwipe(board, cam, selection, swipeRef);
   const [cameFrom, setCameFrom] = useState<Camera | null>(null);
   const [aim, setAim] = useState<MapAim>(null);
   const rootRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const ignoreClicksUntil = useRef(0);
-  const lastPeek = useRef(peek);
-  if (peek) lastPeek.current = peek;
   const isOpen = cameFrom !== null;
   const hasMap = cards.length > 1;
 
@@ -156,7 +154,7 @@ export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapP
 
   return (
     <span ref={rootRef} className="dock-slot phone-map" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={(event) => release(event, true)} onPointerCancel={(event) => release(event, false)} onContextMenu={(event) => event.preventDefault()}>
-      <MapButton cards={cards} bounds={bounds} here={here} isOpen={isOpen} isHeld={isOpen || peek !== null} onTap={onTap} />
+      <MapButton cards={cards} bounds={bounds} here={here} isOpen={isOpen} onTap={onTap} />
       <Presence show={isOpen}>
         {(leaving) => (
           <div ref={panelRef} className="phone-map__panel" role="dialog" aria-label="Board map" data-leaving={leaving || undefined} style={{ width: mapW }}>
@@ -164,7 +162,6 @@ export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapP
           </div>
         )}
       </Presence>
-      <Presence show={peek !== null}>{(leaving) => <MapPeek peek={peek ?? lastPeek.current} leaving={leaving} count={count} />}</Presence>
     </span>
   );
 }
