@@ -6,6 +6,7 @@ import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
 import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 import { renderShaderCard } from "../../src/adapters/card-render/shader-card.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "../../src/adapters/card-render/trace-card.ts";
+import { bridgeJs } from "../../src/adapters/http/sandbox-bridge.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";
 
 const CDN_ALLOWLIST = [
@@ -171,8 +172,10 @@ function renderPreCard(content, kind) {
   return `<div class="desk-doc"><pre><code>${escapeHtml(text)}</code></pre></div>`;
 }
 
-function bridgeScript(cardId, mainOrigin) {
-  return `<script>(() => {
+function bridgeScript(cardId, mainOrigin, onBoard) {
+  // why: the Board's bridge takes wheel, zoom, Space and link clicks, which nothing answers on a permalink or a page opened alone.
+  const boardBridge = onBoard ? `<script>if (parent !== window) ${bridgeJs(cardId, mainOrigin)}</script>` : "";
+  return `${boardBridge}<script>(() => {
   const CARD_ID = ${JSON.stringify(cardId)};
   const PARENT = ${JSON.stringify(mainOrigin)};
   const post = (msg) => { try { window.parent.postMessage(msg, PARENT); } catch {} };
@@ -199,13 +202,13 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
   }
   const withPal = raw.replace(/<html([^>]*)>/i, `<html$1 data-palette="${pal}">`);
   const withHead = /<\/head>/i.test(withPal) ? withPal.replace(/<\/head>/i, `${injectHead}</head>`) : `${injectHead}${withPal}`;
-  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, `${bridge}</body>`) : `${withHead}${bridge}`;
+  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, () => `${bridge}</body>`) : `${withHead}${bridge}`;
 }
 
-export function renderSandboxHtml(card, palette, mainOrigin) {
+export function renderSandboxHtml(card, palette, mainOrigin, onBoard) {
   const pal = ["light", "peach", "black", "night"].includes(palette) ? palette : "night";
   const palCss = paletteCss(pal);
-  const bridge = bridgeScript(card.id, mainOrigin);
+  const bridge = bridgeScript(card.id, mainOrigin, onBoard);
   if (card.kind === "shader") {
     const shader = renderShaderCard(card.content);
     return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8"><style>${palCss}${shader.css}</style></head><body>${shader.html}${bridge}</body></html>`;

@@ -109,8 +109,9 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
   const card = ctx.store.getCard(ctx.boardId, cardId);
   if (!card) throw new StorageError(404, "not_found", `card ${cardId} not found`);
   const renderCard = resolveCardAtRevision(ctx.store, ctx.boardId, card, ctx.url.searchParams.get("rev"));
-  const palette = ctx.url.searchParams.get("palette") || ctx.store.getBoardState(ctx.boardId).palette;
-  const html = renderSandboxHtml(renderCard, palette, ctx.origin);
+  // why: only the Board's frames ask for a palette. Permalinks don't.
+  const boardPalette = ctx.url.searchParams.get("palette");
+  const html = renderSandboxHtml(renderCard, boardPalette || ctx.store.getBoardState(ctx.boardId).palette, ctx.origin, boardPalette !== null);
   return text(200, ctx.method === "HEAD" ? null : html, "text/html; charset=utf-8", {
     "content-security-policy": sandboxCsp(ctx.origin),
     "x-content-type-options": "nosniff",

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
@@ -469,6 +470,55 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("connects a Card's scrolling to the Board only inside a Board frame", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    const content = "<html><head></head><body><main>Plan</main></body></html>";
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content }) });
+
+    const open = async (path, { framed = true } = {}) => {
+      const html = await (await h.req(path)).text();
+      const listeners = { message: [], wheel: [] };
+      const posts = [];
+      const parent = { postMessage: (message, target) => posts.push({ ...message, target }) };
+      const page = {
+        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener() {} },
+        addEventListener: (type, run) => listeners[type]?.push(run),
+        setTimeout: (run) => run(),
+        Element: class {},
+        innerHeight: 300,
+        scrollY: 0,
+        scrollBy: (x, y) => (page.scrollY += x.top ?? y),
+      };
+      page.window = page;
+      page.parent = framed ? parent : page;
+      for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) runInNewContext(script, page);
+      const send = (type, event) => listeners[type].forEach((run) => run({ preventDefault() {}, cancelable: true, timeStamp: 1000, ...event }));
+      return { page, posts, listeners, send, parent, types: () => posts.map((post) => post.type) };
+    };
+
+    const board = await open("/s/plan?palette=night&rev=1");
+    assert.deepEqual(board.posts, [{ type: "desk:size", cardId: "plan", height: 900, target: origin }]);
+    const scroll = { type: "desk:scroll", dy: 40 };
+    board.send("message", { source: board.parent, origin: "https://evil.example", data: scroll });
+    board.send("message", { source: {}, origin, data: scroll });
+    assert.equal(board.page.scrollY, 0);
+    board.send("message", { source: board.parent, origin, data: scroll });
+    assert.deepEqual(board.posts.at(-1), { cardId: "plan", type: "desk:scroll-state", top: 40, max: 600, target: origin });
+    board.page.scrollY = 600;
+    board.send("wheel", { deltaX: 0, deltaY: 30, deltaMode: 0 });
+    assert.equal(board.types().at(-1), "desk:wheel");
+    board.send("message", { source: board.parent, origin, data: { type: "desk:palette", palette: "peach" } });
+    assert.equal(board.page.document.documentElement.dataset.palette, "peach");
+
+    const permalinkFrame = await open("/s/plan");
+    assert.deepEqual(permalinkFrame.types(), ["desk:size"]);
+    assert.equal(permalinkFrame.listeners.wheel.length, 0);
+    const alone = await open("/s/plan?palette=night&rev=1", { framed: false });
+    assert.equal(alone.listeners.wheel.length, 0);
   });
 
   it("rejects a save whose If-Match, If-None-Match or baseVersion no longer fits the card", async () => {
