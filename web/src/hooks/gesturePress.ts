@@ -104,17 +104,21 @@ function startToolGesture(
   }
 }
 
+function dropSelectedNotes({ selectionState }: GestureRuntime): void {
+  if (selectionState.selectedNotes.size > 0) selectionState.setSelectedNotes(NO_NOTES);
+}
+
 export function pressCanvas(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): void {
   const { diveId, tool, capturePointer, cameraRef, stopCameraMotion, localPoint } = run;
-  const { selectedNotes, setSelectedNotes } = run.selectionState;
   if (diveId) return;
-  const caughtFling = stopCameraMotion();
   const screen = localPoint(event);
+  const swipe = run.cardSwipeRef.current?.(gestureContext(run), event, screen);
+  const caughtFling = stopCameraMotion();
   if (startsPinch(run, event, screen)) return;
-  if (selectedNotes.size > 0 && !event.shiftKey) setSelectedNotes(NO_NOTES);
+  if (!event.shiftKey) dropSelectedNotes(run);
   const world = screenToWorld(cameraRef.current, screen);
-  const isPanning = pansBoard(run, event, world);
+  const isPanning = !!swipe || pansBoard(run, event, world);
   if (isPanning || tool !== "text") capturePointer(event.pointerId);
-  if (isPanning) startPan(run, event, screen, caughtFling ? undefined : world);
+  if (isPanning) startPan(run, event, screen, caughtFling ? undefined : world, swipe);
   else startToolGesture(run, event, world, screen);
 }

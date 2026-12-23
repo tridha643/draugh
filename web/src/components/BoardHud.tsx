@@ -14,6 +14,7 @@ import { BoardDrawers } from "./BoardDrawers";
 import { SendReviewButton } from "./SendReviewButton";
 import { buildActiveToolbar } from "./activeToolbar";
 import type { BoardHudProps } from "./boardHudProps";
+import { useIsPhone } from "./useIsPhone";
 
 const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
@@ -26,6 +27,7 @@ const BoardWelcome = lazy(() =>
 );
 
 const SearchBar = lazy(loadSearchBar);
+const PhoneMap = lazy(() => import("./PhoneMap").then((mod) => ({ default: mod.PhoneMap })));
 
 const ShortcutsModal = lazy(() =>
   import("./ShortcutsModal").then((mod) => ({ default: mod.ShortcutsModal })),
@@ -68,6 +70,7 @@ export function BoardHud({
   const { board, loaded, readonly: readonlyBoard, palette, status } = state;
   const { camera, viewport } = cam;
   const { popover, overlay, searchQuery, searchMatches, searchOpen } = chrome;
+  const isPhone = useIsPhone();
   const menuOpen = popover === "overflow";
   const dialog = popover === "search" || popover === "overflow" ? null : popover;
   const onAsk = useCallback(() => chrome.setPopover("ask"), [chrome.setPopover]);
@@ -170,6 +173,11 @@ export function BoardHud({
         onRedo={onRedo}
         canUndo={state.canUndo}
         canRedo={state.canRedo}
+        map={isPhone && (
+          <Suspense fallback={null}>
+            <PhoneMap board={board} ordered={orderedCards} cam={cam} selection={sel} swipeRef={refs.cardSwipeRef} />
+          </Suspense>
+        )}
       />
 
       <Suspense fallback={null}>

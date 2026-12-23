@@ -50,6 +50,7 @@ describe("first-paint module graph", () => {
         "components/BoardWelcome.tsx",
         "components/OverflowMenu.tsx",
         "components/LaserOverlay.tsx",
+        "components/PhoneMap.tsx",
         "components/PhoneTools.tsx",
         "components/ToolTray.tsx",
         "components/SelectionToolbar.tsx",

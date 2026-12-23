@@ -19,7 +19,7 @@ export function MarkNoteSendButton({
   readonly disabled: boolean;
   readonly onSend: () => void;
 }): ReactElement {
-  const sendIcon = sending === "busy" ? "spinner" : sending === "done" ? "check" : "send";
+  const sendIcon = sending === "busy" ? "spinner" : sending === "done" ? "check" : "sendUp";
   return (
     <button
       type="button"
@@ -34,7 +34,7 @@ export function MarkNoteSendButton({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={onSend}
     >
-      <MorphIcon name={sendIcon} names={["send", "spinner", "check"]} size={14} />
+      <MorphIcon name={sendIcon} names={["sendUp", "spinner", "check"]} size={14} />
     </button>
   );
 }

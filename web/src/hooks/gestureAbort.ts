@@ -60,6 +60,7 @@ export function abortGesture(run: GestureRuntime): boolean {
       if (gesture.kind === "marquee") restoreSelectionSnapshot(gesture.prev);
     },
   });
+  if (gesture.kind === "pan") gesture.swipe?.end(null);
   if (gesture.kind === "note-resize") {
     const textarea = gesture.el?.querySelector("textarea");
     if (textarea) autoGrow(textarea);

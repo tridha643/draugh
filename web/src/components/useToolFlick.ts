@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { flickedTool, type FlickSlot } from "../engine/toolFlick";
+import { tickHaptic } from "../engine/haptics";
 import { withinTapSlop } from "../hooks/gestureTouch";
 import type { Point } from "../../../src/domain/geo";
 
@@ -46,6 +47,7 @@ export function useToolFlick(slots: readonly FlickSlot[] | null, onFlick: (tool:
     current.moved ||= !withinTapSlop(current.start, at(event));
     if (!current.moved) return;
     const aimed = flickedTool(slots, current.center, at(event));
+    if (aimed && aimed !== flick?.aimed) tickHaptic();
     setFlick((shown) => (shown?.aimed === aimed ? shown : { aimed }));
   };
   const onPointerUp = (event: PointerEvent): void => {

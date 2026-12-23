@@ -1,7 +1,8 @@
-import { memo, type ReactElement, type RefObject } from "react";
+import { memo, type ReactElement, type ReactNode, type RefObject } from "react";
 import { IconButton } from "../primitives/icons";
 import { shortcutLabel } from "../hooks/shortcutLabels";
-import { TooltipBubble, useTooltipGroup } from "./Tooltip";
+import type { IconName } from "../engine/iconPaths";
+import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
 
 interface ViewControlsProps {
   readonly zoom: string;
@@ -15,23 +16,36 @@ interface ViewControlsProps {
   readonly onRedo: () => void;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  readonly map?: ReactNode;
+}
+
+interface ViewButtonProps {
+  readonly tip: TooltipGroup;
+  readonly id: string;
+  readonly icon: IconName;
+  readonly name: string;
+  readonly keys: string;
+  readonly tipKeys?: string;
+  readonly instant?: boolean;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}
+
+function ViewButton({ tip, id, name, keys, tipKeys = keys, ...button }: ViewButtonProps): ReactElement {
+  return (
+    <span className="dock-slot" data-zoom-step={id.startsWith("zoom") ? "" : undefined}>
+      <IconButton {...button} label={`${name} (${shortcutLabel(keys)})`} suppressTitle onTooltipEnter={() => tip.enter(id, name, shortcutLabel(tipKeys))} onTooltipLeave={() => tip.leave(id)} />
+      <TooltipBubble id={id} />
+    </span>
+  );
 }
 
 export const ViewControls = memo(function ViewControls(p: ViewControlsProps): ReactElement {
   const tip = useTooltipGroup();
+  const { instant } = p;
   return (
     <div className="view-controls" role="toolbar" aria-label="View">
-      <span className="dock-slot" data-zoom-step="">
-        <IconButton
-          icon="minus"
-          label={`Zoom out (${shortcutLabel("⌘−")})`}
-          suppressTitle
-          onClick={p.onZoomOut}
-          onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", shortcutLabel("⌘−"))}
-          onTooltipLeave={() => tip.leave("zoom-out")}
-        />
-        <TooltipBubble id="zoom-out" />
-      </span>
+      <ViewButton tip={tip} id="zoom-out" icon="minus" name="Zoom out" keys="⌘−" onClick={p.onZoomOut} />
       <span className="dock-slot">
         <button
           ref={p.zoomRef}
@@ -52,55 +66,12 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
         </button>
         <TooltipBubble id="zoom-reset" />
       </span>
-      <span className="dock-slot" data-zoom-step="">
-        <IconButton
-          icon="plus"
-          label={`Zoom in (${shortcutLabel("⌘=")})`}
-          suppressTitle
-          onClick={p.onZoomIn}
-          onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", shortcutLabel("⌘+"))}
-          onTooltipLeave={() => tip.leave("zoom-in")}
-        />
-        <TooltipBubble id="zoom-in" />
-      </span>
-      <span className="dock-slot">
-        <IconButton
-          icon="fit"
-          label={`Fit board (${shortcutLabel("⇧1")})`}
-          suppressTitle
-          onClick={p.onFit}
-          onTooltipEnter={() => tip.enter("fit", "Fit board", shortcutLabel("⇧1"))}
-          onTooltipLeave={() => tip.leave("fit")}
-        />
-        <TooltipBubble id="fit" />
-      </span>
+      <ViewButton tip={tip} id="zoom-in" icon="plus" name="Zoom in" keys="⌘=" tipKeys="⌘+" onClick={p.onZoomIn} />
+      {!p.map && <ViewButton tip={tip} id="fit" icon="fit" name="Fit board" keys="⇧1" onClick={p.onFit} />}
       <span className="dock-rule" aria-hidden="true" />
-      <span className="dock-slot">
-        <IconButton
-          icon="undo"
-          label={`Undo (${shortcutLabel("⌘Z")})`}
-          instant={p.instant}
-          suppressTitle
-          onClick={p.onUndo}
-          disabled={!p.canUndo}
-          onTooltipEnter={() => tip.enter("undo", "Undo", shortcutLabel("⌘Z"))}
-          onTooltipLeave={() => tip.leave("undo")}
-        />
-        <TooltipBubble id="undo" />
-      </span>
-      <span className="dock-slot">
-        <IconButton
-          icon="redo"
-          label={`Redo (${shortcutLabel("⌘⇧Z")})`}
-          instant={p.instant}
-          suppressTitle
-          onClick={p.onRedo}
-          disabled={!p.canRedo}
-          onTooltipEnter={() => tip.enter("redo", "Redo", shortcutLabel("⌘⇧Z"))}
-          onTooltipLeave={() => tip.leave("redo")}
-        />
-        <TooltipBubble id="redo" />
-      </span>
+      <ViewButton tip={tip} id="undo" icon="undo" name="Undo" keys="⌘Z" instant={instant} disabled={!p.canUndo} onClick={p.onUndo} />
+      <ViewButton tip={tip} id="redo" icon="redo" name="Redo" keys="⌘⇧Z" instant={instant} disabled={!p.canRedo} onClick={p.onRedo} />
+      {p.map}
     </div>
   );
 });

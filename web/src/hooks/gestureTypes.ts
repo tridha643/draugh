@@ -57,6 +57,13 @@ export interface TouchPress {
   readonly world: Point;
 }
 
+export interface CardSwipe {
+  readonly move: (at: Point, time: number) => void;
+  readonly end: (liftedAt: number | null) => void;
+}
+
+export type StartCardSwipe = (context: GestureContext, event: ReactPointerEvent, at: Point) => CardSwipe | null;
+
 export type Gesture =
   | {
       kind: "pan";
@@ -66,6 +73,7 @@ export type Gesture =
       velocity: PanVelocity;
       at: number;
       tapUntilMoved?: TouchPress;
+      swipe?: CardSwipe | null;
     }
   | { kind: "pinch"; start: Camera; ids: readonly [number, number]; from: readonly [Point, Point] }
   | {
