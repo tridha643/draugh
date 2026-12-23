@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
+import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
 
@@ -468,6 +470,78 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(snapAfterFork.edges.length, 1);
     } finally {
       h.sqlStorage.close();
+    }
+  });
+
+  it("inserts the scroll bridge before a closing body or appends it when the end tag is omitted", () => {
+    const render = (end) => renderSandboxHtml(
+      { id: "plan", kind: "html", content: `<html><body>Plan${end}` }, "night", "https://draugh.example.workers.dev",
+    );
+    const open = render("");
+    assert.ok(open.includes("desk:scroll-state"));
+    assert.equal(render("</body></html>"), `${open}</body></html>`);
+  });
+
+  it("connects a Card's scrolling and input to the Board only inside an app frame", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    const content = "<html><head></head><body><main>Plan</main></body></html>";
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content }) });
+
+    const open = async (path, { framed = true, name = "" } = {}) => {
+      const html = await (await h.req(path)).text();
+      const listeners = { message: [], wheel: [], keydown: [], click: [] };
+      const posts = [];
+      const parent = { postMessage: (message, target) => posts.push({ ...message, target }) };
+      const addEventListener = (type, run) => listeners[type]?.push(run);
+      const page = {
+        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener },
+        addEventListener,
+        name,
+        setTimeout: (run) => run(),
+        Element: class {},
+        innerHeight: 300,
+        scrollY: 0,
+        scrollBy: (x, y) => (page.scrollY += x.top ?? y),
+      };
+      page.window = page;
+      page.parent = framed ? parent : page;
+      for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) runInNewContext(script, page);
+      const send = (type, event) => {
+        let prevented = false;
+        for (const run of listeners[type]) run({ preventDefault: () => (prevented = true), cancelable: true, timeStamp: 1000, ...event });
+        return prevented;
+      };
+      return { page, posts, listeners, send, parent, types: () => posts.map((post) => post.type) };
+    };
+
+    const board = await open("/s/plan?palette=night&rev=1");
+    assert.deepEqual(board.posts, [{ type: "desk:size", cardId: "plan", height: 900, target: origin }]);
+    const scroll = { type: "desk:scroll", dy: 40 };
+    board.send("message", { source: board.parent, origin: "https://evil.example", data: scroll });
+    board.send("message", { source: {}, origin, data: scroll });
+    assert.equal(board.page.scrollY, 0);
+    board.send("message", { source: board.parent, origin, data: scroll });
+    assert.deepEqual(board.posts.at(-1), { cardId: "plan", type: "desk:scroll-state", top: 40, max: 600, target: origin });
+    board.page.scrollY = 600;
+    const wheel = { deltaX: 0, deltaY: 30, deltaMode: 0 };
+    const space = { key: " ", code: "Space" };
+    const posted = board.posts.length;
+    assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [false, false]);
+    assert.equal(board.posts.length, posted);
+    board.send("message", { source: board.parent, origin, data: { type: "desk:board-input", on: true } });
+    assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [true, true]);
+    assert.deepEqual(board.types().slice(posted), ["desk:wheel", "desk:key"]);
+    board.send("message", { source: board.parent, origin, data: { type: "desk:palette", palette: "peach" } });
+    assert.equal(board.page.document.documentElement.dataset.palette, "peach");
+
+    const [, src, name] = /<iframe src="([^"]+)".* name="([^"]+)"/.exec(await (await h.req("/p/plan")).text());
+    const permalinkFrame = await open(new URL(src.replaceAll("&amp;", "&")).pathname, { name });
+    const alone = await open("/s/plan?palette=night&rev=1", { framed: false });
+    assert.deepEqual(permalinkFrame.types(), ["desk:size"]);
+    for (const { listeners } of [permalinkFrame, alone]) {
+      assert.deepEqual([listeners.wheel, listeners.keydown, listeners.click], [[], [], []]);
     }
   });
 

@@ -493,6 +493,7 @@ const runBridge = (
     String,
     Boolean,
   });
+  onMessage({ source: parent, data: { type: "desk:board-input", on: true }, origin: MAIN_ORIGIN });
   return {
     messages,
     targetOrigins,
@@ -1099,6 +1100,29 @@ describe("adapters/http/sandbox bridge", () => {
         { cardId: "hero", type: "desk:gesture", phase: "start", scale: 1, clientX: 5, clientY: 6 },
         { cardId: "hero", type: "desk:gesture", phase: "change", scale: 1.6, clientX: 5, clientY: 6 },
         { cardId: "hero", type: "desk:gesture", phase: "end", scale: 1.8, clientX: 5, clientY: 6 },
+      ]);
+    });
+
+    it("leaves wheel, pinch and keys to the page while no Board takes them, but still scrolls and reports Escape", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      bridge.message(bridge.parent, { type: "desk:board-input", on: false });
+      bridge.window["scrollY"] = 240;
+      const before = bridge.messages.length;
+      const preventDefault = vi.fn();
+      expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
+      expect(wheel({ deltaY: 30, timeStamp: 2000, ctrlKey: true })).toBe(false);
+      for (const phase of ["start", "change", "end"]) windowListener(`gesture${phase}`)({ scale: 1, preventDefault });
+      bridge.fire("keydown", { key: " ", code: "Space", preventDefault });
+      bridge.fire("keyup", { key: " ", code: "Space", preventDefault });
+      bridge.fire("keydown", { key: "=", code: "Equal", metaKey: true, preventDefault });
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(bridge.messages).toHaveLength(before);
+      bridge.message(bridge.parent, { type: "desk:scroll", dy: -40 });
+      bridge.fire("keydown", { key: "Escape", code: "Escape", preventDefault });
+      expect(bridge.messages.slice(before)).toEqual([
+        { cardId: "hero", type: "desk:scroll-state", top: 200, max: 240 },
+        { cardId: "hero", type: "desk:escape" },
       ]);
     });
 

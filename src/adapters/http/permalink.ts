@@ -59,7 +59,7 @@ ${previewHead(input)}
 <body>
 <main>
 <header>${title}</header>
-<iframe src="${src}" title="${title}" sandbox="allow-scripts" loading="eager"></iframe>
+<iframe src="${src}" title="${title}" sandbox="allow-scripts" loading="eager" name="permalink"></iframe>
 </main>
 </body>
 </html>

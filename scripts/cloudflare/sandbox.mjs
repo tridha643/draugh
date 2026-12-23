@@ -6,6 +6,7 @@ import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
 import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 import { renderShaderCard } from "../../src/adapters/card-render/shader-card.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "../../src/adapters/card-render/trace-card.ts";
+import { bridgeJs } from "../../src/adapters/http/sandbox-bridge.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";
 
 const CDN_ALLOWLIST = [
@@ -172,7 +173,8 @@ function renderPreCard(content, kind) {
 }
 
 function bridgeScript(cardId, mainOrigin) {
-  return `<script>(() => {
+  // why: the shared bridge sends link clicks to its parent, which nothing answers on a permalink or a page opened alone.
+  return `<script>if (parent !== window && window.name !== "permalink") ${bridgeJs(cardId, mainOrigin)}</script><script>(() => {
   const CARD_ID = ${JSON.stringify(cardId)};
   const PARENT = ${JSON.stringify(mainOrigin)};
   const post = (msg) => { try { window.parent.postMessage(msg, PARENT); } catch {} };
@@ -199,7 +201,7 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
   }
   const withPal = raw.replace(/<html([^>]*)>/i, `<html$1 data-palette="${pal}">`);
   const withHead = /<\/head>/i.test(withPal) ? withPal.replace(/<\/head>/i, `${injectHead}</head>`) : `${injectHead}${withPal}`;
-  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, `${bridge}</body>`) : `${withHead}${bridge}`;
+  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, () => `${bridge}</body>`) : `${withHead}${bridge}`;
 }
 
 export function renderSandboxHtml(card, palette, mainOrigin) {

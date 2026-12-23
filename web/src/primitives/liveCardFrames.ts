@@ -106,6 +106,10 @@ export function holdStill(frame: HTMLIFrameElement, on: boolean): void {
   frame.contentWindow?.postMessage({ type: "desk:still", on }, "*");
 }
 
+export function giveInputToBoard(frame: HTMLIFrameElement, on: boolean): void {
+  frame.contentWindow?.postMessage({ type: "desk:board-input", on }, "*");
+}
+
 export function canBorrowLiveFrame(cardId: string): boolean {
   const frame = liveFrames.get(cardId);
   return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
@@ -118,9 +122,11 @@ export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void)
   const pointer = frame.style.pointerEvents;
   moveNodePreserving(host, frame, null);
   frame.style.pointerEvents = "auto";
+  giveInputToBoard(frame, false);
   if (isSafari()) holdStill(frame, false);
   return () => {
     frame.style.pointerEvents = pointer;
+    giveInputToBoard(frame, true);
     if (isSafari()) holdStill(frame, true);
     if (home.isConnected && frame.isConnected) moveNodePreserving(home, frame, home.firstChild);
   };
