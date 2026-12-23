@@ -63,26 +63,21 @@ export const upsertMarkRow = async (tx: Sql, key: string, mark: MarkRecord) => {
       data = excluded.data`;
 };
 
-export const filterUnsentMarkIds = async (
-  tx: Sql,
-  key: string,
-  picked: ReadonlyArray<MarkId>,
-): Promise<ReadonlyArray<MarkId>> => {
-  if (picked.length === 0) return [];
-  const rows = await tx<{ id: string }[]>`
-    select id from draugh_marks
-    where board=${key} and id = any(${tx.array([...picked])}::text[])
-      and submitted_at is not null and submitted_at <> ''`;
-  const sent = new Set(rows.map((r) => r.id));
-  return picked.filter((id) => !sent.has(id));
+export const readPickedMarks = async (tx: Sql, key: string, ids: ReadonlyArray<MarkId>) => {
+  if (ids.length === 0) return [];
+  const rows = await tx<{ data: string }[]>`
+    select data from draugh_marks where board=${key} and id = any(${tx.array([...ids])}::text[])`;
+  return rows.map((row) => decodeMarkRecord(row.data));
 };
 
-export const stampSubmittedMarks = async (tx: Sql, key: string, ids: ReadonlyArray<MarkId>, submittedAt: string) => {
-  if (ids.length === 0) return;
-  const rows = await tx<{ id: string; data: string }[]>`
-    select id, data from draugh_marks where board=${key} and id = any(${tx.array([...ids])}::text[])`;
-  for (const row of rows) {
-    const updated: MarkRecord = { ...decodeMarkRecord(row.data), submittedAt };
+export const stampSubmittedMarks = async (
+  tx: Sql,
+  key: string,
+  marks: ReadonlyArray<MarkRecord>,
+  submittedAt: string,
+) => {
+  for (const mark of marks) {
+    const updated = { ...mark, submittedAt };
     await tx`
       update draugh_marks set submitted_at=${submittedAt}, data=${JSON.stringify(updated)}
       where board=${key} and id=${updated.id}`;
