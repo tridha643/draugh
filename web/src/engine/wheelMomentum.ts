@@ -16,7 +16,8 @@ export interface WheelMomentum {
 interface Scroll {
   readonly at: number;
   readonly size: number;
-  readonly speed: number;
+  readonly batchSize: number;
+  readonly batchMs: number;
   readonly smallest: number;
   readonly heading: WheelTick;
   readonly metaKey: boolean;
@@ -42,11 +43,23 @@ const isFromTrackpad = (scroll: Scroll, tick: WheelTick): boolean => scroll.isTr
 
 const isSameWay = (a: WheelTick, b: WheelTick): boolean => a.deltaX * b.deltaX + a.deltaY * b.deltaY > 0;
 
+// why: WebKit can report events from one batch on opposite sides of a millisecond boundary.
+const sameBatch = (scroll: Scroll, at: number): boolean => at - scroll.at <= 1;
+
+function readBatch(last: Scroll | null, tick: WheelTick, at: number) {
+  const size = sizeOf(tick);
+  if (last && sameBatch(last, at) && isSameWay(last.heading, tick)) {
+    return { at: last.at, size, batchSize: last.batchSize + size, batchMs: last.batchMs };
+  }
+  return { at, size, batchSize: size, batchMs: last ? Math.max(SHORTEST_TICK_MS, at - last.at) : Infinity };
+}
+
 // why: a busy page gets several ticks added into one, so a larger tick can still be slower. Rounding can also turn 1 px into 2.
 function isSlowing(scroll: Scroll, tick: WheelTick, at: number): boolean {
   const wait = at - scroll.at;
+  if (sameBatch(scroll, at)) return true;
   const hadFadedOut = wait >= SWIPE_GAP_MS && scroll.size <= FADING_STEP_PX;
-  const merged = hadFadedOut ? 0 : scroll.speed * wait;
+  const merged = hadFadedOut ? 0 : (scroll.batchSize / scroll.batchMs) * wait;
   return sizeOf(tick) <= Math.max(scroll.size, merged, scroll.smallest + 1);
 }
 
@@ -62,13 +75,11 @@ export function createWheelMomentum(): WheelMomentum {
   let rest: "ignored" | "keepsPanning" | null = null;
 
   const follow = (tick: WheelTick, at: number, running: Scroll | null): Scroll => {
-    const size = sizeOf(tick);
+    const batch = readBatch(running, tick, at);
     const held = rest ? running : null;
     return {
-      at,
-      size,
-      speed: size / Math.max(SHORTEST_TICK_MS, running ? at - running.at : Infinity),
-      smallest: Math.min(held?.smallest ?? size, size),
+      ...batch,
+      smallest: Math.min(held?.smallest ?? batch.size, batch.size),
       heading: held?.heading ?? tick,
       metaKey: tick.metaKey,
       deltaMode: tick.deltaMode,
