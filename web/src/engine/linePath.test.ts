@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import rough from "roughjs";
+import { RoughGenerator } from "roughjs/bin/generator.js";
 import { ARROWHEADS } from "../../../src/domain/geo";
 import { TOOL_KEYS } from "./dockTools";
 import { tryDoubleTapRigHandle } from "../hooks/rigDoubleTap";
@@ -142,11 +142,11 @@ it("keeps legacy wash, semi and opaque fills distinct even without an outline", 
 });
 
 it("bounds hatch work before rough scans rows or samples a giant ellipse", () => {
-  const prototype = Object.getPrototypeOf(rough.generator());
+  const methods = ["rectangle", "polygon", "ellipse", "path"] as const;
   const box = { ...base, kind: "rect", fillStyle: "pattern", x2: 80, y2: 60 } as const;
   expect(paths(box)[0]).toContain('opacity="0.38"');
-  const calls = ["rectangle", "polygon", "ellipse", "path"].map((method) =>
-    vi.spyOn(prototype, method).mockImplementation(() => { throw Error("Unbounded rough call"); }),
+  const calls = methods.map((method) =>
+    vi.spyOn(RoughGenerator.prototype, method).mockImplementation(() => { throw Error("Unbounded rough call"); }),
   );
   try {
     for (const kind of ["rect", "diamond", "ellipse", "triangle"] as const) {
