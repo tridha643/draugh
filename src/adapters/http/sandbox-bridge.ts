@@ -357,13 +357,14 @@ export const BRIDGE_TEMPLATE = `(() => {
     const max = horizontal ? root.scrollWidth - (window.innerWidth || 0) : root.scrollHeight - (window.innerHeight || 0);
     return delta < 0 ? pos > 0 : pos < max - 1;
   };
-  let wheelOwner = "", wheelAt = -Infinity;
+  let wheelOwner = "", wheelAt = -Infinity, scrollRest = 0;
   addEventListener("wheel", (event) => {
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom) {
-      const fresh = event.timeStamp - wheelAt <= ${WHEEL_LOCK_MS};
+      // Safari and Chrome send the rest of a gesture as uncancelable once the card scrolls, so the board must not move on those too.
+      const held = !event.cancelable || event.timeStamp - wheelAt <= ${WHEEL_LOCK_MS};
       wheelAt = event.timeStamp;
-      wheelOwner = fresh ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
+      wheelOwner = held ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
       if (wheelOwner === "card") return;
     }
     event.preventDefault();
@@ -406,7 +407,11 @@ export const BRIDGE_TEMPLATE = `(() => {
     if (data.type === "desk:still") setStill(Boolean(data.on));
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
-      if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
+      // Safari drops the fraction of a pixel, so a slow scroll would stand still. Carry it into the next step.
+      const top = scrollRest + data.dy, wanted = window.scrollY + top;
+      window.scrollBy({ top, behavior: "instant" });
+      const missed = wanted - window.scrollY;
+      scrollRest = Math.abs(missed) < 1 ? missed : 0;
       reportScroll();
     }
     if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && typeof data.x === "number" && typeof data.y === "number") {

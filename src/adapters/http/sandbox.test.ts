@@ -412,7 +412,7 @@ const runBridge = (
     scrollY: 0,
     dispatchEvent: vi.fn(),
     innerHeight: 60,
-    scrollBy: (_x: number, dy: number) => {
+    scrollBy: ({ top: dy }: { top: number }) => {
       const max = Math.max(0, height - Number(window["innerHeight"]));
       window["scrollY"] = Math.max(0, Math.min(max, Number(window["scrollY"]) + dy));
     },
@@ -885,6 +885,7 @@ describe("adapters/http/sandbox bridge", () => {
         clientX: 12,
         clientY: 34,
         timeStamp: 0,
+        cancelable: true,
         ...event,
         preventDefault: () => (prevented = true),
       });
@@ -946,6 +947,19 @@ describe("adapters/http/sandbox bridge", () => {
       bridge.window["scrollY"] = 0;
       expect(wheel({ deltaY: -30, timeStamp: 1003 + 5 * WHEEL_LOCK_MS })).toBe(true);
       expect(wheel({ deltaY: 0, timeStamp: 1004 + 6 * WHEEL_LOCK_MS })).toBe(false);
+    });
+
+    it("keeps a card's gesture off the board after a pause, until a new gesture starts", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 30, timeStamp: 2000, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: -30, timeStamp: 2010, cancelable: false })).toBe(false);
+      expect(wheelPosts(bridge)).toEqual([]);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 30, timeStamp: 3000 })).toBe(true);
+      expect(wheelPosts(bridge)).toHaveLength(1);
     });
 
     it("hands a horizontal swipe to the board unless the card overflows sideways", () => {
@@ -1071,6 +1085,23 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.message(bridge.parent, { type: "desk:scroll", dy: 80 });
     expect(bridge.window["scrollY"]).toBe(80);
     expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:scroll-state", top: 80, max: 240 }]);
+  });
+
+  it("keeps slow scroll steps that Safari cuts to whole pixels", () => {
+    const bridge = runBridge(cid("hero"));
+    bridge.resize(300);
+    bridge.window["scrollY"] = 100;
+    bridge.window["scrollBy"] = ({ top }: { top: number }) => {
+      bridge.window["scrollY"] = Math.max(0, Math.min(240, Math.trunc(Number(bridge.window["scrollY"]) + top)));
+    };
+    const scroll = (dy: number, steps: number) => {
+      for (let i = 0; i < steps; i++) bridge.message(bridge.parent, { type: "desk:scroll", dy });
+      return bridge.window["scrollY"];
+    };
+    expect(scroll(0.75, 8)).toBe(106);
+    expect(scroll(-0.75, 8)).toBe(100);
+    expect(scroll(500, 1)).toBe(240);
+    expect(scroll(-1, 1)).toBe(239);
   });
 
   it("posts desk:height with the card id on start and on real growth", () => {

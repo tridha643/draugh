@@ -20,7 +20,7 @@ import {
   noteWritingCamera,
 } from "./camera";
 import { cameraKey, parseSavedCamera } from "./savedCamera";
-import { hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
+import { BOARD_WHEEL, hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
 import {
   MIN_FLING_PX_PER_S,
   PAN_SPEED_KEPT_PER_MS,
@@ -166,13 +166,13 @@ describe("resolveWheelTarget", () => {
   const idle = { target: null, at: 0 } as const;
 
   it("pans the canvas over a selected card that cannot scroll (short card, image)", () => {
-    expect(resolveWheelTarget(idle, 1000, { cardId: "img", scrollable: false, vertical: true }).target).toBe("canvas");
+    expect(resolveWheelTarget(idle, 1000, { cardId: "img", scrollable: false, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("pans the canvas on a horizontal two-finger swipe over a vertically scrollable card", () => {
     const swipe = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: false });
-    expect(swipe.target).toBe("canvas");
-    expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+    expect(swipe.target).toBe(BOARD_WHEEL);
+    expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("scrolls a card only while it has room in the wheel direction, then lets a fresh gesture pan", () => {
@@ -181,20 +181,20 @@ describe("resolveWheelTarget", () => {
     const edge = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS, { cardId: "c1", scrollable: false, vertical: false });
     expect(edge.target).toBe("c1");
     const fresh = resolveWheelTarget(edge.next, edge.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", scrollable: false, vertical: true });
-    expect(fresh.target).toBe("canvas");
-    expect(fresh.next).toEqual({ target: "canvas", at: edge.next.at + WHEEL_LOCK_MS + 1 });
+    expect(fresh.target).toBe(BOARD_WHEEL);
+    expect(fresh.next).toEqual({ target: BOARD_WHEEL, at: edge.next.at + WHEEL_LOCK_MS + 1 });
   });
 
   it("keeps a canvas pan on the canvas when the cursor sweeps over a scrollable card", () => {
     const pan = resolveWheelTarget(idle, 1000, { cardId: null, scrollable: false, vertical: true });
-    expect(pan.target).toBe("canvas");
-    expect(resolveWheelTarget(pan.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+    expect(pan.target).toBe(BOARD_WHEEL);
+    expect(resolveWheelTarget(pan.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("drops a card lock when the pointer moves onto another surface", () => {
     const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
     expect(resolveWheelTarget(start.next, 1050, { cardId: "c2", scrollable: true, vertical: true }).target).toBe("c2");
-    expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe("canvas");
+    expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 });
 

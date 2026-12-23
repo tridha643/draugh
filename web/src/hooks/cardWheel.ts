@@ -1,5 +1,5 @@
 import type { Camera } from "../engine/camera";
-import { hasScrollRoom, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
+import { BOARD_WHEEL, hasScrollRoom, heldWheelTarget, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
 import { LOD_ZOOM } from "../primitives/ArtifactCard";
 import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
 import type { RootRect } from "./rootRect";
@@ -24,16 +24,22 @@ function wheelDeltaPx(deltaY: number, deltaMode: number, viewportHeight: number)
   return deltaY;
 }
 
-function scrollReader(reader: HTMLElement, deltaWorld: number): void {
+// why: Safari keeps only whole pixels in `scrollTop`, so a slow scroll would stand still without the part it dropped.
+function scrollReader(reader: HTMLElement, deltaWorld: number): number {
   const maxScroll = reader.scrollHeight - reader.clientHeight;
-  reader.scrollTop = Math.max(0, Math.min(maxScroll, reader.scrollTop + deltaWorld));
+  const wanted = Math.max(0, Math.min(maxScroll, reader.scrollTop + deltaWorld));
+  reader.scrollTop = wanted;
+  return wanted - reader.scrollTop;
 }
 
-const cardUnderWheel = (event: WheelEvent): HTMLElement | null =>
-  event.target instanceof Element ? event.target.closest<HTMLElement>(".card[data-card-id]") : null;
+const closestToWheel = (event: WheelEvent, selector: string): HTMLElement | null =>
+  event.target instanceof Element ? event.target.closest<HTMLElement>(selector) : null;
 
-const readerIn = (cardEl: HTMLElement | null): HTMLElement | null =>
-  cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
+function readerUnderWheel(event: WheelEvent, cardEl: HTMLElement | null): HTMLElement | null {
+  const detail = closestToWheel(event, ".trace-step__detail");
+  if (hasRoomAhead(detail, null, event.deltaY)) return detail;
+  return cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
+}
 
 // why: cards cover most of a Board, so only a card you picked may take the wheel from panning.
 const isPicked = (cardEl: HTMLElement | null): boolean => cardEl?.matches("[data-selected], [data-engaged]") ?? false;
@@ -43,22 +49,29 @@ export function createCardWheel(
   rootRectRef: React.RefObject<RootRect>,
 ): (event: WheelEvent) => boolean {
   let wheelLock: WheelLockState = { target: null, at: 0 };
+  let reader: HTMLElement | null = null;
+  let unscrolled = 0;
+
+  const scrollTarget = (cardId: string, deltaWorld: number): void => {
+    if (reader) unscrolled = scrollReader(reader, unscrolled + deltaWorld);
+    else scrollCard(cardId, deltaWorld);
+  };
 
   return (event) => {
     const zoom = cameraRef.current.z;
     if (event.ctrlKey || event.metaKey || zoom < LOD_ZOOM) return false;
-    const cardEl = cardUnderWheel(event);
+    const cardEl = closestToWheel(event, ".card[data-card-id]");
     const cardId = cardEl?.dataset.cardId ?? null;
-    const reader = readerIn(cardEl);
+    if (cardId === null || heldWheelTarget(wheelLock, event.timeStamp) !== cardId) {
+      reader = readerUnderWheel(event, cardEl);
+      unscrolled = 0;
+    }
     const scrollable = isPicked(cardEl) && hasRoomAhead(reader, cardId, event.deltaY);
     const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
     const decision = resolveWheelTarget(wheelLock, event.timeStamp, { cardId, scrollable, vertical });
     wheelLock = decision.next;
-    if (decision.target === "canvas") return false;
-    if (event.deltaY === 0) return true;
-    const deltaWorld = wheelDeltaPx(event.deltaY, event.deltaMode, rootRectRef.current.height) / zoom;
-    if (reader) scrollReader(reader, deltaWorld);
-    else scrollCard(decision.target, deltaWorld);
+    if (decision.target === BOARD_WHEEL) return false;
+    scrollTarget(decision.target, wheelDeltaPx(event.deltaY, event.deltaMode, rootRectRef.current.height) / zoom);
     return true;
   };
 }
