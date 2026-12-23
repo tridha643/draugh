@@ -7,6 +7,8 @@ import { resetEngine, setEngine } from "../host";
 import { savedCanvas } from "../testCanvas";
 import type { Board, Card, InkShape, Mark } from "../types";
 import { useBoardState } from "./useBoardState";
+import type { CardInsertionOptions } from "./cardInsertionOptions";
+import { useXPostCards } from "./useXPostCards";
 
 type BoardState = ReturnType<typeof useBoardState>;
 
@@ -243,19 +245,91 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   expect(now().present().cards[0]?.frame.x).toBe(900);
 });
 
-it("keeps the placeholder of a post being fetched through a Board refresh", async () => {
+const post: Card = {
+  id: "x-pending-plan", title: "x.com/a", kind: "x-post", rev: 0, order: 0,
+  frame: { x: 600, y: 0, w: 400, h: 300, heightMode: "auto" },
+  x: { url: "https://x.com/a/status/1", author: { name: "a", handle: "a" }, text: "", mediaUrls: [], pending: true },
+};
+
+const placeholder: Card = { ...post, id: "fetching", transient: true };
+
+it.each(["offline", "online", "same ID"])("places a post after saved Cards and only cleans up its own placeholder (%s)", async (mode) => {
+  const cards: Card[] = [{ ...post, frame: { ...post.frame, x: 0 } }, placeholder];
+  const deleteCards = vi.fn();
+  const setSelection = vi.fn();
+  const add = (card: Card) => cards.push(card);
+  const options = {
+    stateRef: { current: {
+      present: () => ({ cards }), addTransientCard: add, deleteCards,
+      refresh: () => {
+        if (mode === "same ID") cards[2] = { ...post, id: cards[2]!.id };
+      },
+    } },
+    client: { online: mode !== "offline", ingestX: async () => ["saved"] },
+    cameraController: { revealFrame: vi.fn() },
+    selectionState: { setSelection },
+  } as unknown as CardInsertionOptions;
+  let ingest!: (url: string) => void;
+  function Editor() {
+    ingest = useXPostCards(options, add);
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  flushSync(() => root?.render(createElement(Editor)));
+  ingest("https://x.com/a/status/12345");
+  expect(cards[2]).toMatchObject({ transient: true, frame: { x: 432 }, x: { pending: mode !== "offline" } });
+  if (mode !== "offline") await vi.waitFor(() => expect(setSelection).toHaveBeenCalled());
+  if (mode === "online") expect(deleteCards).toHaveBeenCalledWith(new Set([cards[2]!.id]));
+  else expect(deleteCards).not.toHaveBeenCalled();
+});
+
+it("keeps only a transient post being fetched through a Board refresh", async () => {
   liveServer("a");
   const { now } = await mountBoard();
-  const x = { url: "https://x.com/a/status/1", author: { name: "a", handle: "a" }, text: "", mediaUrls: [] };
-  const post = (id: string, pending: boolean): Card => ({ id, title: "x.com/a", kind: "x-post", rev: 0, order: 0, frame: { x: 600, y: 0, w: 400, h: 300 }, x: { ...x, pending } });
-  flushSync(() => now().addTransientCard(post("x-pending-fetching", true)));
-  flushSync(() => now().addTransientCard(post("x-pending-offline", false)));
-  flushSync(() => now().addTransientCard(post("x-1", true)));
+  flushSync(() => now().addTransientCard(placeholder));
+  flushSync(() => now().addTransientCard({ ...placeholder, id: "offline", x: { ...placeholder.x!, pending: false } }));
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [...now().present().cards, post] }));
   await now().refresh();
-  expect(now().present().cards.map((c) => c.id)).toEqual(["a", "x-pending-fetching"]);
-  flushSync(() => now().deleteCards(new Set(["x-pending-fetching"])));
+  expect(now().present().cards.map((c) => c.id)).toEqual(["a", "fetching"]);
+  flushSync(() => now().deleteCards(new Set(["fetching"])));
   await now().refresh();
   expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+});
+
+it.each(["immediate", "deferred"])("%s deletion of a mixed selection only deletes the saved Card on the server", async (mode) => {
+  const id = "x-pending-plan";
+  const deletes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") deletes.push(url);
+    return Response.json({ cards: deletes.includes(`/v1/cards/${id}`) ? [] : [{ id }], seq: 1 });
+  });
+  const { now } = await mountBoard();
+  flushSync(() => now().addTransientCard(placeholder));
+  const ids = new Set([id, placeholder.id]);
+  if (mode === "immediate") flushSync(() => now().deleteCards(ids));
+  else {
+    flushSync(() => now().deleteCardsLater(now().present(), ids));
+    expect(deletes).toEqual([]);
+    flushSync(() => now().flushCardDeletes());
+  }
+  await now().refresh();
+  expect(deletes).toEqual(["/v1/cards/x-pending-plan"]);
+  expect(now().present().cards).toEqual([]);
+});
+
+it("saves moves and auto-fit for x-pending-plan but skips the placeholder", async () => {
+  const server = fakeServer();
+  const { now } = await mountBoard();
+  const saved: Card = { id: "x-pending-plan", title: "Plan", kind: "html", rev: 1, order: 0, frame: { ...placeholder.frame, x: 0 } };
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [saved, placeholder] }));
+  const moved = now().present().cards.map((c) => ({ ...c, frame: { ...c.frame, y: 10 } }));
+  flushSync(() => now().commitBoard({ ...now().present(), cards: moved }));
+  await now().client.cardWritesSettled();
+  for (const card of moved) flushSync(() => now().applyAutoFitHeight(card.id, 500));
+  window.dispatchEvent(new Event("pagehide"));
+  expect(server.routes()).toEqual(["PATCH /v1/cards/x-pending-plan/frame", "PATCH /v1/cards/x-pending-plan/frame"]);
+  expect(server.sent.at(-1)?.body).toEqual({ h: 500, reason: "autofit" });
+  await now().client.cardWritesSettled();
 });
 
 describe("undoing a card delete after someone else changed the card", () => {
@@ -470,6 +544,7 @@ it("lets a constrained auto card grow when the card below moves away and restore
   expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
   window.dispatchEvent(new Event("pagehide"));
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
+  await now().client.cardWritesSettled();
 });
 
 it("sends a move that waits for an earlier one when the page closes", async () => {
@@ -480,6 +555,7 @@ it("sends a move that waits for an earlier one when the page closes", async () =
   expect(server.routes()).toEqual(["PATCH /v1/cards/a/frame"]);
   window.dispatchEvent(new Event("pagehide"));
   expect(server.sent.at(-1)?.body).toMatchObject({ x: 20 });
+  await now().client.cardWritesSettled();
 });
 
 it("keeps space for a deleted neighbor until its undo window closes", async () => {

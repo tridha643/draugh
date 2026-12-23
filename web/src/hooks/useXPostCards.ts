@@ -17,37 +17,36 @@ export function useXPostCards(
     (url: string) => {
       const boardState = stateRef.current;
       const parts = xUrlParts(url);
-      const existingCards = boardState
-        .present()
-        .cards.filter((card) => !card.id.startsWith("x-pending-"));
+      const existingCards = boardState.present().cards.filter((card) => !card.transient);
       const rightmostX =
         existingCards.length === 0
           ? null
           : Math.max(...existingCards.map((card) => card.frame.x + card.frame.w));
-      const frame =
-        rightmostX === null
-          ? { x: 60, y: 60, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h }
-          : { x: rightmostX + SERVER_X_CARD_SLOT.gap, y: 40, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h };
+      const { w, h, gap } = SERVER_X_CARD_SLOT;
+      const frame = rightmostX === null ? { x: 60, y: 60, w, h } : { x: rightmostX + gap, y: 40, w, h };
       const pendingId = newId("x-pending");
       const handle = parts?.handle ?? "x";
       const placeholder: Card = {
         id: pendingId,
+        transient: true,
         kind: "x-post",
         title: `x.com/${handle}`,
         rev: 0,
         order: 0,
         frame,
-        x: { url, author: { name: handle, handle }, text: "", mediaUrls: [], pending: true },
+        x: { url, author: { name: handle, handle }, text: "", mediaUrls: [], pending: client.online },
       };
       revealFrame(frame);
       if (!client.online) {
-        addLocalCard({ ...placeholder, x: { ...placeholder.x!, pending: false } });
+        addLocalCard(placeholder);
         return;
       }
       boardState.addTransientCard(placeholder);
       void client.ingestX(url).then(async (ids) => {
         if (ids) await boardState.refresh();
-        boardState.deleteCards(new Set([pendingId]));
+        if (boardState.present().cards.some((card) => card.id === pendingId && card.transient)) {
+          boardState.deleteCards(new Set([pendingId]));
+        }
         if (!ids) showToast("Couldn't fetch that x.com post");
         else if (ids[0]) setSelection(new Set([ids[0]]));
       });

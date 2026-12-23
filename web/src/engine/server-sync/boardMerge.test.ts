@@ -204,6 +204,12 @@ describe("board reads, events and merges", () => {
     expect(taken.frames).toEqual(server.frames);
   });
 
+  it("takes the server Card when only its transient status differs", () => {
+    const server = normalizeBoard({ cards: [{ id: "x-pending-plan", kind: "x-post" }] }).board;
+    const local = { ...server, cards: [{ ...server.cards[0]!, transient: true as const }] };
+    expect(mergeServerBoard(local, server, new Set()).cards).toEqual(server.cards);
+  });
+
   it("drops removed cards, keeps surviving iframes in place and appends new cards in server order", () => {
     const local = normalizeBoard({ cards: [{ id: "a" }, { id: "gone" }, { id: "b" }] }).board;
     const server = normalizeBoard({ cards: [{ id: "new2" }, { id: "b" }, { id: "new1" }, { id: "a" }] }).board;

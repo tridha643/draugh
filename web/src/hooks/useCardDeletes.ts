@@ -2,7 +2,6 @@ import { useCallback } from "react";
 import { removeCards } from "../engine/server-sync/applyDeskEvent";
 import { restoreStash, stashCards } from "../engine/cardStash";
 import type { Board } from "../types";
-import { PENDING_CARD_PREFIX } from "../engine/pendingCards";
 import type { BoardSession } from "./boardSession";
 
 export function useCardDeletes(session: BoardSession, retryBlockedFits: () => void, rereadBoard: () => void) {
@@ -16,14 +15,14 @@ export function useCardDeletes(session: BoardSession, retryBlockedFits: () => vo
     const before = historyRef.current.present;
     applyRemoteAll((b) => removeCards(b, ids));
     syncChangedNotes(before, historyRef.current.present);
-    for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
+    for (const card of before.cards) if (ids.has(card.id) && !card.transient) void client.deleteCard(card.id);
   }, [applyRemoteAll, client, syncChangedNotes]);
 
   const flushCardDeletes = useCallback(() => {
     const stash = stashRef.current;
     if (!stash) return;
     stashRef.current = null;
-    for (const id of stash.ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
+    for (const card of stash.cards) if (!card.transient) void client.deleteCard(card.id);
     retryBlockedFits();
   }, [client, retryBlockedFits]);
 
