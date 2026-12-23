@@ -1620,16 +1620,18 @@ describe("Cloudflare access rules", () => {
     assert.equal(h.store.getCard("main", "one").baseVersion, `${digest}0`);
   });
 
-  it("saves and draws the Claude palette, and names every palette to agents", async () => {
+  it("saves, draws and lists every palette", async () => {
     const h = setup();
     const set = (palette) => h.req("/v1/palette", { method: "PUT", body: JSON.stringify({ palette }) });
-    assert.equal((await set("claude")).status, 200);
-    assert.equal(h.store.workspaceView().palette, "claude");
-    await failure(set("neon"), 400, "bad_request", "invalid palette: neon");
-
     const draw = (palette) => renderSandboxHtml({ id: "one", kind: "md", content: "# One" }, palette, ORIGIN);
-    assert.match(draw("claude"), /<html data-palette="claude">.*--desk-ground:var\(--ground-claude\)/);
+    for (const palette of ["light", "peach", "black", "night", "claude"]) {
+      assert.equal((await set(palette)).status, 200);
+      assert.equal(h.store.workspaceView().palette, palette);
+      assert.ok(draw(palette).startsWith(`<!doctype html><html data-palette="${palette}">`));
+    }
+    assert.match(draw("claude"), /--desk-ground:var\(--ground-claude\)/);
     assert.equal(draw("neon"), draw("night"));
+    await failure(set("neon"), 400, "bad_request", "invalid palette: neon");
 
     const list = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     const { result } = await list.json();

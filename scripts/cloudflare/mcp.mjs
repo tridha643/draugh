@@ -1,8 +1,7 @@
 import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
-import { PALETTES } from "../../src/domain/board-values.ts";
-import { StorageError } from "./board-storage.mjs";
+import { PALETTES, StorageError } from "./board-storage.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 
 const PROTOCOL_VERSION = "2025-03-26";
