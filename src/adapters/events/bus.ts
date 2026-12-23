@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { Effect, Layer, PubSub, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
-import type { InstanceId } from "../../domain/board-ids.ts";
 import { publicEventOf } from "../../domain/events.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import { DEFAULT_SELF_PORTS, isAllowedWebhookUrl } from "../../domain/webhooks.ts";
@@ -20,7 +19,7 @@ import {
   isExpired,
   wantsEvent,
 } from "./webhook-delivery.ts";
-import { eventPath, loadBacklog, openLog, openCursors } from "./event-log-file.ts";
+import { eventPath, loadBacklog, openLog, legacyCursors } from "./event-log-file.ts";
 import { createRingBuffer } from "./ring-buffer.ts";
 
 const DEFAULT_BUFFER_SIZE = 1_000;
@@ -31,8 +30,8 @@ export interface EventBusOptions {
     readonly append: EventBusShape["publish"];
     readonly replay: EventBusShape["replay"];
     readonly subscribe: (since: number) => Stream.Stream<DeskEvent>;
-    readonly cursors: Effect.Effect<ReadonlyArray<readonly [instance: string, seq: number]>>;
-    readonly saveCursor: (instance: InstanceId, seq: number) => Promise<void>;
+    readonly feedbackCursor: EventBusShape["feedbackCursor"];
+    readonly advanceFeedbackCursor: EventBusShape["advanceFeedbackCursor"];
   };
   readonly boardDir?: string;
   readonly bufferSize?: number;
@@ -63,7 +62,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
 
     const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
     const appender = yield* openLog(logPath);
-    const { cursors, save: saveCursor } = yield* openCursors(options);
+    const cursors = new Map(legacyCursors(boardDir));
     const webhooks = new Map<string, WebhookRecord>();
     const pubsub = yield* PubSub.sliding<DeskEvent>(Math.max(bufferSize, MIN_PUBSUB_CAPACITY));
     const cursorOf = (instance: string): number => cursors.get(instance) ?? 0;
@@ -134,17 +133,23 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
       replay:
         options.eventLog?.replay ??
         ((since) => Effect.sync(() => ({ events: ring.after(since), head: ring.last(), floor: ring.floor() }))),
-      feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),
+      feedbackCursor: (instance) =>
+        options.eventLog
+          ? Effect.map(options.eventLog.feedbackCursor(instance), (seq) => Math.max(seq, cursorOf(instance)))
+          : Effect.sync(() => cursorOf(instance)),
       advanceFeedbackCursor: (instance, seq) =>
-        Effect.sync(() => {
-          if (seq <= cursorOf(instance)) return;
+        Effect.gen(function* () {
+          const local = cursorOf(instance);
+          if (seq <= local) return local;
+          const previous = options.eventLog ? yield* options.eventLog.advanceFeedbackCursor(instance, seq) : local;
+          const latest = Math.max(seq, cursorOf(instance));
           cursors.delete(instance);
-          cursors.set(instance, seq);
+          cursors.set(instance, latest);
           if (cursors.size > MAX_FEEDBACK_CURSORS) {
             const oldest = cursors.keys().next().value;
             if (oldest !== undefined) cursors.delete(oldest);
           }
-          saveCursor(instance, seq);
+          return Math.max(local, previous);
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {

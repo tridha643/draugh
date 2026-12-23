@@ -636,9 +636,10 @@ describe("control/marks waitForFeedback", () => {
             Stream.unwrap(Effect.as(Deferred.succeed(listening, undefined), bus.shape.subscribe(since, exclude))),
           advanceFeedbackCursor: (instance, seq) =>
             Effect.gen(function* () {
-              yield* bus.shape.advanceFeedbackCursor(instance, seq);
+              const previous = yield* bus.shape.advanceFeedbackCursor(instance, seq);
               yield* Deferred.succeed(saving, undefined);
               yield* Deferred.await(saved);
+              return previous;
             }),
         });
         const waiting = yield* Effect.forkChild(Effect.provide(waitForFeedback(5, agentCaller), slowSave));

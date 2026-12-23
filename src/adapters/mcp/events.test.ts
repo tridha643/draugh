@@ -56,7 +56,7 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
     makeEventBus({
       bufferSize,
       fetchImpl: recorder.fetchImpl,
-      ...(log ? { eventLog: { ...log, cursors: Effect.succeed([]) } } : {}),
+      ...(log ? { eventLog: log } : {}),
     }).pipe(Scope.provide(scope)),
   );
   const layer = Layer.mergeAll(

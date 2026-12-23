@@ -952,7 +952,9 @@ export const makeFakeEventBus = (): FakeEventBus => {
     feedbackCursor: (instance) => Effect.sync(() => cursors.get(instance) ?? 0),
     advanceFeedbackCursor: (instance, seq) =>
       Effect.sync(() => {
-        cursors.set(instance, Math.max(cursors.get(instance) ?? 0, seq));
+        const previous = cursors.get(instance) ?? 0;
+        cursors.set(instance, Math.max(previous, seq));
+        return previous;
       }),
     registerWebhook: (req, instance) =>
       Effect.suspend(() => {
