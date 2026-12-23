@@ -425,6 +425,48 @@ it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", 
     expect(names).toContain("draugh_history_keyframes");
   }));
 
+it("indexes only changed Cards from old restore snapshots and advances past reused revision numbers", () =>
+  withTempBoard(async (dir) => {
+    const schema = "legacy_" + boardKey(dir).slice(0, 16);
+    const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"]!);
+    url.searchParams.set("search_path", schema);
+    await sql`create schema ${sql(schema)}`;
+    try {
+      const db = await connectDatabase(url.toString());
+      const id = cid("welcome");
+      const same = cid("same");
+      let restored: string;
+      try {
+        const store = await run(makeBoardStore(db, dir));
+        await run(store.commitCard(input()));
+        await run(store.commitCard(input({ id: same, idempotencyKey: "same" })));
+        const target = (await run(store.snapshot())).head!;
+        await run(store.deleteCard(id, human));
+        restored = (await run(store.restoreBoard(target, human)))!.sha;
+        await run(store.deleteCard(id, human));
+        await run(store.commitCard(input({ idempotencyKey: "recreated" })));
+        await db`drop view draugh_card_revisions`;
+        await db`drop table draugh_restored_cards`;
+        await db`update draugh_history set rev=1 where card=${id} and rev=3`;
+        await db`update draugh_cards set data=jsonb_set(data::jsonb, '{rev}', '1')::text where id=${id}`;
+      } finally {
+        await db.end();
+      }
+      const upgraded = await connectDatabase(url.toString());
+      try {
+        const store = await run(makeBoardStore(upgraded, dir));
+        expect(await run(store.history(same, 5))).toMatchObject([{ rev: 1 }]);
+        expect(await run(store.history(id, 5))).toMatchObject([{ rev: 1 }, { rev: 2, sha: restored }, { rev: 1 }]);
+        const baseVersion = (await run(store.getCard(id)))!.baseVersion;
+        expect(await run(store.commitCard(input({ baseVersion, idempotencyKey: "edit" })))).toMatchObject({ rev: 3 });
+      } finally {
+        await upgraded.end();
+      }
+    } finally {
+      await sql`drop schema ${sql(schema)} cascade`;
+    }
+  }));
+
 it("reconnects while a history reader holds its table lock", async () => {
   const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"] ?? "");
   url.searchParams.set("lock_timeout", "1000");

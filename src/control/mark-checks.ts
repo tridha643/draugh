@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { MarkRecord, MarkTarget } from "../domain/mark-record.ts";
+import { markAuthorKind, type MarkRecord, type MarkTarget } from "../domain/mark-record.ts";
 import type { BoardSummary } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { markTargetRef, sceneHasTarget } from "../domain/mark-targets.ts";
@@ -41,4 +41,9 @@ export const cardStateOf = Effect.fn(function* (
   return card === undefined ? none : yield* shownState(card, element?.view, shown);
 });
 
-export const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+export const markEvent = (saved: MarkRecord) => ({
+  seq: saved.seq,
+  cardId: saved.target.cardId,
+  markId: saved.id,
+  markAuthorKind: markAuthorKind(saved),
+});

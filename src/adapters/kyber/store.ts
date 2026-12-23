@@ -7,18 +7,19 @@ import { MarkRecord, type MarkTarget } from "../../domain/mark-record.ts";
 import type { Palette } from "../../domain/board.ts";
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
-import { ConflictError, type InternalError, NotFoundError } from "../../ports/errors.ts";
-import { BoardStore, type BoardStoreShape } from "../../ports/board-store.ts";
+import { type BadRequestError, ConflictError, type InternalError, NotFoundError } from "../../ports/errors.ts";
+import { BoardStore, type BoardStoreShape, type Submission } from "../../ports/board-store.ts";
+import { resolveSubmittedMarks } from "../../ports/review.ts";
 import { cardWrites } from "./cards.ts";
 import { syncCanvasChanges } from "./canvas.ts";
 import { boardKey, runDatabaseCall } from "./database.ts";
 import { contentAt, makeMutate, restoreBoard, Refusal } from "./history.ts";
 import { initializeBoard } from "./import.ts";
 import {
-  filterUnsentMarkIds,
   findMarkRetry,
   readMarkChecked,
   readMarkRow,
+  readPickedMarks,
   stampSubmittedMarks,
   upsertMarkRow,
 } from "./mark-rows.ts";
@@ -78,7 +79,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         const card = await readCardChecked(sql, key, id);
         if (!card) return null;
         return await sql<CardRevision[]>`
-          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_history
+          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_card_revisions
           where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`;
       }),
     boardHistory: (limit) =>
@@ -139,8 +140,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         return { mark, changed: true };
       }, eventOf),
     submitMarks: (picked, submittedAt, author, request, eventOf) =>
-      mutate(async ({ currentSeq, seq, commit, tx }) => {
-        const ids = request.markIds ? picked : await filterUnsentMarkIds(tx, key, picked);
+      mutate<Submission, BadRequestError | ConflictError | NotFoundError>(async ({ currentSeq, seq, commit, tx }) => {
         const token = request.idempotencyKey;
         const fingerprint = createHash("sha256")
           .update(JSON.stringify([request.markIds, request.message]))
@@ -165,13 +165,16 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
             };
           }
         }
+        const marks = resolveSubmittedMarks(await readPickedMarks(tx, key, picked), request.markIds);
+        if (!Array.isArray(marks)) return new Refusal(marks);
+        const ids = marks.map((mark) => mark.id);
         if (!ids.length && !request.message?.trim())
           return { seq: currentSeq, submittedAt, markIds: ids, replayed: true };
         if (token !== undefined)
           await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
-        await stampSubmittedMarks(tx, key, ids, submittedAt);
+        await stampSubmittedMarks(tx, key, marks, submittedAt);
         await commit({ submitMarks: { ids, submittedAt } }, `submit review (${ids.length})`, author);
-        return { seq, submittedAt, markIds: ids, replayed: false };
+        return { seq, submittedAt, markIds: ids, marks, replayed: false };
       }, eventOf),
     setPalette: (palette, author, eventOf) =>
       mutate(async ({ commit, seq }) => {
