@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import { ConflictError } from "../../ports/errors.ts";
+import { writeVersionOf } from "./card-version.ts";
 import { readCardRow } from "./card-rows.ts";
 import { Refusal, type Mutation, type Replay } from "./history.ts";
 import { findIdempotencyEntry } from "./idempotency-rows.ts";
@@ -22,7 +23,7 @@ export const withReplayedCards = async <A, B>(
     return new Refusal(
       new ConflictError({
         message: "Idempotency-Key reused with a different payload",
-        currentBaseVersion: current?.baseVersion ?? null,
+        currentBaseVersion: writeVersionOf(current),
       }),
     );
   }

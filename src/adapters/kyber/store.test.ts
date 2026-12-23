@@ -29,7 +29,7 @@ import {
   markDraft,
 } from "../../../test/board-store.ts";
 import { deleteCard, editCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
-import { BoardStore } from "../../ports/board-store.ts";
+import { BoardStore, type CommitCardInput } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
 import { baseVersionOf, type BaseVersion } from "../../domain/board-ids.ts";
@@ -157,6 +157,25 @@ describe("adapters/kyber/store", () => {
         store.commitCard(input({ id: cid("ghost"), baseVersion: v1.baseVersion, idempotencyKey: "k5" })),
       );
       expect(missing).toMatchObject({ _tag: "ConflictError", currentBaseVersion: null });
+    }));
+  it("versions resolved kits, kind and render hints independently of the body", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const initial = await run(store.commitCard(input()));
+      const update = (baseVersion: BaseVersion, idempotencyKey: string, fields: Partial<CommitCardInput>) =>
+        run(store.commitCard(input({ baseVersion, idempotencyKey, ...fields })));
+      const kitted = await update(initial.baseVersion, "kit", { kits: ["slides"] });
+      const cleared = await update(kitted.baseVersion, "clear", { kits: [] });
+      const code = await update(cleared.baseVersion, "kind", { kind: "code" });
+      const hinted = await update(code.baseVersion, "hint", { kind: "code", meta: { language: "ts" } });
+      const unchanged = await update(hinted.baseVersion, "same", { kind: "code" });
+      expect(new Set([initial, kitted, cleared, code, hinted].map((card) => card.baseVersion)).size).toBe(5);
+      expect(unchanged.baseVersion).toBe(hinted.baseVersion);
+      expect(await errorOf(store.commitCard(input({ idempotencyKey: "hint" })))).toMatchObject({
+        _tag: "ConflictError",
+        currentBaseVersion: hinted.baseVersion,
+      });
+      expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(1);
     }));
   it("round trips NUL and an escaped lookalike as distinct retry keys and canvas ids", () =>
     withTempBoard(async (dir) => {
@@ -364,7 +383,7 @@ describe("adapters/kyber/store", () => {
         .update(JSON.stringify(["fork", { sourceId: "a", idempotencyKey: "fork" }]))
         .digest("hex");
       expect(rows.map((r) => r.fingerprint)).toContain(fingerprint);
-      await on(edit("<main>v3</main>", first.baseVersion, "later", "Renamed"));
+      await on(edit("<main>v3</main>", saved[2]!.baseVersion, "later", "Renamed"));
       expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
       await on(deleteCard(cid("a"), humanCaller));
       const missing = forkCard({ sourceId: cid("a"), idempotencyKey: "fresh" }, agentCaller);
@@ -377,11 +396,12 @@ describe("adapters/kyber/store", () => {
       const store = await openWithCards(dir, ["a"]);
       const { content, baseVersion } = (await run(store.getCard(cid("a"))))!;
       const write = { kind: "html", baseVersion } as const;
-      await race(dir, [
+      const results = await race(dir, [
         writeCard(cid("a"), { ...write, content, title: "Renamed", idempotencyKey: "rename" }, agentCaller),
         writeCard(cid("a"), { ...write, content: "<main>v2</main>", idempotencyKey: "edit" }, agentCaller),
       ]);
-      expect((await run(store.getCard(cid("a"))))?.title).toBe("Renamed");
+      expect(results.map((result) => result._tag)).toEqual(["Success", "Failure"]);
+      expect(await run(store.getCard(cid("a")))).toMatchObject({ title: "Renamed", content });
     }));
   it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", () =>
     withTempBoard(async (dir) => {

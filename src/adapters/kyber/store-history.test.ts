@@ -83,7 +83,8 @@ describe("adapters/kyber/store history", () => {
 
       const revertInput = { cardId: cid("welcome"), targetSha: v1Sha, author: human, idempotencyKey: "r1" };
       const reverted = await run(store.revertCard(revertInput));
-      expect(reverted).toMatchObject({ rev: 3, seq: 3, content: "<main>v1</main>", baseVersion: v1.baseVersion });
+      expect(reverted).toMatchObject({ rev: 3, seq: 3, content: "<main>v1</main>" });
+      expect(reverted?.baseVersion).not.toBe(v1.baseVersion);
       expect(await run(store.revertCard(revertInput))).toEqual(reverted);
       expect((await run(store.history(cid("welcome"), 10)))?.[0]?.message).toBe(`revert welcome to ${v1Sha}`);
 
@@ -207,6 +208,7 @@ describe("adapters/kyber/store history", () => {
       const v2 = await run(
         store.commitCard(input({ title: "Renamed", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
       );
+      const renamed = (await run(store.snapshot())).head!;
       expect(v2.content).toBe(v1.content);
       expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(1);
       await run(
@@ -217,6 +219,12 @@ describe("adapters/kyber/store history", () => {
       expect(await run(store.history(v1.id, 10))).toMatchObject([{ rev: 3 }]);
       await run(store.restoreBoard(first, human));
       expect(await run(store.getCard(v1.id))).toEqual({ ...v1, seq: 4, rev: 4 });
+      await run(store.restoreBoard(renamed, human));
+      expect(await run((await open(dir)).getCard(v1.id))).toMatchObject({
+        title: "Renamed",
+        content: v1.content,
+        baseVersion: v2.baseVersion,
+      });
     }));
 
   it("rejects ambiguous SHA prefixes without changing the Board", () =>

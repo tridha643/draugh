@@ -499,6 +499,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("rejects competing titles on the same body and preserves the version for an unchanged save", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const save = (title, baseVersion) => h.req("/v1/cards/plan", {
+      method: "PUT", body: JSON.stringify({ kind: "html", content: "one", title, baseVersion }),
+    });
+    const { baseVersion } = await (await save("First", null)).json();
+    const renamed = await save("Second", baseVersion.slice(7));
+    assert.equal(renamed.status, 200);
+    const current = (await renamed.json()).baseVersion;
+    const stale = await save("Third", baseVersion);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).error.details.currentBaseVersion, current);
+    assert.equal(h.store.getCard("main", "plan").title, "Second");
+    assert.equal((await (await save("Second", current)).json()).baseVersion, current);
+  });
+
   it("normalizes omitted retry fields and rejects changes to the title or base", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());

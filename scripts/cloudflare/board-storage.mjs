@@ -2,6 +2,7 @@
 // Keeps the original single-board `BoardStorage` class plus `createWorkspaceStorage` for full
 // multi-project, multi-board persistence, revisions, marks, events, auth, and R2 asset LRU tracking.
 
+import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 
@@ -301,7 +302,7 @@ function pickCardMeta(body, existing) {
 
 function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSeq, now, author) {
   const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
-  return {
+  const record = {
     id: cardId,
     kind: body.kind || "html",
     title: rawTitle || existing?.title || cardId,
@@ -314,6 +315,8 @@ function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSe
     updatedAt: now,
     ...pickCardMeta(body, existing),
   };
+  if (existing) record.baseVersion = cardVersion(revisedBaseVersion(existing, record, existing.content === record.content));
+  return record;
 }
 
 // Existing Worker cards store the digest without the CLI's sha256 prefix.
@@ -544,8 +547,8 @@ export function createWorkspaceStorage(storage) {
     return card ? { ...card, baseVersion: cardVersion(card.baseVersion) } : null;
   }
 
-  function recordCardRevisionAndIdem(boardId, cardId, record, baseVersion, now, author, message, idem, fingerprint) {
-    const revSha = syncShortSha(`${boardId}:${cardId}:${record.rev}:${baseVersion}`);
+  function recordCardRevisionAndIdem(boardId, cardId, record, now, author, message, idem, fingerprint) {
+    const revSha = syncShortSha(`${boardId}:${cardId}:${record.rev}:${record.baseVersion}`);
     sql.exec(
       "INSERT INTO card_revisions (board_id, card_id, rev, sha, at, author, message, title, kind, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       boardId, cardId, record.rev, revSha, now, author, message, record.title, record.kind, record.content,
@@ -578,7 +581,7 @@ export function createWorkspaceStorage(storage) {
     if (idx === -1) state.cards.push(record);
     else state.cards[idx] = record;
     replaceCardEdges(state, cardId, body.edges);
-    recordCardRevisionAndIdem(boardId, cardId, record, baseVersion, now, caller.instance, message, idem, fingerprint);
+    recordCardRevisionAndIdem(boardId, cardId, record, now, caller.instance, message, idem, fingerprint);
     return record;
   }
 
