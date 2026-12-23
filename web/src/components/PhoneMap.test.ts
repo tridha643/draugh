@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { cameraTransform, panBy } from "../engine/camera";
 import { saveCamera } from "../engine/savedCamera";
 import { ToastStore } from "../engine/toasts";
 import "./PhoneMap";
@@ -67,7 +68,7 @@ beforeEach(async () => {
   Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true });
   cards = [card("a", 0, 0), card("b", 1, 0), card("c", 1, 1)];
   const marks = [{ id: "m", seq: 1, cardId: "b", status: "open", authorKind: "human", createdAt: "2026-01-01T00:00:00Z", strokes: [], shapes: [], note: { text: "look", x: 0, y: 0 } }];
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+  vi.stubGlobal("localStorage", new Storage());
   vi.stubGlobal("EventSource", undefined);
   vi.stubGlobal("fetch", async () => Response.json({ seq: 1, cards, ink: [{ id: "box", seed: 1, kind: "rect", x1: 150, y1: 100, x2: 250, y2: 180 }], frames: [], edges: [{ id: "a->b", from: "a", to: "b" }], marks }));
   saveCamera({ x: 0, y: 0, z: 0.3 }, "main");
@@ -90,10 +91,30 @@ it("opens the map on a tap, goes to the tapped Card and closes", async () => {
   await click('[data-map-card="b"]');
   expect(host.querySelector(PANEL)).toBeNull();
   expect(centered()).toBe("b");
+  expect(host.querySelector(".phone-map [data-here]")).not.toBeNull();
   await click(BUTTON);
   expect(find('[data-map-card="b"]').getAttribute("aria-current")).toBe("true");
   await click(BUTTON);
   expect(host.querySelector(PANEL)).toBeNull();
+});
+
+it.each([
+  ["panned onto empty canvas", { x: -2200, y: -2200, z: 1 }],
+  ["between Cards at fit zoom", { x: -194, y: 188, z: 358 / 460 }],
+  ["zoomed into Card a", { x: -265, y: -20, z: 2 }],
+] as const)("leaves the map without a current Card when %s", async (_, camera) => {
+  await act(async () => root.unmount());
+  host.remove();
+  saveCamera(camera, "main");
+  await start();
+  expect(find(".world").style.transform).toBe(cameraTransform(camera));
+  expect(host.querySelector(".phone-map [data-here]")).toBeNull();
+  await click(BUTTON);
+  expect(host.querySelector(`${PANEL} [aria-current]`)).toBeNull();
+  expect(find(".phone-map__title").textContent).toBe("3 Cards");
+  await click(BUTTON);
+  await drag(".canvas", -100, 0);
+  expect(find(".world").style.transform).toBe(cameraTransform(panBy(camera, -100, 0)));
 });
 
 it("swipes the Board between Cards in all four directions while a Card fills the screen", async () => {

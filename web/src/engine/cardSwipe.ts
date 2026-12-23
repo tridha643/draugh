@@ -16,7 +16,7 @@ const RUBBER_PX = 70;
 
 const middle = (view: Viewport): Point => ({ x: view.w / 2, y: view.h / 2 });
 
-export function nearestCard(cards: readonly Card[], camera: Camera, view: Viewport): Card | null {
+function nearestCard(cards: readonly Card[], camera: Camera, view: Viewport): Card | null {
   const at = screenToWorld(camera, middle(view));
   const far = (card: Card): number => {
     const center = boundsCenter(card.frame);
