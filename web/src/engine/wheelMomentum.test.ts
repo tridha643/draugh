@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createWheelMomentum, WHEEL_GESTURE_GAP_MS, type WheelTick } from "./wheelMomentum";
+import { WHEEL_GESTURE_GAP_MS } from "./wheelTarget";
+import { createWheelMomentum, type WheelTick } from "./wheelMomentum";
 
 const TICK_MS = 16;
 const COAST = [60, 57, 54, 51, 46, 41, 36, 30];

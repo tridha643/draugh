@@ -1,16 +1,16 @@
 import { isDiscreteWheel, type WheelInput } from "./camera";
+import { FADING_STEP_PX, SWIPE_GAP_MS, WHEEL_GESTURE_GAP_MS } from "./wheelTarget";
 
 export type WheelTick = Omit<WheelInput, "x" | "y">;
 
-export const WHEEL_GESTURE_GAP_MS = 150;
 const SHORTEST_TICK_MS = 8;
 const SAFARI_NOTCH_PX = 40;
-const SWIPE_GAP_MS = 80;
-const FADING_STEP_PX = 3;
+
+export type WheelReading = { readonly metaKey: boolean } | "ignored";
 
 export interface WheelMomentum {
   readonly ignoreRest: () => void;
-  readonly read: (tick: WheelTick, at: number) => { readonly metaKey: boolean } | "ignored";
+  readonly read: (tick: WheelTick, at: number) => WheelReading;
 }
 
 interface Scroll {

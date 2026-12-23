@@ -123,7 +123,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
       const tick = wheelMomentum.read(event, event.timeStamp);
-      if (tick === "ignored" || handleCardWheel(event, tick.metaKey)) return;
+      if (handleCardWheel(event, tick) || tick === "ignored") return;
       steerCamera(event, tick.metaKey, pointInRoot(rootRectRef.current, event.clientX, event.clientY));
     };
 

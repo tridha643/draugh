@@ -488,6 +488,22 @@ describe("trackpad momentum", () => {
     expect(await settled()).not.toBe(fitted);
   });
 
+  it("gives a new swipe after Fit to the selected card", async () => {
+    const cardA = '.card[data-card-id="a"]';
+    point(cardA, "pointerdown", 150, 150);
+    point(".canvas", "pointerup", 150, 150);
+    await settled();
+    coast([30, 12]);
+    fit();
+    coast([3, 1]);
+    const fitted = await settled();
+    scrollStates.set("a", { top: 0, max: 400 });
+    now += 84;
+    coast([6, 6, 6], false, cardA);
+    expect(await settled()).toBe(fitted);
+    expect(scrollStates.get("a")?.top).toBeGreaterThan(0);
+  });
+
   it("keeps panning when ⌘ goes down during a coast", async () => {
     coast([4, 30, 80]);
     coast([76, 60, 30], true);
