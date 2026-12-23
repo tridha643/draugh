@@ -22,6 +22,7 @@ interface ArtifactCardProps {
   readonly card: Card;
   readonly rank: number;
   readonly selected: boolean;
+  readonly takesWheel?: boolean;
   readonly propsRoom?: number;
   readonly mainRev?: number;
   readonly instances?: number;
@@ -49,6 +50,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   card,
   rank,
   selected,
+  takesWheel = false,
   propsRoom,
   mainRev,
   instances = 0,
@@ -76,8 +78,10 @@ export const ArtifactCard = memo(function ArtifactCard({
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
   const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
+  const { x, y, w, h } = card.frame;
+  const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {
-    view: snapshots, hydrated, engaged, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
+    view: snapshots, hydrated, engaged, scrolls: takesWheel && overflows, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
   });
   const still = isSafari() ? !(engaged || inspecting) : undefined;
   const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still, mainRev }, {
@@ -116,15 +120,15 @@ export const ArtifactCard = memo(function ArtifactCard({
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
   const orphaned = card.component !== undefined && mainRev === undefined;
   const canInspect = card.kind === "html";
-  const { x, y, w, h } = card.frame;
 
+  // why: a page reports its scroll position only once it scrolls, so a page that opens again needs its range set here.
   useEffect(() => {
     const max = measuredH === undefined ? 0 : Math.max(0, Math.ceil(measuredH - h));
     const prev = scrollStates.get(card.id);
     const top = prev ? Math.min(prev.top, max) : 0;
-    scrollStates.set(card.id, { top, max });
+    if (png.live) scrollStates.set(card.id, { top, max });
     setAtBottom(max <= 0 || top >= max - 2);
-  }, [card.id, h, measuredH]);
+  }, [card.id, h, measuredH, png.live]);
 
   // why: the bridge reports only height changes, so a frame that something else resized needs the last height again.
   useEffect(() => {
@@ -132,7 +136,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     if (last !== undefined) onContentHeight(card.id, last);
   }, [card.id, card.frame.w, card.frame.h, card.frame.heightMode, key, onContentHeight]);
 
-  const overflow = isOverflowing(h, measuredH) && !png.shown;
+  const overflow = overflows && !png.shown;
 
   return (
     <div
