@@ -194,7 +194,7 @@ describe("domain/events", () => {
       "A human drew a red-pen mark or left a sticky note on the board (raw draft event).",
       "A human edited a mark's note, tone, anchor, or target (raw draft event).",
       "A human resolved a mark.",
-      "A card was created, revised, ingested, or reverted.",
+      "A card was created, revised, or reverted.",
       "A card was placed or deleted, or the canvas, edges, palette, or board history changed.",
     ]);
   });

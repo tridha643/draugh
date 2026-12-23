@@ -37,7 +37,6 @@ const makeCli = (extraEnv: Record<string, string> = {}) => {
   const env = {
     DESK_DATABASE_URL: process.env["DRAUGH_TEST_DATABASE_URL"]!,
     DESK_BOARD_DIR: join(root, "board"),
-    DESK_X_PROFILE_DIR: "",
     ...extraEnv,
   };
   const run = async (argv: ReadonlyArray<string>, overrides: Parameters<typeof startCli>[1] = {}): Promise<Run> => {
@@ -100,11 +99,11 @@ const freePort = (): Promise<number> =>
 
 describe("main parseCliArgs", () => {
   it("keeps boolean flags valueless, gives value flags the next token, and maps -m to message", () => {
-    const cli = parseCliArgs(["--", "m-0001", "--json", "fix", "--commit", "abc1234", "-m", "msg", "--threads", "123"]);
+    const cli = parseCliArgs(["--", "m-0001", "--json", "fix", "--commit", "abc1234", "-m", "msg", "--compact", "123"]);
     expect(cli.pos).toEqual(["m-0001", "fix", "123"]);
-    expect([...cli.booleans]).toEqual(["json", "threads"]);
-    const flags = parseCliArgs(["--json", "--marks", "--open", "--raw", "--threads", "7"]);
-    expect([...flags.booleans]).toEqual(["json", "marks", "open", "raw", "threads"]);
+    expect([...cli.booleans]).toEqual(["json", "compact"]);
+    const flags = parseCliArgs(["--json", "--marks", "--open", "--raw", "--compact", "7"]);
+    expect([...flags.booleans]).toEqual(["json", "marks", "open", "raw", "compact"]);
     expect(flags.pos).toEqual(["7"]);
     expect(Object.fromEntries(cli.values)).toEqual({ commit: "abc1234", message: "msg" });
   });
@@ -114,7 +113,7 @@ describe("main parseCliArgs", () => {
   });
 
   it("treats every boolean flag as valueless", () => {
-    const flags = ["json", "open", "raw", "threads", "hook", "user", "shared", "dry-run"];
+    const flags = ["json", "open", "raw", "hook", "user", "shared", "dry-run"];
     const cli = parseCliArgs(flags.flatMap((flag) => [`--${flag}`, `after-${flag}`]));
     expect([...cli.booleans]).toEqual(flags);
     expect(cli.pos).toEqual(flags.map((flag) => `after-${flag}`));
@@ -270,29 +269,6 @@ describe("main startCli", () => {
     const raw = await cli.run(["read", "long", "--raw"]);
     expect(raw.out.endsWith(`\n${body}`)).toBe(true);
   });
-
-  it("ingest reports invalid X refs as a bad request without touching the network", async () => {
-    const res = await makeCli().run(["ingest", "not-a-url", "--threads"]);
-    expect(res.code).toBe(1);
-    expect(JSON.parse(res.err)).toMatchObject({ error: { code: "bad_request" } });
-  });
-
-  it("ingest hydrates through the injected fetch and places an x-post card", async () => {
-    const fetchImpl = async (): Promise<Response> =>
-      Response.json({
-        code: 200,
-        tweet: {
-          id: "1234567890",
-          url: "https://x.com/alice/status/1234567890",
-          text: "hello desk",
-          author: { screen_name: "alice", name: "Alice" },
-          created_at: "Wed Jan 15 10:00:00 +0000 2026",
-        },
-      });
-    const res = await makeCli().run(["ingest", "1234567890"], { fetchImpl });
-    expect(res.code).toBe(0);
-    expect(JSON.parse(res.out).cards).toEqual([expect.objectContaining({ kind: "x-post" })]);
-  });
 });
 
 describe("main daemon", () => {
@@ -377,7 +353,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(41);
+    expect(byId.get(1)?.tools).toHaveLength(40);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Card, Edge, InkShape, Mark } from "../types";
 import { agentCardStates } from "./agentWorking";
 
-const card = (id: string, x = 0, extra: Partial<Card> = {}): Card =>
-  ({ id, kind: "md", title: id, rev: 1, frame: { x, y: 0, w: 100, h: 100 }, ...extra }) as Card;
+const card = (id: string, x = 0): Card =>
+  ({ id, kind: "md", title: id, rev: 1, order: 0, frame: { x, y: 0, w: 100, h: 100 } });
 const mark = (cardId: string | null, status: Mark["status"], extra: Partial<Mark> = {}): Mark => ({
   id: `m-${cardId ?? "free"}-${status}`,
   label: "#1",
@@ -13,19 +13,17 @@ const mark = (cardId: string | null, status: Mark["status"], extra: Partial<Mark
 });
 
 describe("agentCardStates", () => {
-  it("lights cards with a working mark, a hydrating X post, or a fresh agent write", () => {
+  it("lights cards with a working mark or a fresh agent write", () => {
     const cards = [
       card("a"),
       card("b", 200),
-      card("x", 400, { x: { url: "", author: { name: "", handle: "" }, text: "", mediaUrls: [], pending: true } }),
       card("w", 600),
       card("idle", 800),
     ];
     const marks = [mark("a", "working"), mark("b", "seen"), mark("idle", "addressed"), mark(null, "working"), mark("gone", "working")];
-    expect([...agentCardStates(cards, marks, new Set(["w", "gone"])).keys()]).toEqual(["a", "x", "w"]);
+    expect([...agentCardStates(cards, marks, new Set(["w", "gone"])).keys()]).toEqual(["a", "w"]);
     expect(Object.fromEntries(agentCardStates(cards, marks, new Set(["a", "w"])))).toEqual({
       a: "working",
-      x: "working",
       w: "updated",
     });
   });

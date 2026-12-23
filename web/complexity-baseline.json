@@ -203,14 +203,6 @@
         "count": 1
       }
     },
-    "src/engine/markdown.ts": {
-      "complexity_moderate": {
-        "count": 3
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/mermaid.ts": {
       "complexity_moderate": {
         "count": 1
@@ -355,14 +347,6 @@
     "src/primitives/TraceCard.tsx": {
       "complexity_moderate": {
         "count": 2
-      }
-    },
-    "src/primitives/XPostCard.tsx": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
       }
     }
   },
@@ -624,24 +608,6 @@
         "count": 1
       }
     },
-    "src/engine/markdown.ts\u0000lineBlock": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/markdown.ts\u0000parseInline": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/markdown.ts\u0000parseMarkdown": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/mermaid.ts\u0000parseMermaid": {
       "complexity_moderate": {
         "count": 1
@@ -834,14 +800,6 @@
     },
     "src/primitives/TraceCard.tsx\u0000TraceStepRow": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/XPostCard.tsx\u0000XPostCard": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
         "count": 1
       }
     }

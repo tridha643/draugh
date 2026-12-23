@@ -2,7 +2,6 @@ import { CARD_KINDS, HEIGHT_MODES } from "../../../../src/domain/board-values";
 import { isSafeMediaUrl } from "../safeLinks";
 import { isObj, type Loose } from "../loose";
 import { optionalString, pickFrom, readNumber, readString } from "./wireFields";
-import { toXPost } from "./xPostDecode";
 import type { Card, Frame, ImageContent } from "../../types";
 
 export function toImage(value: unknown): ImageContent | undefined {
@@ -42,11 +41,10 @@ export function toCard(value: unknown, previous?: Card): Card | null {
   };
 }
 
-function cardMedia(value: Loose, known: Card): Pick<Card, "url" | "pngUrl" | "x" | "image"> {
+function cardMedia(value: Loose, known: Card): Pick<Card, "url" | "pngUrl" | "image"> {
   return {
     url: optionalString(value.url) ?? known.url,
     pngUrl: optionalString(value.pngUrl) ?? known.pngUrl,
-    x: toXPost(value.x ?? value.post) ?? known.x,
     image: toImage(value.image) ?? known.image,
   };
 }

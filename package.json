@@ -46,7 +46,6 @@
     "marks": "node src/main.ts marks",
     "read": "node src/main.ts read",
     "put": "node src/main.ts put",
-    "ingest": "node src/main.ts ingest",
     "ack": "node src/main.ts ack",
     "watch": "node src/main.ts watch",
     "guide": "node src/main.ts guide",

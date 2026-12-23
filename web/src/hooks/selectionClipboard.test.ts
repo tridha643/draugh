@@ -173,7 +173,7 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
   const shape = { type: "geo", id: "b", parentId: "outside", x: 0, y: 0,
     props: { geo: "rectangle", w: 100, h: 80, text: "Keep </div> editable" } };
   const data = new DataTransfer();
-  data.setData("text/plain", "https://x.com/user/status/100");
+  data.setData("text/plain", "# Title");
   data.setData("text/html", `<meta charset="utf-8"><div data-tldraw>${JSON.stringify({
     type: "application/tldraw", kind: "content", version: 2, data: {
       shapes: [shape, { ...shape, id: "c", type: "arrow", props: { start: { x: 0, y: 0 }, end: { x: 100, y: 80 } } }],
@@ -217,7 +217,7 @@ it.each<[string, Record<string, string>, File[], boolean, string[]]>([
   ["a video file", {}, [new File(["x"], "clip.mp4", { type: "video/mp4" })], true, ["toast Offline — video not uploaded"]],
   ["a Mermaid diagram", { "text/plain": "graph TD\nA-->B" }, [], true, ["commit ink 5", "toast Placed 2 nodes · 1 edges"]],
   ["unsupported Mermaid", { "text/plain": "pie\n\"a\": 1" }, [], true, ["reveal", "toast Offline — card not created"]],
-  ["an X post link", { "text/plain": "https://x.com/user/status/1234567" }, [], true, ["reveal", "commit x-post"]],
+  ["an X post link", { "text/plain": "https://x.com/user/status/1234567" }, [], false, []],
   ["an HTML snippet", { "text/plain": "  <div>Hi</div> " }, [], true, ["reveal", "commit html"]],
   ["Markdown", { "text/plain": "# Title\n\n- one\n- two" }, [], true, ["reveal", "toast Offline — card not created"]],
   ["a diff", { "text/plain": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b" }, [], true, ["reveal", "toast Offline — card not created"]],

@@ -13,7 +13,6 @@ import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
-import { XHydrator } from "../ports/hydrator.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
@@ -21,7 +20,6 @@ import { deleteCard, editCard, forkCard, placeCard, revertCard, sendTestCard, se
 import { getBoardSnapshot, getCardContentAt, getCardHistory, getCardPng, readCard, readCards } from "./card-reads.ts";
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
-import { ingestXPosts } from "./ingest.ts";
 import { ackMark, getCanvasShot, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
 import { createInstances } from "./instances.ts";
 import { createMark } from "./create-mark.ts";
@@ -29,7 +27,7 @@ import { listMarks } from "./mark-pages.ts";
 import { submitFeedback, waitForFeedback } from "./submit-feedback.ts";
 import { readTrace, syncTrace } from "./trace.ts";
 
-export type DeskPorts = BoardStore | CaptureService | XHydrator | AuthStore | EventBus;
+export type DeskPorts = BoardStore | CaptureService | AuthStore | EventBus;
 
 type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
 
@@ -113,7 +111,6 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       connectCards: (req, caller) => run(connectCards(req, caller)),
       drawCanvas: (req, caller) => run(drawCanvas(req, caller)),
       focusViewport: (req, caller) => run(focusViewport(req, caller)),
-      ingestX: (req, caller) => run(ingestXPosts(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
       waitForFeedback: (waitSeconds, caller, signal) => run(waitForFeedback(waitSeconds, caller), { signal }),
       getCanvasShot: (bounds, caller) => run(getCanvasShot(bounds, caller)),

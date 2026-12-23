@@ -75,7 +75,7 @@ export function agentCardStates(
   const working = workingCardIds(cards, marks, ink, edges);
   const states = new Map<string, AgentCardState>();
   for (const card of cards) {
-    if (working.has(card.id) || card.x?.pending === true) states.set(card.id, "working");
+    if (working.has(card.id)) states.set(card.id, "working");
     else if (recentWrites.has(card.id)) states.set(card.id, "updated");
   }
   return states;

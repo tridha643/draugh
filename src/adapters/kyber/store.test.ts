@@ -4,16 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Effect } from "effect";
-import {
-  agentCaller,
-  cid,
-  humanCaller,
-  makeFakeCapture,
-  makeFakeEventBus,
-  makeFakeHydrator,
-  makeXPostSnapshot,
-  mid,
-} from "../../../test/fakes.ts";
+import { agentCaller, cid, humanCaller, makeFakeEventBus, mid } from "../../../test/fakes.ts";
 import {
   agent,
   human,
@@ -31,7 +22,6 @@ import {
 import { deleteCard, editCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
 import { BoardStore, type CommitCardInput } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
-import { ingestXPosts } from "../../control/ingest.ts";
 import { baseVersionOf, type BaseVersion } from "../../domain/board-ids.ts";
 import type { Edge } from "../../domain/card-edges.ts";
 import { instanceContent } from "../../domain/card-props.ts";
@@ -260,19 +250,14 @@ describe("adapters/kyber/store", () => {
       const create = (id: string, edges: ReadonlyArray<Edge> = []) =>
         writeCard(cid(id), { kind: "md", content: "# x", baseVersion: null, edges, idempotencyKey: id }, agentCaller);
       const fork = (key: string) => forkCard({ sourceId: cid("parent"), idempotencyKey: key }, agentCaller);
-      const ingest = (post: string) =>
-        ingestXPosts({ refs: [post], idempotencyKey: "x" }, { ...agentCaller, scopes: new Set(["ingest"]) }).pipe(
-          Effect.provide(makeFakeHydrator([makeXPostSnapshot(post)]).layer),
-          Effect.provide(makeFakeCapture().layer),
-        );
       await race<unknown, unknown>(dir, [
         create("a"),
         create("b"),
         create("c", [{ from: cid("parent"), to: cid("c") }]),
         fork("f1"),
         fork("f2"),
-        ingest("111"),
-        ingest("222"),
+        create("d"),
+        create("e"),
       ]);
       const frames = (await run(store.snapshot())).cards.map((card) => card.frame);
       expect(frames).toHaveLength(8);
@@ -292,21 +277,10 @@ describe("adapters/kyber/store", () => {
       );
       const fork = forkCard({ sourceId: cid("a"), idempotencyKey: "fork" }, agentCaller);
       const revert = revertCard({ cardId: cid("a"), targetSha: first.sha, idempotencyKey: "revert" }, agentCaller);
-      const ingest = ingestXPosts(
-        { refs: ["111"], idempotencyKey: "x" },
-        { ...agentCaller, scopes: new Set(["ingest"]) },
-      ).pipe(
-        Effect.provide(makeFakeHydrator([makeXPostSnapshot("111")]).layer),
-        Effect.provide(makeFakeCapture().layer),
-      );
       const bus = makeFakeEventBus();
-      const results = await race<unknown, unknown>(
-        dir,
-        [write, write, fork, fork, revert, revert, ingest, ingest],
-        bus,
-      );
-      expect(results.map((r) => r._tag)).toEqual(Array(8).fill("Success"));
-      expect(bus.log.map((e) => e.seq).sort()).toEqual([2, 3, 4, 5]);
+      const results = await race<unknown, unknown>(dir, [write, write, fork, fork, revert, revert], bus);
+      expect(results.map((r) => r._tag)).toEqual(Array(6).fill("Success"));
+      expect(bus.log.map((e) => e.seq).sort()).toEqual([2, 3, 4]);
     }));
   it("checks text under lock and replays the original edit after another write and deletion", () =>
     withTempBoard(async (dir) => {

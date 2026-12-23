@@ -3,25 +3,15 @@ import {
   CardHistoryQuery,
   CreateInstancesRequest,
   ForkCardRequest,
-  IngestXRequest,
   PatchFrameRequest,
   PutCardRequest,
   ReadCardOpts,
   RevertCardRequest,
 } from "../../domain/api.ts";
-import { parseTweetRef } from "../../domain/tweet-ref.ts";
 import { withCardDiagnostics } from "../card-render/markdown-card.ts";
-import {
-  defineTool,
-  READ_ONLY,
-  defineBoardTool,
-  LOCAL_UPDATE,
-  OPEN_WORLD,
-  DESTRUCTIVE,
-  HUMAN_ONLY,
-} from "./tool-definition.ts";
+import { defineTool, READ_ONLY, defineBoardTool, LOCAL_UPDATE, DESTRUCTIVE, HUMAN_ONLY } from "./tool-definition.ts";
 import { NoArgs, OptionalBoardId, CardIdArg, IdempotencyKeyArg } from "./tool-schemas.ts";
-import { jsonResult, requireFound, cardNotFound, ToolError } from "./tool-output.ts";
+import { jsonResult, requireFound, cardNotFound } from "./tool-output.ts";
 
 export const getDesignGuideTool = defineTool({
   name: "get_design_guide",
@@ -81,7 +71,7 @@ export const writeCardTool = defineBoardTool({
     kind: PutCardRequest.fields.kind.annotate({ description: "Card kind; one primary artifact per card." }),
     content: PutCardRequest.fields.content.annotate({
       description:
-        "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
+        "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for image ({url, alt, caption?}) and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
     }),
     baseVersion: PutCardRequest.fields.baseVersion.annotate({
       description: "baseVersion from read_card for an update, or null to create a card that must not exist yet.",
@@ -183,39 +173,6 @@ export const revertCardTool = defineBoardTool({
   }),
   recover: { not_found: "Call card_history first to pick a valid targetSha for this card." },
   run: async (a, h, caller) => jsonResult(await h.revertCard(a, caller)),
-});
-
-const rejectInvalidRefs = (refs: ReadonlyArray<string>): void => {
-  const invalid = refs.filter((ref) => parseTweetRef(ref) === null);
-  if (invalid.length === 0) return;
-  throw new ToolError(
-    `Not a valid x.com URL or numeric tweet id: ${invalid.map((ref) => JSON.stringify(ref)).join(", ")}. Pass a status URL like "https://x.com/user/status/1880000000000000000" or the numeric id.`,
-  );
-};
-
-export const ingestXPostsTool = defineBoardTool({
-  name: "ingest_x_posts",
-  title: "Ingest X posts",
-  description:
-    "Fetch X posts, X Articles, or threads by URL or id and place each on the board as an x-post card. Returns the created card write views, any skipped refs, and userFeedback[].",
-  hints: OPEN_WORLD,
-  scope: "ingest",
-  input: Schema.Struct({
-    boardId: OptionalBoardId,
-    refs: IngestXRequest.fields.refs.annotate({
-      description: "1-20 x.com / twitter.com status URLs or numeric tweet ids.",
-      examples: [["https://x.com/alice/status/1880000000000000000"]],
-    }),
-    includeThreads: IngestXRequest.fields.includeThreads.annotate({
-      description: "Also fetch the author's self-reply thread for each post.",
-      default: false,
-    }),
-    idempotencyKey: IdempotencyKeyArg,
-  }),
-  run: async (a, h, caller) => {
-    rejectInvalidRefs(a.refs);
-    return jsonResult(await h.ingestX(a, caller));
-  },
 });
 
 export const forkCardTool = defineBoardTool({

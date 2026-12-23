@@ -211,21 +211,13 @@ it("composites the sandbox renderers with their per-kind metadata", async () => 
   }
 });
 
-it("uses only local images or cached X snapshots and falls back to readable, escaped text", async () => {
-  const media = (kind: "image" | "x-post", content: string) => cardMarkup({ ...card, kind, content }, "light");
-  expect(await media("image", '{"url":"/a/p.png","alt":"<A>"}')).toContain(
+it("uses only local images and falls back to readable, escaped text", async () => {
+  const image = (content: string) => cardMarkup({ ...card, kind: "image", content }, "light");
+  expect(await image('{"url":"/a/p.png","alt":"<A>"}')).toContain(
     'src="https://capture.invalid/a/p.png" alt="&lt;A&gt;"',
   );
-  expect(await media("x-post", '{"snapshotUrl":"/a/x-1.png","text":"Hi"}')).toContain(
-    'src="https://capture.invalid/a/x-1.png" alt="Hi"',
-  );
-  expect(await media("x-post", '{"snapshotUrl":"https://x.com/x","text":"<post>"}')).toContain(
-    ">&lt;post&gt;</article>",
-  );
-  expect(await media("x-post", '{"text":null,"articleMarkdown":"Story"}')).toContain(">Story</article>");
-  for (const kind of ["image", "x-post"] as const) {
-    expect(await media(kind, "invalid")).toContain(">A &amp; B</article>");
-  }
+  expect(await image('{"url":"https://example.org/p.png","alt":"<A>"}')).toContain(">&lt;A&gt;</article>");
+  expect(await image("invalid")).toContain(">A &amp; B</article>");
 });
 
 it("serves only local raster image requests without hitting any origin or following symlinks", async () => {

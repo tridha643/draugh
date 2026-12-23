@@ -89,7 +89,6 @@
               "md",
               "diff",
               "shader",
-              "x-post",
               "image",
               "code",
               "terminal",
@@ -706,39 +705,6 @@
           }
         },
         "required": []
-      }
-    },
-    {
-      "name": "draugh_ingest_x_posts",
-      "label": "Draugh Ingest X",
-      "description": "Fetch X posts, X Articles, or threads by URL or id and place each on the board as an x-post card. Needs a token with the ingest scope.",
-      "promptSnippet": "Place X posts on a Draugh board as cards.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "refs": {
-            "type": "array",
-            "description": "1-20 x.com status URLs or numeric tweet ids.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "includeThreads": {
-            "type": "boolean",
-            "description": "Also fetch the author's self-reply thread for each post."
-          },
-          "idempotencyKey": {
-            "type": "string",
-            "description": "Retry key; omit for a fresh one. Reuse the same key only to retry the same write."
-          },
-          "boardId": {
-            "type": "string",
-            "description": "Board to act on, from draugh_list_projects. Omit for the active board."
-          }
-        },
-        "required": [
-          "refs"
-        ]
       }
     }
   ]

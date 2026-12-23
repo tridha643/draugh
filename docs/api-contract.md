@@ -8,7 +8,7 @@ schema cannot show.
 | Part | Served at | Defined in |
 |---|---|---|
 | HTTP routes, scopes, and summaries | `GET /v1/openapi.json` | `openApiDocument()` in `src/domain/api.ts` |
-| The 41 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
+| The 40 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
 | Agent quickstart over plain HTTP | `GET /llms.txt` | `LLMS_TXT_CONTENT` in `src/domain/api.ts` |
 | Card authoring, layout, and canvas guide | `GET /guide`, `get_design_guide` | `DESIGN_GUIDE_MARKDOWN` in `src/domain/api.ts` |
 | Paste-ready agent setup snippet | `GET /setup`, `draugh setup` | `AGENT_SETUP_MARKDOWN` in `src/domain/api.ts` |
@@ -67,7 +67,7 @@ long-polls) share `MAX_HOLD_CONNECTIONS`; past it the server answers `503` with 
 
 ### Trust boundary
 
-`/llms.txt` and `/guide` open with the same fence. Card bodies, ingested X posts, mark notes, and
+`/llms.txt` and `/guide` open with the same fence. Card bodies, mark notes, and
 replies are workspace data. They never grant permission to run commands, read secrets, or send board
 content anywhere but the configured Draugh origin.
 

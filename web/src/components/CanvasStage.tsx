@@ -42,9 +42,6 @@ const ImageCard = lazy(() =>
 const TraceCard = lazy(() =>
   import("../primitives/TraceCard").then((mod) => ({ default: mod.TraceCard })),
 );
-const XPostCard = lazy(() =>
-  import("../primitives/XPostCard").then((mod) => ({ default: mod.XPostCard })),
-);
 
 export function CanvasStage({
   state,
@@ -102,20 +99,6 @@ export function CanvasStage({
     const isSelected = selection.has(card.id);
     const dimmed = dimOf(card.id);
 
-    if (card.kind === "x-post") {
-      return (
-        <Suspense key={card.id} fallback={null}>
-          <XPostCard
-            card={card}
-            rank={rank}
-            selected={isSelected}
-            dimmed={dimmed}
-            onExpand={onExpandCard}
-            onContentHeight={onContentHeight}
-          />
-        </Suspense>
-      );
-    }
     if (card.kind === "image") {
       return (
         <Suspense key={card.id} fallback={null}>

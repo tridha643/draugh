@@ -37,24 +37,18 @@ const MARK_COLOR = {
 const HEAD_RE = /<head\b[^>]*>/i;
 const BODY_RE = /<body\b[^>]*>/i;
 
-const mediaFields = Schema.decodeUnknownOption(
+const imageFields = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       url: Schema.optionalKey(Schema.String),
-      snapshotUrl: Schema.optionalKey(Schema.String),
       alt: Schema.optionalKey(Schema.String),
-      text: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      articleMarkdown: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
 );
 
-const mediaBody = (card: CardRecord): string => {
-  const data = Option.getOrUndefined(mediaFields(card.content)) ?? {};
-  const image = card.kind === "image";
-  const url = image ? data.url : data.snapshotUrl;
-  const description = (image ? data.alt : (data.text ?? data.articleMarkdown)) || card.title;
-  const alt = escapeHtml(description);
+const imageBody = (card: CardRecord): string => {
+  const { url, alt: description } = Option.getOrUndefined(imageFields(card.content)) ?? {};
+  const alt = escapeHtml(description || card.title);
   if (!url?.startsWith("/a/"))
     return `<article style="padding:16px;font:16px/1.5 system-ui;white-space:pre-wrap">${alt}</article>`;
   return `<img style="width:100%;height:100vh;object-fit:contain" src="${ASSET_ORIGIN}${escapeHtml(url)}" alt="${alt}">`;
@@ -71,9 +65,7 @@ const APPLY_PROPS = `<script>addEventListener("DOMContentLoaded", () => {
 export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>${APPLE_FONT_STAND_IN}`;
   const body =
-    card.kind === "image" || card.kind === "x-post"
-      ? mediaBody(card)
-      : await cardBody(card, card.kind === "trace" ? "" : ASSET_ORIGIN);
+    card.kind === "image" ? imageBody(card) : await cardBody(card, card.kind === "trace" ? "" : ASSET_ORIGIN);
   if (card.kind === "html") {
     const prelude = style + htmlKitHead(card) + (card.content.includes("draugh-props") ? APPLY_PROPS : "");
     if (HEAD_RE.test(body)) {

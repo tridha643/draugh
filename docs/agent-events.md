@@ -17,7 +17,7 @@ a note's **Send** icon, or a confirmed card prompt emits one `review.submitted` 
 | `draugh.mark.created` | `mark.created` | Raw draft event: a human drew a red-pen mark or left a sticky note |
 | `draugh.mark.updated` | `mark.updated` | Raw draft event: a human edited a mark's note, tone, anchor, or target |
 | `draugh.mark.resolved` | `mark.resolved` | A human resolved a mark |
-| `draugh.card.written` | `card.written` | A card was created, revised, ingested, or reverted |
+| `draugh.card.written` | `card.written` | A card was created, revised, or reverted |
 | `draugh.board.updated` | `board.updated` | A card was placed or deleted, or the canvas, edges, palette, or history changed |
 
 Every event names its board, `seq`, author (`instance`, `authorKind`), `cardId`, `markId`, and a one-line

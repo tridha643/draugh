@@ -12,7 +12,6 @@ import type { BoardClient } from "../ports/client.ts";
 import type { InternalError } from "../ports/errors.ts";
 import type { EventBus } from "../ports/events.ts";
 import type { BoardStore } from "../ports/board-store.ts";
-import type { XHydrator } from "../ports/hydrator.ts";
 import type { WorkspaceStore } from "../ports/workspace.ts";
 import type { ParsedCli } from "./cli-args.ts";
 
@@ -39,15 +38,7 @@ export class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandl
   "draugh/cli/cli-context/DeskWorkspace",
 ) {}
 
-type DeskServices =
-  | AssetStore
-  | BoardStore
-  | AuthStore
-  | XHydrator
-  | EventBus
-  | CaptureService
-  | WorkspaceStore
-  | DeskWorkspace;
+type DeskServices = AssetStore | BoardStore | AuthStore | EventBus | CaptureService | WorkspaceStore | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
 export const localCaller = (instance: string, kind: Caller["kind"], scopes: ReadonlyArray<Scope>): Caller => ({

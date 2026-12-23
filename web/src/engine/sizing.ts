@@ -12,7 +12,7 @@ const OVERFLOW_SLACK_PX = 8;
 const GROWTH_GAP_PX = 8;
 const SERVER_HEIGHT_SNAP_PX = 4;
 
-const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "x-post", "code", "terminal", "json", "trace"]);
+const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "code", "terminal", "json", "trace"]);
 export const isAutoFitKind = (kind: CardKind): boolean => AUTO_FIT_KINDS.has(kind);
 
 export const isAutoHeight = (card: Pick<Card, "kind" | "frame">): boolean => card.frame.heightMode === "auto" && isAutoFitKind(card.kind);

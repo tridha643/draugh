@@ -108,7 +108,6 @@ export function useBoardState(
     submitFeedback,
     sentTexts,
     applyAutoFitHeight,
-    addTransientCard: remoteChanges.addTransientCard,
     reload,
     restoreSnapshot,
     // why: the live stream never echoes this browser's own writes, so callers must refresh after one.

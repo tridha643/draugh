@@ -134,7 +134,6 @@
   --overlay-pad: 4px;
   --overlay-inner-radius: 2px;
   --glass-filter: blur(12px) saturate(125%);
-  --video-letterbox: #000;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-pulse: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-breathe: cubic-bezier(0.42, 0, 0.58, 1);
@@ -336,7 +335,7 @@ button {
 }
 
 /* why: Safari gives every scrolling area its own layer. */
-.world[data-safari] :is(.x-md__code, .trace-step__detail) {
+.world[data-safari] .trace-step__detail {
   overflow: hidden;
 }
 
@@ -799,11 +798,6 @@ button {
 .cards-layer[data-zoom-far] .card-overflow-fade {
   display: none;
 }
-/* why: the auto height is measured from this element, so the card's current height must not constrain it. */
-.card--x[data-auto-height] .x-reader {
-  flex: none;
-  min-height: 0;
-}
 
 .card-png {
   position: absolute;
@@ -825,244 +819,10 @@ button {
   text-align: center;
 }
 
-.x-post {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 20px;
-  font-size: 14px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-.x-byline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.x-avatar {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 99px;
-  object-fit: cover;
-}
-.x-avatar--blank {
-  display: grid;
-  place-items: center;
-  background: var(--rule);
-  color: var(--soft);
-  font: 500 11px/1 var(--mono);
-}
-.x-name {
-  font-weight: 500;
-  white-space: nowrap;
-}
-.x-handle {
-  color: var(--faint);
-  font: 400 12px/1 var(--mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.x-byline--small .x-avatar {
-  width: 16px;
-  height: 16px;
-}
-.x-text {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.x-quote {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
-  color: var(--soft);
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-}
-.x-quote p {
-  margin: 0;
-}
-.x-article {
-  display: grid;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
-}
-.x-badge {
-  justify-self: start;
-  font: 400 11px/1 var(--mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--blue-soft);
-}
-.x-article__title {
-  margin: 0;
-  font: 400 20px/1.2 var(--serif);
-  text-wrap: balance;
-}
-.x-article__excerpt {
-  margin: 0;
-  color: var(--soft);
-  font-size: 13px;
-}
-.x-date,
-.x-pending {
+.image-pending {
   margin: auto 0 0;
   font: 400 11px/1 var(--mono);
   color: var(--faint);
-}
-.x-reader {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 100%;
-}
-.card--x .card-body {
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.card--x[data-x-mode="shot"] .x-post {
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-}
-.x-shot {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-  user-select: none;
-  -webkit-user-drag: none;
-  pointer-events: none;
-}
-.x-media {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
-}
-.x-media[data-count="1"] {
-  grid-template-columns: 1fr;
-}
-.x-media img {
-  display: block;
-  width: 100%;
-  max-height: 280px;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  background: var(--rule);
-}
-.x-media[data-count="1"] img {
-  aspect-ratio: auto;
-}
-.x-media[data-count="3"] img:first-child {
-  grid-row: span 2;
-  height: 100%;
-}
-.card--x[data-pending] .x-post {
-  display: grid;
-  place-items: center;
-}
-.card--x[data-pending] .x-pending {
-  margin: 0;
-  animation: x-pulse 1.4s var(--ease-breathe) infinite;
-}
-@keyframes x-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .card--x[data-pending] .x-pending {
-    animation: none;
-  }
-}
-
-.x-md {
-  display: grid;
-  gap: 12px;
-  margin-top: 8px;
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 1.6;
-}
-.x-md__heading {
-  margin: 12px 0 0;
-  font: 400 22px/1.25 var(--serif);
-  text-wrap: balance;
-}
-h4.x-md__heading {
-  font-size: 18px;
-}
-.x-md__p,
-.x-md__quote,
-.x-md__list {
-  margin: 0;
-  text-wrap: pretty;
-}
-.x-md__quote {
-  padding-left: 12px;
-  border-left: 2px solid var(--rule);
-  color: var(--soft);
-}
-.x-md__list {
-  padding-left: 20px;
-  display: grid;
-  gap: 4px;
-}
-.x-md__code {
-  margin: 0;
-  padding: 12px;
-  overflow-x: auto;
-  border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
-  background: var(--ground);
-  font: 400 12px/1.5 var(--mono);
-}
-.x-md code {
-  font: 400 0.9em var(--mono);
-}
-.x-md a {
-  color: var(--blue-soft);
-  text-underline-offset: 2px;
-}
-.x-md__image {
-  display: block;
-  max-width: 100%;
-  border-radius: var(--frame-radius);
-}
-.x-md__rule {
-  width: 100%;
-  border: 0;
-  border-top: 1px solid var(--rule);
-}
-
-.dive-x {
-  width: min(680px, 100%);
-  margin: 0 auto;
-  padding: 32px 24px 48px;
-  font-size: 15px;
-  line-height: 1.6;
-}
-.dive-x .x-article {
-  padding: 16px 0 0;
-  border: 0;
-}
-.dive-x .x-article__title {
-  font-size: 30px;
-}
-.dive-x .x-media img {
-  max-height: 420px;
 }
 
 .ink-text,
@@ -3466,19 +3226,6 @@ h4.x-md__heading {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.card--x[data-x-mode="video"] .x-post {
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  background: var(--video-letterbox);
-}
-.x-video {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: var(--video-letterbox);
-}
 
 .dock .icon-btn,
 .view-controls .icon-btn,
@@ -3512,18 +3259,9 @@ h4.x-md__heading {
   transition-timing-function: var(--ease-out);
 }
 
-.image-card__img,
-.x-shot,
-.x-media img,
-.x-video,
-.x-md__image {
+.image-card__img {
   outline: calc(1px / var(--z, 1)) solid var(--image-outline);
   outline-offset: calc(-1px / var(--z, 1));
-}
-.dive-x .x-media img,
-.dive-x .x-md__image {
-  outline-width: 1px;
-  outline-offset: -1px;
 }
 
 @media (prefers-reduced-motion: reduce) {

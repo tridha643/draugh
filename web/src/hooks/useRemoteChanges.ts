@@ -6,7 +6,7 @@ import { hideStash, type CardStash } from "../engine/cardStash";
 import { rebaseVersioned, replacePresent } from "../engine/boardHistory";
 import { detachOrphanNotes } from "../engine/noteFollowing";
 import { resolveBindingsFrom } from "../engine/followBindings";
-import type { Board, Card } from "../types";
+import type { Board } from "../types";
 import type { LiveBoard } from "./useVersionedBoard";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -44,11 +44,7 @@ export function useRemoteChanges(liveBoard: LiveBoard) {
     }
   }, [applyRemoteAll, setDraft, setHistory]);
 
-  const addTransientCard = useCallback((card: Card) => {
-    applyRemoteLive((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
-  }, [applyRemoteLive]);
-
-  return { draggingRef, stashRef, applyRemoteAll, applyRemoteLive, addTransientCard };
+  return { draggingRef, stashRef, applyRemoteAll, applyRemoteLive };
 }
 
 export type RemoteChanges = ReturnType<typeof useRemoteChanges>;

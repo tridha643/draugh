@@ -8,7 +8,7 @@ const DESCRIPTIONS = {
   "mark.created": "A human drew a red-pen mark or left a sticky note on the board (raw draft event).",
   "mark.updated": "A human edited a mark's note, tone, anchor, or target (raw draft event).",
   "mark.resolved": "A human resolved a mark.",
-  "card.written": "A card was created, revised, ingested, or reverted.",
+  "card.written": "A card was created, revised, or reverted.",
   "board.updated": "A card was placed or deleted, or the canvas, edges, palette, or board history changed.",
 } satisfies Record<WebhookEvent, string>;
 

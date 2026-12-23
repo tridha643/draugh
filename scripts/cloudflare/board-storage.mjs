@@ -10,7 +10,13 @@ import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
 const PALETTES = ["light", "peach", "black", "night"];
-const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json", "trace"];
+const CARD_KINDS = ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"];
+const storedKind = (kind) => kind === "x-post" ? "json" : kind;
+function readStoredBoard(json) {
+  const board = JSON.parse(json);
+  for (const card of board.cards) card.kind = storedKind(card.kind);
+  return board;
+}
 const EVENT_RETENTION_LIMIT = 2000;
 const SNAPSHOT_RETENTION_LIMIT = 250;
 const WELCOME_HTML =
@@ -476,7 +482,7 @@ export function createWorkspaceStorage(storage) {
 
   function ensureBoard(boardId, defaultPalette = "night") {
     const row = queryOne("SELECT state FROM boards WHERE board_id = ?", boardId);
-    if (row) return JSON.parse(row.state);
+    if (row) return readStoredBoard(row.state);
     const state = emptyBoardState(defaultPalette);
     sql.exec("INSERT INTO boards (board_id, seq, head, palette, state) VALUES (?, 0, NULL, ?, ?)", boardId, state.palette, JSON.stringify(state));
     return state;
@@ -870,7 +876,7 @@ export function createWorkspaceStorage(storage) {
     async revertCard(boardId, { cardId, targetSha, idempotencyKey }, caller) {
       const row = queryOne("SELECT title, kind, content FROM card_revisions WHERE board_id = ? AND card_id = ? AND sha = ?", boardId, cardId, targetSha);
       if (!row) throw new StorageError(404, "not_found", `revision ${targetSha} not found for ${cardId}`);
-      return putCard(boardId, cardId, { title: row.title, kind: row.kind, content: row.content, message: `revert ${cardId} to ${targetSha.slice(0, 7)}`, idempotencyKey }, caller, idempotencyKey);
+      return putCard(boardId, cardId, { title: row.title, kind: storedKind(row.kind), content: row.content, message: `revert ${cardId} to ${targetSha.slice(0, 7)}`, idempotencyKey }, caller, idempotencyKey);
     },
 
     async forkCard(boardId, sourceId, rawBody, caller, idempotencyKey = "") {
@@ -908,7 +914,7 @@ export function createWorkspaceStorage(storage) {
       requireHuman(caller);
       const row = queryOne("SELECT state FROM board_snapshots WHERE board_id = ? AND sha = ?", boardId, targetSha);
       if (!row) throw new StorageError(404, "not_found", `snapshot ${targetSha} not found`);
-      const snap = JSON.parse(row.state);
+      const snap = readStoredBoard(row.state);
       return commitBoard(
         boardId,
         (state, nextSeq) => {

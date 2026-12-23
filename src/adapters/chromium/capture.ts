@@ -1,47 +1,19 @@
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { Duration, Effect, Layer, Semaphore } from "effect";
+import { Effect, Layer, Semaphore } from "effect";
 import type { CaptureStatus } from "../../domain/api.ts";
-import type { Palette } from "../../domain/board.ts";
 import { FULL_SNAPSHOT_SCALE } from "../../domain/snapshot-scale.ts";
-import type { TweetId } from "../../domain/tweet-ref.ts";
-import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
+import { CaptureService, type CaptureServiceShape } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
 import { canvasSvg } from "./canvas-shot.ts";
-import { shootXPost, type XShot } from "./x-snapshot.ts";
 import { type PageRenderer, EMPTY_ORIGINS, launchPlaywright, POOL_SIZE } from "./page-renderer.ts";
 import { type RenderJob, cardJob, markCropJob, sceneSize, sceneJob, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 const RETRY_AFTER_SECONDS = 10;
-const X_CAPTURE_BUDGET = Duration.seconds(30);
 
 interface CaptureServiceOptions {
   readonly launch?: (onExit: () => void) => Promise<PageRenderer>;
   readonly allowedOrigins?: ReadonlySet<string>;
-  readonly xProfileDir?: string | null;
   readonly assetsDir?: string;
-  readonly shootX?: (profileDir: string, url: string, palette: Palette) => Promise<XShot>;
 }
-
-const saveXShot = async (assetsDir: string, id: TweetId, shot: XShot): Promise<XSnapshotImage> => {
-  const name = `x-${id}.png`;
-  await mkdir(assetsDir, { recursive: true });
-  await writeFile(join(assetsDir, name), shot.png);
-  return { url: `/a/${name}`, width: shot.width, height: shot.height };
-};
-
-const makeXCapture = (options: CaptureServiceOptions): CaptureServiceShape["captureXPost"] => {
-  const { xProfileDir = null, assetsDir, shootX = shootXPost } = options;
-  return (id, url, palette) => {
-    if (xProfileDir === null || assetsDir === undefined || !existsSync(xProfileDir)) return Effect.succeed(null);
-    return Effect.tryPromise(async () => saveXShot(assetsDir, id, await shootX(xProfileDir, url, palette))).pipe(
-      Effect.timeoutOption(X_CAPTURE_BUDGET),
-      Effect.map((shot) => (shot._tag === "Some" ? shot.value : null)),
-      Effect.orElseSucceed(() => null),
-    );
-  };
-};
 
 const unavailable = (message: string) => () =>
   new UnavailableError({ message, retryAfterSeconds: RETRY_AFTER_SECONDS });
@@ -116,7 +88,6 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
           })),
         );
       },
-      captureXPost: makeXCapture(options),
     } satisfies CaptureServiceShape;
   });
 

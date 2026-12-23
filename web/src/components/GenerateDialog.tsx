@@ -5,7 +5,6 @@ import type { Card } from "../types";
 import { MAX_MARK_TEXT } from "../../../src/domain/limits";
 import { normalizeEmbedUrl, selectionMark, type RegionMark } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
-import { parseXUrl } from "../engine/xUrl";
 import { useOriginToward } from "./motion";
 import { isTouchScreen } from "../engine/device";
 import { useMermaidPreview } from "./useMermaidPreview";
@@ -42,7 +41,6 @@ const describe = (g: DiagramGraph | null): string =>
 
 function embedStatus(text: string): string {
   if (!text.trim()) return "Paste a link";
-  if (parseXUrl(text)) return "X post → native card";
   const url = normalizeEmbedUrl(text);
   return url ? new URL(url).hostname : "Not a link";
 }
@@ -70,7 +68,7 @@ function planFor(mode: DialogMode, text: string, preview: string | null, loading
   }
   const trimmed = text.trim();
   if (mode === "embed") {
-    const ok = parseXUrl(trimmed) !== null || normalizeEmbedUrl(trimmed) !== null;
+    const ok = normalizeEmbedUrl(trimmed) !== null;
     return { status: embedStatus(text), primary: ok ? { label: "Embed", run: () => p.onEmbed(trimmed) } : null, secondary: null };
   }
   if (mode === "mermaid") return mermaidPlan(text, preview, loadingPele, p);

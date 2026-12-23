@@ -206,7 +206,6 @@ describe("sectionAnchor", () => {
     expect(supportsSectionAnchor(makeCard("h", frame, "html"))).toBe(true);
     expect(supportsSectionAnchor(makeCard("m", frame, "md"))).toBe(true);
     expect(supportsSectionAnchor(makeCard("d", frame, "diff"))).toBe(true);
-    expect(supportsSectionAnchor(makeCard("x", frame, "x-post"))).toBe(false);
     expect(supportsSectionAnchor(makeCard("i", frame, "image"))).toBe(false);
     expect(supportsSectionAnchor(makeCard("t", frame, "trace"))).toBe(false);
   });

@@ -30,13 +30,11 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
   humanCaller,
   makeMark,
   cid,
-  makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import { SUPPORTED_ASSET_TYPES_MESSAGE } from "../../control/assets.ts";
 import { API_ROUTES, openApiDocument } from "../../domain/api.ts";
@@ -118,7 +116,6 @@ const harness = async ({
     makeFakeBoardStore({ cards, marks }).layer,
     capture.layer,
     bus.layer,
-    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     authOptions ? AuthStoreLayer(authOptions) : makeFakeAuthStore(humans).layer,
     workspaceStore.layer,
   );
@@ -777,7 +774,6 @@ describe("adapters/http/server auth", () => {
       makeFakeBoardStore().layer,
       makeFakeCapture("ready").layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
@@ -893,13 +889,9 @@ describe("adapters/http/server auth", () => {
     const { base } = await harness();
     const token = await enrollAgent(base, ["read", "write"]);
     expect((await call(base, "/v1/board", { token })).status).toBe(200);
-    const ingest = await call(base, "/v1/ingest/x", {
-      method: "POST",
-      token,
-      json: { refs: ["111"], idempotencyKey: "i" },
-    });
-    expect(ingest.status).toBe(403);
-    expect((await bodyAs<ErrorBody>(ingest)).error.message).toContain("'ingest'");
+    const webhook = await call(base, "/v1/webhooks", { method: "POST", token, json: {} });
+    expect(webhook.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(webhook)).error.message).toContain("'webhooks'");
     const approve = await call(base, "/auth/approve", { method: "POST", token, json: { userCode: "x", scopes: [] } });
     expect(approve.status).toBe(403);
     expect((await bodyAs<ErrorBody>(approve)).error.message).toBe("human-only action; agent tokens cannot do this");
@@ -1166,7 +1158,6 @@ describe("adapters/http/server cards", () => {
     ["GET", "/v1/cards/hero/history?limit=0", undefined, "history query failed validation"],
     ["PUT", "/v1/cards/hero", {}, "send If-Match: <baseVersion> to update, or If-None-Match: * to create"],
     ["POST", "/v1/cards/revert", {}, "revert failed validation"],
-    ["POST", "/v1/ingest/x", {}, "ingest failed validation"],
   ])("%s %s explains why it was refused", async (method, path, json, message) => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const res = await call(base, path, { method, json });
@@ -1339,7 +1330,7 @@ describe("adapters/http/server cards", () => {
   });
 });
 
-describe("adapters/http/server palette, marks, ingest, webhooks", () => {
+describe("adapters/http/server palette, marks, webhooks", () => {
   it("switches the palette on both the canonical path and the web UI alias", async () => {
     const { base } = await harness();
     expect(await body(await call(base, "/v1/palette", { method: "PUT", json: { palette: "black" } }))).toMatchObject({
@@ -1799,16 +1790,6 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     ]);
   });
 
-  it("ingests X posts with the idempotency header", async () => {
-    const { base } = await harness();
-    const res = await call(base, "/v1/ingest/x", {
-      method: "POST",
-      json: { refs: ["https://x.com/a/status/111"] },
-      headers: { "idempotency-key": "i1" },
-    });
-    expect(await body(res)).toMatchObject({ cards: [{ kind: "x-post" }] });
-  });
-
   it("registers and deletes tailnet webhooks", async () => {
     const { base } = await harness();
     const created = await call(base, "/v1/webhooks", {
@@ -1928,10 +1909,10 @@ describe("adapters/http/server edge bounds", () => {
   it("ignores a blank Idempotency-Key header and keeps the key in the body", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const write = () =>
-      call(base, "/v1/ingest/x", {
+      call(base, "/v1/cards/hero/fork", {
         method: "POST",
         headers: { "Idempotency-Key": " " },
-        json: { refs: ["111"], idempotencyKey: "body-key" },
+        json: { idempotencyKey: "body-key" },
       });
     expect((await write()).status).toBe(200);
   });
@@ -2123,7 +2104,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(41);
+    expect(listed.result.tools).toHaveLength(40);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

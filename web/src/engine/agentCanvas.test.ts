@@ -7,8 +7,6 @@ import { toPrimitive } from "./server-sync/inkDecode";
 import { parseBridgeMessage } from "./bridge";
 import { elementBadge } from "./agentPaste";
 import { noteWire } from "./noteWire";
-import { availableXModes } from "../primitives/XPostCard";
-import { readerImages } from "../primitives/XReader";
 
 const prim = (over: Partial<AgentPrimitive>): AgentPrimitive => ({ id: "p1", kind: "rect", x: 10, y: 20, w: 100, h: 50, color: "#2f3cff", ...over });
 
@@ -115,33 +113,5 @@ describe("element notes", () => {
     const wire = noteWire({ cardId: "hero", note: { text: "", dx: 32, dy: 10 }, element }, frame);
     expect(wire.target).toEqual({ cardId: "hero", x: 0, y: 0, w: 100, h: 100, element });
     expect(noteWire({ cardId: "hero", note: { text: "", dx: 32, dy: 10 } }, frame).target).not.toHaveProperty("element");
-  });
-});
-
-describe("XPostCard modes", () => {
-  const post = { url: "https://x.com/a/status/1", author: { name: "A", handle: "a" }, text: "t", mediaUrls: ["https://video.twimg.com/v.mp4", "https://pbs.twimg.com/p.jpg"] };
-
-  it("prefers native video, then the 2x shot, then reader text", () => {
-    const video = { type: "video" as const, url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" };
-    const snapshot = { url: "/a/x-1.png", width: 600, height: 400 };
-    expect(availableXModes({ ...post, media: [video], snapshot }, true)).toEqual(["video", "shot", "reader"]);
-    expect(availableXModes({ ...post, snapshot }, false)).toEqual(["reader"]);
-    expect(availableXModes({ ...post, snapshot }, true)).toEqual(["shot", "reader"]);
-    expect(availableXModes({ ...post, pending: true }, true)).toEqual(["reader"]);
-    expect(availableXModes(undefined, true)).toEqual(["reader"]);
-  });
-
-  it("never puts an mp4 into the reader's image grid", () => {
-    expect(readerImages(post)).toEqual(["https://pbs.twimg.com/p.jpg"]);
-    expect(
-      readerImages({
-        ...post,
-        media: [
-          { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
-          { type: "video", url: "https://video.twimg.com/w.mp4" },
-          { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
-        ],
-      }),
-    ).toEqual(["https://pbs.twimg.com/v.jpg", "https://pbs.twimg.com/p.jpg"]);
   });
 });

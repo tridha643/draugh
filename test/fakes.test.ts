@@ -5,7 +5,6 @@ import { AuthStore } from "../src/ports/auth.ts";
 import { CaptureService } from "../src/ports/capture.ts";
 import { EventBus } from "../src/ports/events.ts";
 import { BoardStore, type CommitCardInput } from "../src/ports/board-store.ts";
-import { XHydrator } from "../src/ports/hydrator.ts";
 import {
   FIXED_NOW,
   agentCaller,
@@ -19,11 +18,8 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeMark,
-  makeXPostSnapshot,
   mid,
-  tid,
   webhookReg,
 } from "./fakes.ts";
 
@@ -44,7 +40,7 @@ const commitInput = (overrides: Partial<CommitCardInput> = {}): CommitCardInput 
 describe("test/fakes", () => {
   it("exposes human and agent caller fixtures", () => {
     expect(humanCaller.kind).toBe("human");
-    expect([...humanCaller.scopes]).toEqual(["read", "write", "edit", "ingest", "webhooks"]);
+    expect([...humanCaller.scopes]).toEqual(["read", "write", "edit", "webhooks"]);
     expect(agentCaller).toMatchObject({ kind: "agent", instance: "codex@vps-1" });
     expect([...agentCaller.scopes]).toEqual(["read", "write", "edit"]);
   });
@@ -142,26 +138,6 @@ describe("test/fakes", () => {
     expect(capture.status).toBe("offline");
     expect(Exit.isFailure(await Effect.runPromiseExit(capture.shape.renderCard(card, "night")))).toBe(true);
     expect(capture.renders).toEqual(["card:hero:night", "mark:m1:floor:black", "mark:m2:hero:light"]);
-  });
-
-  it("hydrator serves known snapshots and records calls", async () => {
-    const hydrator = makeFakeHydrator([makeXPostSnapshot("123", { text: "hello" })]);
-    const ref = { id: tid("123"), url: "https://x.com/alice/status/123", authorHandle: "alice" };
-    const program = Effect.gen(function* () {
-      return yield* (yield* XHydrator).hydrate(ref, { includeThread: true });
-    });
-    expect(await Effect.runPromise(Effect.provide(program, hydrator.layer))).toMatchObject({
-      id: "123",
-      text: "hello",
-    });
-    const missing = await Effect.runPromiseExit(
-      hydrator.shape.hydrate({ ...ref, id: tid("9") }, { includeThread: false }),
-    );
-    expect(Exit.isFailure(missing)).toBe(true);
-    expect(hydrator.calls).toEqual([
-      { id: "123", includeThread: true },
-      { id: "9", includeThread: false },
-    ]);
   });
 
   it("auth store runs the device-code flow and hands out the token once", async () => {

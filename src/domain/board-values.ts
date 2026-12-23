@@ -1,16 +1,5 @@
 // why: web code imports this file, so it must not import `effect` or `node:`.
-export const CARD_KINDS = [
-  "html",
-  "md",
-  "diff",
-  "shader",
-  "x-post",
-  "image",
-  "code",
-  "terminal",
-  "json",
-  "trace",
-] as const;
+export const CARD_KINDS = ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
 export const PALETTES = ["light", "peach", "black", "night"] as const;

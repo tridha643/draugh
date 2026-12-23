@@ -78,7 +78,7 @@ describe("openLink bridge messages", () => {
       expect(parseBridgeMessage({ type: "desk:open", href })).toBeNull();
     }
     expect(externalHref("ftp://example.com")).toBeNull();
-    expect([isSafeHref("https://x.com/a"), isSafeHref("javascript:1")]).toEqual([true, false]);
+    expect([isSafeHref("https://example.com/a"), isSafeHref("javascript:1")]).toEqual([true, false]);
   });
 
   it("opens an external link only after the human confirms its destination", () => {
@@ -232,7 +232,7 @@ describe("engaged-card gesture forwarding", () => {
   });
 
   it("allows only http(s) and safe /a/ asset URLs in isSafeMediaUrl", () => {
-    for (const ok of ["https://pbs.twimg.com/a.jpg", "http://127.0.0.1:4242/a/img.png", "/a/shot-1.png"]) {
+    for (const ok of ["https://cdn.example.com/a.jpg", "http://127.0.0.1:4242/a/img.png", "/a/shot-1.png"]) {
       expect(isSafeMediaUrl(ok)).toBe(true);
     }
     for (const bad of ["javascript:alert(1)", "data:image/svg+xml,<svg/>", "file:///etc/passwd", "//evil.com/a.png", "/a/../etc/passwd", ""]) {

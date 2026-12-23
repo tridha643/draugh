@@ -50,7 +50,7 @@ interface ShareMenuProps {
   readonly card: Card;
   readonly client: DeskClient;
   readonly getShareUrl: () => string;
-  readonly urlNoun?: "artifact" | "post" | "image";
+  readonly urlNoun?: "artifact" | "image";
   readonly png: boolean;
   readonly onNotify: (text: string) => void;
 }

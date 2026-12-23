@@ -10,7 +10,7 @@ import type { DiveKind } from "./diveKind";
 
 export type DiveViewport = "desktop" | "mobile";
 
-const URL_NOUN = { "x-post": "post", image: "image", frame: "artifact" } as const satisfies Record<DiveKind, string>;
+const URL_NOUN = { image: "image", frame: "artifact" } as const satisfies Record<DiveKind, string>;
 
 export function useSwitcherDismiss(pickerOpen: boolean, switcherRef: RefObject<HTMLDivElement | null>, setPickerOpen: (open: boolean) => void): void {
   useEffect(() => {

@@ -91,7 +91,7 @@ export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
 }
 
 export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
-  return card.kind !== "x-post" && card.kind !== "image" && card.kind !== "trace";
+  return card.kind !== "image" && card.kind !== "trace";
 }
 
 type CardAtPoint = (cards: readonly Card[], p: Point) => Card | null | undefined;

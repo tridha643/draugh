@@ -63,7 +63,6 @@ describe("Deep Dive red pen", () => {
   it("takes ink on live documents and images, not on readers that cannot place it", () => {
     expect(canDiveInk(card("a", "html"))).toBe(true);
     expect(canDiveInk(card("a", "image"))).toBe(true);
-    expect(canDiveInk(card("a", "x-post"))).toBe(false);
     expect(canDiveInk(card("a", "trace"))).toBe(false);
   });
 

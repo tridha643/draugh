@@ -39,7 +39,7 @@ const closestToWheel = (event: WheelEvent, selector: string): HTMLElement | null
 function readerUnderWheel(event: WheelEvent, cardEl: HTMLElement | null): HTMLElement | null {
   const detail = closestToWheel(event, ".trace-step__detail");
   if (hasRoomAhead(detail, null, event.deltaY)) return detail;
-  return cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
+  return cardEl?.querySelector<HTMLElement>(".trace-card__scroll") ?? null;
 }
 
 // why: cards cover most of a Board, so only a card you picked may take the wheel from panning.

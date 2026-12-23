@@ -80,7 +80,8 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         if (!card) return null;
         return await sql<CardRevision[]>`
           select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_card_revisions
-          where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`;
+          where board=${key} and card=${id} and kind in ${sql(card.kind === "json" ? ["json", "x-post"] : [card.kind])}
+            and author is not null order by ordinal desc limit ${limit}`;
       }),
     boardHistory: (limit) =>
       runDatabaseCall(

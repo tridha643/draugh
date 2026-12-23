@@ -85,6 +85,7 @@ describe("web embed", () => {
     expect(toEmbedSrc("https://www.youtube.com/@channel")).toBe("https://www.youtube.com/@channel");
     expect(toEmbedSrc("https://vimeo.com/channels/staff")).toBe("https://vimeo.com/channels/staff");
     expect(toEmbedSrc("https://www.figma.com/community")).toBe("https://www.figma.com/community");
+    expect(toEmbedSrc("https://x.com/user/status/1234567")).toBe("https://x.com/user/status/1234567");
     expect(toEmbedSrc("http://localhost:5173/docs")).toBe("http://localhost:5173/docs");
   });
 
@@ -121,7 +122,7 @@ describe("HTML snippet paste", () => {
 
   it("ignores plain text, URLs, and comparison operators", () => {
     expect(looksLikeHtmlSnippet("hello world")).toBe(false);
-    expect(looksLikeHtmlSnippet("https://x.com/a/status/1")).toBe(false);
+    expect(looksLikeHtmlSnippet("https://example.com/a")).toBe(false);
     expect(looksLikeHtmlSnippet("a < b and c > d")).toBe(false);
     expect(looksLikeHtmlSnippet("<")).toBe(false);
     expect(looksLikeHtmlSnippet("< 3")).toBe(false);

@@ -55,43 +55,7 @@ const imageBlock = (card: MarkdownCard): string =>
     onSome: ({ url, alt }) => `![${altText(alt === undefined || alt === "" ? card.title : alt)}](${url})`,
   });
 
-const decodeXPost = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      url: Schema.String,
-      authorHandle: Schema.NullOr(Schema.String),
-      authorName: Schema.NullOr(Schema.String),
-      text: Schema.NullOr(Schema.String),
-      articleMarkdown: Schema.NullOr(Schema.String),
-      quoteText: Schema.NullOr(Schema.String),
-      mediaUrls: Schema.Array(Schema.String),
-      thread: Schema.Array(Schema.Struct({ authorHandle: Schema.NullOr(Schema.String), text: Schema.String })),
-    }),
-  ),
-);
-
-const handleOf = (handle: string | null): string => `@${handle ?? "unknown"}`;
-
-const blockquote = (text: string): string =>
-  text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n");
-
-const xPostBlocks = (card: MarkdownCard): ReadonlyArray<string | null> =>
-  Option.match(decodeXPost(card.content), {
-    onNone: () => [fence(card.content, "json")],
-    onSome: (post) => [
-      `**${post.authorName ?? "Unknown"}** (${handleOf(post.authorHandle)}) · [View on X](${post.url})`,
-      post.text,
-      post.quoteText === null ? null : blockquote(post.quoteText),
-      post.articleMarkdown,
-      ...post.thread.map((reply) => `**${handleOf(reply.authorHandle)}**: ${reply.text}`),
-      ...post.mediaUrls.map((url) => `![media](${url})`),
-    ],
-  });
-
-type Flatten = (card: MarkdownCard, opts: MarkdownExportOptions) => ReadonlyArray<string | null>;
+type Flatten = (card: MarkdownCard, opts: MarkdownExportOptions) => ReadonlyArray<string>;
 
 const heading = (card: MarkdownCard): string => `## ${card.title}`;
 
@@ -105,12 +69,11 @@ const FLATTEN = {
   shader: (card) => [heading(card), fence(card.content, "glsl")],
   html: (card, opts) => [heading(card), `[Open live card](${opts.liveUrl})`, htmlNote(card.content)],
   image: (card) => [heading(card), imageBlock(card)],
-  "x-post": (card) => [heading(card), ...xPostBlocks(card)],
 } satisfies Record<CardKind, Flatten>;
 
 export const cardMarkdown = (card: MarkdownCard, opts: MarkdownExportOptions): string => {
   const blocks = FLATTEN[card.kind](card, opts)
-    .map((block) => (block ?? "").trim())
+    .map((block) => block.trim())
     .filter((block) => block !== "");
   return `${blocks.join("\n\n")}\n`;
 };

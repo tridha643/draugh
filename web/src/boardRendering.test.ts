@@ -7,7 +7,6 @@ import { Minimap } from "./components/Minimap";
 import * as inkBounds from "./engine/inkShapeBounds";
 import * as minimap from "./engine/minimap";
 import { TraceCard } from "./primitives/TraceCard";
-import { XPostCard } from "./primitives/XPostCard";
 import type { Card, InkShape } from "./types";
 
 let host: HTMLDivElement;
@@ -69,13 +68,10 @@ it("skips collapsed minimap geometry and reopens at the latest camera", () => {
   expect(view()).not.toBe(reopened);
 });
 
-it.each(["x-post", "trace"] as const)(
-  "hides an old %s revision immediately even if its replacement fails",
-  async (kind) => {
-    const content =
-      kind === "trace"
-        ? { title: "previous trace", steps: [] }
-        : { text: "previous post", author: { handle: "a", name: "a" } };
+it(
+  "hides an old trace revision immediately even if its replacement fails",
+  async () => {
+    const content = { title: "previous trace", steps: [] };
     const fetchContent = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ content: JSON.stringify(content) }))
@@ -83,7 +79,7 @@ it.each(["x-post", "trace"] as const)(
     vi.stubGlobal("fetch", fetchContent);
     const render = (rev: number) => {
       const card: Card = {
-        kind,
+        kind: "trace",
         rev,
         title: "card",
         id: "p",
@@ -91,9 +87,7 @@ it.each(["x-post", "trace"] as const)(
         order: 1,
       };
       const props = { card, rank: 1, selected: false, onExpand: vi.fn(), onContentHeight: vi.fn() };
-      flushSync(() =>
-        root.render(kind === "trace" ? createElement(TraceCard, props) : createElement(XPostCard, props)),
-      );
+      flushSync(() => root.render(createElement(TraceCard, props)));
     };
     render(1);
     await vi.waitFor(() => expect(host.textContent).toContain("previous"));

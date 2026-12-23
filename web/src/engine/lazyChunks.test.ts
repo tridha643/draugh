@@ -62,7 +62,6 @@ describe("first-paint module graph", () => {
         "components/FeedPanel.tsx",
         "components/ShortcutsModal.tsx",
         "primitives/TraceCard.tsx",
-        "primitives/XPostCard.tsx",
       ]) {
         expect(files.has(resolve(SRC, lazy)), lazy).toBe(false);
       }

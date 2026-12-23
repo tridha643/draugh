@@ -1,4 +1,4 @@
-// why: launching and rendering are awaits, so each ends in its own step. Not checked: page reuse, the two-permit pool and X.com shots.
+// why: launching and rendering are awaits, so each ends in its own step. Not checked: page reuse and the two-permit pool.
 type Renderer = "none" | "launching" | "memoized";
 
 let renderer: Renderer = "none";

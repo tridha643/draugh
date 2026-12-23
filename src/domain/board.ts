@@ -10,7 +10,7 @@ import { AgentPrimitive, CanvasShape, CanvasFrame } from "./canvas-shapes.ts";
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
 
-export const SCOPES = [...AGENT_SCOPES, "ingest", "webhooks"] as const;
+export const SCOPES = [...AGENT_SCOPES, "webhooks"] as const;
 export const Scope = Schema.Literals(SCOPES);
 export type Scope = typeof Scope.Type;
 

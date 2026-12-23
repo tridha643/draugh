@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { decodeDeskEnv } from "./domain/env.ts";
 import { isDeskError, toApiErrorEnvelope } from "./ports/errors.ts";
@@ -32,7 +31,6 @@ const USAGE = `Usage: draugh <command>
   marks [--open] [--json|--tern]          Human red-pen marks, optionally as a native Tern table
   read <card-id> [--raw]                  Card content + base version
   put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
-  ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
   watch [--since seq] [--compact|--marks] Stream board events as NDJSON; --marks prints one line per Send to
                                           agent review (every board over --url unless --board is set)
@@ -88,7 +86,7 @@ const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number>
   return command({
     cli,
     io: withExeDevToken(cli, io),
-    env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT, existsSync),
+    env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT),
   });
 };
 

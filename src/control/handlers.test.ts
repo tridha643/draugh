@@ -10,9 +10,7 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeEvent,
-  makeXPostSnapshot,
   mid,
   iid,
   webhookReg,
@@ -30,13 +28,7 @@ const harness = (cards: ReadonlyArray<CardRecord> = []) => {
   const git = makeFakeBoardStore({ cards });
   const capture = makeFakeCapture();
   const bus = makeFakeEventBus();
-  const layer = Layer.mergeAll(
-    git.layer,
-    capture.layer,
-    bus.layer,
-    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    makeFakeAuthStore(humans).layer,
-  );
+  const layer = Layer.mergeAll(git.layer, capture.layer, bus.layer, makeFakeAuthStore(humans).layer);
   const handlers = Effect.runSync(Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => 3 }), layer));
   return { handlers, capture, bus };
 };
@@ -127,7 +119,7 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect((await handlers.listMarks({ status: "all" }, agentCaller)).items).toHaveLength(2);
   });
 
-  it("routes reads, history, test card, ingest, crops, and palette through the control layer", async () => {
+  it("routes reads, history, test card, crops, and palette through the control layer", async () => {
     const { handlers } = harness([makeCard("a")]);
     expect((await handlers.snapshot({}, agentCaller)).cards.map((c) => c.id)).toEqual(["a"]);
     expect(await handlers.getCard(cid("missing"), {}, agentCaller)).toBeNull();
@@ -136,10 +128,8 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect(revision).toBeDefined();
     expect(await handlers.cardContentAt(cid("a"), revision?.sha ?? "")).toBe("<main>a</main>");
     expect((await handlers.sendTestCard(agentCaller)).id).toBe("welcome");
-    const ingester = { ...agentCaller, scopes: new Set(["ingest"] as const) };
-    expect((await handlers.ingestX({ refs: ["111"], idempotencyKey: "k" }, ingester)).cards[0]?.id).toBe("x-111");
     expect(await handlers.getMarkCropPng(mid("m9"))).toBeNull();
-    expect(await handlers.setPalette({ palette: "black" }, humanCaller)).toEqual({ palette: "black", seq: 4 });
+    expect(await handlers.setPalette({ palette: "black" }, humanCaller)).toEqual({ palette: "black", seq: 3 });
   });
 
   it("streams backlog events from other instances for agents, every event for human tabs, and enforces read scope", async () => {
