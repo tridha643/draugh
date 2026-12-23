@@ -965,6 +965,8 @@ describe("adapters/http/sandbox bridge", () => {
     it("never moves the board on a scroll the browser already gave to the card", () => {
       const bridge = runBridge(cid("hero"));
       expect(wheel({ deltaY: 30, timeStamp: 1000, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: 10, timeStamp: 1016, cancelable: false, metaKey: true })).toBe(false);
+      expect(wheel({ deltaY: 5, timeStamp: 1032, cancelable: false, ctrlKey: true })).toBe(false);
       expect(wheelPosts(bridge)).toEqual([]);
     });
 

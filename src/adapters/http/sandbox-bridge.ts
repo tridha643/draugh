@@ -369,12 +369,12 @@ export const BRIDGE_TEMPLATE = `(() => {
     return true;
   };
   addEventListener("wheel", (event) => {
+    // Native scroll momentum still belongs to the Card if a modifier is pressed mid-gesture.
+    if (!event.cancelable) { wheelOwner = "native"; return; }
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom) {
       const wait = event.timeStamp - wheelAt, swiped = startsSwipe(event, wait);
       wheelAt = event.timeStamp;
-      // Once the card scrolls, Safari and Chrome send the rest of that gesture as uncancelable. The next cancelable event starts a new one.
-      if (!event.cancelable) { wheelOwner = "native"; return; }
       const held = wheelOwner !== "native" && wait <= ${WHEEL_LOCK_MS} && !swiped;
       wheelOwner = held ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
       if (wheelOwner === "card") return;
