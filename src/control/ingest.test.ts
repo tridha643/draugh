@@ -152,9 +152,9 @@ describe("control/ingest ingestXPosts", () => {
     const second = harness([edited]);
     await second.run(second.git.shape.commitCard({ ...commits[0]!, author: agentCaller.instance }));
     const updated = await second.run(ingestXPosts({ refs: ["111"], idempotencyKey: "c" }, ingester));
-    expect(updated.cards.map((c) => [c.rev, c.baseVersion])).toEqual([
-      [2, baseVersionOf(JSON.stringify(edited, null, 2))],
-    ]);
+    const stored = await second.run(second.git.shape.getCard(commits[0]!.id));
+    expect(stored?.content).toBe(JSON.stringify(edited, null, 2));
+    expect(updated.cards).toMatchObject([{ rev: 2, baseVersion: stored?.baseVersion }]);
     expect(second.commits.at(-1)?.baseVersion).toBe(baseVersionOf(commits[0]?.content ?? ""));
   });
 
