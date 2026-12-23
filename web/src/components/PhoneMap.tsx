@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { fitBounds, PHONE_FIT_PADDING, type Camera } from "../engine/camera";
 import type { OrderedCard } from "../engine/cardOrder";
-import { nearestCard } from "../engine/cardSwipe";
+import { cardInView } from "../engine/cardSwipe";
 import { tickHaptic } from "../engine/haptics";
 import { minimapTransform } from "../engine/minimap";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
@@ -22,7 +22,6 @@ const MAP_PAD = 12;
 const MAP_MAX = { w: 400, h: 300 };
 const MAP_CHROME_H = 230;
 const ROOM_ABOVE_PX = 140;
-const CLOSE_UP_RATIO = 0.7;
 const EMPTY: Bounds = { x: 0, y: 0, w: 1, h: 1 };
 
 interface Press {
@@ -65,9 +64,7 @@ export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapP
   const scale = Math.min((mapW - 2 * MAP_PAD) / bounds.w, Math.min(MAP_MAX.h, viewport.h - MAP_CHROME_H) / bounds.h);
   const mapH = bounds.h * scale + 2 * MAP_PAD;
   const layout = minimapTransform(bounds, { w: mapW, h: mapH }, MAP_PAD);
-  const from = cameFrom ?? cam.camera;
-  const nearest = nearestCard(cards, from, viewport);
-  const here = nearest && from.z > fit(nearest).z * CLOSE_UP_RATIO ? nearest : null;
+  const here = cardInView(cards, cameFrom ?? cam.camera, viewport, fit);
   const count = (card: Card): string => `${ordered.findIndex((item) => item.card.id === card.id) + 1}/${cards.length}`;
 
   const open = (): void => {
