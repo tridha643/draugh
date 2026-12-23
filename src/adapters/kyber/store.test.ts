@@ -180,6 +180,10 @@ describe("adapters/kyber/store", () => {
       await run(store.createMark(mark));
       expect((await run(store.createMark(mark))).replayed).toBe(true);
       await run(store.setHumanCanvas([{ ...shape, id: other }], [], human));
+      expect(await errorOf(store.createMark({ ...mark, idempotencyKey: other }))).toMatchObject({
+        _tag: "NotFoundError",
+        message: `shape ${key} not found on the board.`,
+      });
       const snapshot = await run((await open(dir)).snapshot());
       expect(snapshot.canvasShapes).toEqual([{ ...shape, id: other }]);
       expect(snapshot.marks[0]?.target.ref).toBeUndefined();
@@ -663,7 +667,7 @@ describe("adapters/kyber/store", () => {
     withTempBoard(async (dir) => {
       const unkeyed = markDraft("m1");
       const draft = { ...unkeyed, idempotencyKey: "local-1" };
-      const { mark } = await run((await open(dir)).createMark(draft));
+      const { mark } = await run((await openWithCards(dir, ["welcome"])).createMark(draft));
       const store = await open(dir);
       const edited = await run(store.seedMark({ ...mark, text: "edited" }));
       expect(await run(store.createMark(draft))).toEqual({ mark: edited, replayed: true });

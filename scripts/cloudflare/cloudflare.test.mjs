@@ -606,6 +606,38 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("checks card pins on create and edit, then keeps the note on the floor after deletion", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const post = (body) => h.req("/v1/marks", { method: "POST", body: JSON.stringify(body) });
+    const edit = (body) => h.req("/v1/marks/m1", { method: "PATCH", body: JSON.stringify(body) });
+    const floor = { cardId: null, x: 1, y: 2, w: 3, h: 4 };
+    const box = { ...floor, cardId: "plan" };
+    const pin = { ref: { kind: "card", id: "plan" } };
+    for (const target of [box, pin, { ...box, ...pin }]) assert.equal((await post({ target })).status, 404);
+    assert.equal((await post({ cardId: "plan" })).status, 404);
+    const req = { target: floor, anchor: { x: 20, y: 30 }, text: "keep", idempotencyKey: "m" };
+    const mark = await (await post(req)).json();
+    assert.equal(mark.id, "m1");
+    assert.deepEqual(mark.target, floor);
+    for (const target of [box, pin]) assert.equal((await edit({ target, text: "lost" })).status, 404);
+    assert.equal((await edit({ target: { ...floor, ...pin } })).status, 400);
+    assert.equal(h.store.getBoardState("main").seq, 1);
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content: "plan" }) });
+    assert.deepEqual((await (await edit({ target: box })).json()).target, box);
+    const pinned = { ...req, target: pin, idempotencyKey: "p" };
+    assert.equal((await (await post(pinned)).json()).target.cardId, "plan");
+    await h.req("/v1/cards/plan", { method: "DELETE" });
+    const detached = { cardId: null, ...req.anchor, w: 0, h: 0 };
+    const saved = h.store.getBoardState("main");
+    assert.deepEqual(saved.marks.map((m) => [m.target, m.text, m.seq, m.feedbackSeq]), [
+      [detached, "keep", 5, 3], [detached, "keep", 5, 4],
+    ]);
+    assert.deepEqual((await (await post(pinned)).json()).target, detached);
+    assert.equal(h.broadcasts.length, 5);
+    assert.deepEqual((await (await edit({ target: floor })).json()).target, floor);
+  });
+
   it("answers a retried mark with the one it made before", async () => {
     const h = makeHarness();
     try {
