@@ -55,7 +55,7 @@ export function MapPanel({ board, layout, height, here, aim, count, onPick, root
   return (
     <>
       <div className="phone-map__head">
-        <span className="phone-map__title">{shown?.title ?? "Whole Board"}</span>
+        <span className="phone-map__title">{shown?.title ?? `${cards.length} Cards`}</span>
         <span className="phone-map__count">{shown && count(shown)}</span>
         <button type="button" className="phone-map__all" data-aimed={aim === "board" || undefined} onClick={() => onPick("board")}>
           Whole Board

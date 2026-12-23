@@ -86,6 +86,7 @@ it("opens the map on a tap, goes to the tapped Card and closes", async () => {
   expect(find(BUTTON).getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelectorAll(`${PANEL} [data-map-card]`)).toHaveLength(3);
   expect(host.querySelector(`${PANEL} [aria-current]`)).toBeNull();
+  expect(find(".phone-map__title").textContent).toBe("3 Cards");
   await click('[data-map-card="b"]');
   expect(host.querySelector(PANEL)).toBeNull();
   expect(centered()).toBe("b");
