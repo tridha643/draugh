@@ -7,6 +7,8 @@ export const OSCILLATION_WINDOW_MS = 250;
 export const TRAILING_MEASURE_MS = 350;
 
 export const WHEEL_LOCK_MS = 350;
+const SWIPE_GAP_MS = 80;
+const FADING_STEP_PX = 3;
 
 // why: Safari gives scrolling, 3D, blurred, fixed and animated content its own layer, and one inside the Board makes the whole Board a full-size layer.
 const LAYER_CHECK_FIRST_MS = 400;
@@ -357,13 +359,23 @@ export const BRIDGE_TEMPLATE = `(() => {
     const max = horizontal ? root.scrollWidth - (window.innerWidth || 0) : root.scrollHeight - (window.innerHeight || 0);
     return delta < 0 ? pos > 0 : pos < max - 1;
   };
-  let wheelOwner = "", wheelAt = -Infinity, scrollRest = 0;
+  let wheelOwner = "", wheelAt = -Infinity, swipeAbove = Infinity, scrollRest = 0;
+  // Same rule as createSwipeDetector in web/src/engine/wheelTarget.ts.
+  const startsSwipe = (event, wait) => {
+    const distance = Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY));
+    if (wait >= ${SWIPE_GAP_MS}) { swipeAbove = wait <= ${WHEEL_LOCK_MS} ? Math.max(${FADING_STEP_PX}, distance * 2) : Infinity; return false; }
+    if (distance <= swipeAbove) return false;
+    swipeAbove = Infinity;
+    return true;
+  };
   addEventListener("wheel", (event) => {
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom) {
-      // Safari and Chrome send the rest of a gesture as uncancelable once the card scrolls, so the board must not move on those too.
-      const held = !event.cancelable || event.timeStamp - wheelAt <= ${WHEEL_LOCK_MS};
+      const wait = event.timeStamp - wheelAt, swiped = startsSwipe(event, wait);
       wheelAt = event.timeStamp;
+      // Once the card scrolls, Safari and Chrome send the rest of that gesture as uncancelable. The next cancelable event starts a new one.
+      if (!event.cancelable) { wheelOwner = "native"; return; }
+      const held = wheelOwner !== "native" && wait <= ${WHEEL_LOCK_MS} && !swiped;
       wheelOwner = held ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
       if (wheelOwner === "card") return;
     }

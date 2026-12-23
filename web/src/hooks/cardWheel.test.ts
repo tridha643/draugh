@@ -61,6 +61,24 @@ describe("createCardWheel", () => {
     expect(wheel(detail, 40, nextGesture)).toBe(false);
   });
 
+  it("scrolls the Card again when the open trace step closes mid-gesture", () => {
+    const { reader, detail, wheel } = mountTraceCard(1);
+    wheel(detail, 30);
+    detail.remove();
+    expect(wheel(reader, 30, 112)).toBe(true);
+    expect([detail.scrollTop, reader.scrollTop]).toEqual([30, 30]);
+  });
+
+  it("keeps a Board pan's momentum, then gives a new swipe to the selected Card", () => {
+    const { reader, wheel } = mountTraceCard(1);
+    for (const deltaY of [30, 12, 3, 1]) expect(wheel(document.body, deltaY)).toBe(false);
+    for (const deltaY of [1, 1]) expect(wheel(reader, deltaY, 90)).toBe(false);
+    expect(wheel(reader, 2, 100)).toBe(false);
+    expect(wheel(reader, 9)).toBe(true);
+    expect(wheel(reader, 20)).toBe(true);
+    expect(reader.scrollTop).toBe(29);
+  });
+
   it("keeps scrolling a Card whose id is canvas", () => {
     const { reader, wheel } = mountTraceCard(1, "canvas");
     expect([wheel(reader, 10), wheel(reader, 10)]).toEqual([true, true]);

@@ -1,5 +1,5 @@
 import type { Camera } from "../engine/camera";
-import { BOARD_WHEEL, hasScrollRoom, heldWheelTarget, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
+import { BOARD_WHEEL, createSwipeDetector, hasScrollRoom, heldWheelTarget, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
 import { LOD_ZOOM } from "../primitives/ArtifactCard";
 import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
 import type { RootRect } from "./rootRect";
@@ -42,12 +42,16 @@ function readerUnderWheel(event: WheelEvent, cardEl: HTMLElement | null): HTMLEl
 }
 
 // why: cards cover most of a Board, so only a card you picked may take the wheel from panning.
-const isPicked = (cardEl: HTMLElement | null): boolean => cardEl?.matches("[data-selected], [data-engaged]") ?? false;
+function canTakeWheel(cardEl: HTMLElement | null, reader: HTMLElement | null, deltaY: number): boolean {
+  const cardId = cardEl?.dataset.cardId ?? null;
+  return cardEl?.matches("[data-selected], [data-engaged]") === true && hasRoomAhead(reader, cardId, deltaY);
+}
 
 export function createCardWheel(
   cameraRef: React.RefObject<Camera>,
   rootRectRef: React.RefObject<RootRect>,
 ): (event: WheelEvent) => boolean {
+  const startsSwipe = createSwipeDetector();
   let wheelLock: WheelLockState = { target: null, at: 0 };
   let reader: HTMLElement | null = null;
   let unscrolled = 0;
@@ -60,13 +64,14 @@ export function createCardWheel(
   return (event) => {
     const zoom = cameraRef.current.z;
     if (event.ctrlKey || event.metaKey || zoom < LOD_ZOOM) return false;
+    if (startsSwipe(event)) wheelLock = { target: null, at: 0 };
     const cardEl = closestToWheel(event, ".card[data-card-id]");
     const cardId = cardEl?.dataset.cardId ?? null;
-    if (cardId === null || heldWheelTarget(wheelLock, event.timeStamp) !== cardId) {
+    if (heldWheelTarget(wheelLock, event.timeStamp) !== cardId || !cardEl?.contains(reader)) {
       reader = readerUnderWheel(event, cardEl);
       unscrolled = 0;
     }
-    const scrollable = isPicked(cardEl) && hasRoomAhead(reader, cardId, event.deltaY);
+    const scrollable = canTakeWheel(cardEl, reader, event.deltaY);
     const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
     const decision = resolveWheelTarget(wheelLock, event.timeStamp, { cardId, scrollable, vertical });
     wheelLock = decision.next;

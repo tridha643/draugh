@@ -16,6 +16,27 @@ export interface WheelHitInfo {
   readonly vertical: boolean;
 }
 
+const SWIPE_GAP_MS = 80;
+const FADING_STEP_PX = 3;
+
+// why: wheel events carry no gesture phase, but momentum never grows, so steps that more than double after a gap mean a new swipe.
+export function createSwipeDetector(): (event: Pick<WheelEvent, "deltaX" | "deltaY" | "timeStamp">) => boolean {
+  let at = -Infinity;
+  let swipeAbove = Infinity;
+  return ({ deltaX, deltaY, timeStamp }) => {
+    const wait = timeStamp - at;
+    const distance = Math.max(Math.abs(deltaX), Math.abs(deltaY));
+    at = timeStamp;
+    if (wait >= SWIPE_GAP_MS) {
+      swipeAbove = wait <= WHEEL_LOCK_MS ? Math.max(FADING_STEP_PX, distance * 2) : Infinity;
+      return false;
+    }
+    if (distance <= swipeAbove) return false;
+    swipeAbove = Infinity;
+    return true;
+  };
+}
+
 export const heldWheelTarget = (lock: WheelLockState, now: number): WheelTarget | null =>
   lock.target !== null && now - lock.at <= WHEEL_LOCK_MS ? lock.target : null;
 

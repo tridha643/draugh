@@ -20,7 +20,7 @@ import {
   noteWritingCamera,
 } from "./camera";
 import { cameraKey, parseSavedCamera } from "./savedCamera";
-import { BOARD_WHEEL, hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
+import { BOARD_WHEEL, createSwipeDetector, hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
 import {
   MIN_FLING_PX_PER_S,
   PAN_SPEED_KEPT_PER_MS,
@@ -195,6 +195,34 @@ describe("resolveWheelTarget", () => {
     const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
     expect(resolveWheelTarget(start.next, 1050, { cardId: "c2", scrollable: true, vertical: true }).target).toBe("c2");
     expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe(BOARD_WHEEL);
+  });
+});
+
+describe("createSwipeDetector", () => {
+  const swipesIn = (steps: readonly (readonly [wait: number, deltaY: number, deltaX?: number])[]): boolean[] => {
+    const startsSwipe = createSwipeDetector();
+    let timeStamp = 1000;
+    return steps.map(([wait, deltaY, deltaX = 0]) => startsSwipe({ deltaX, deltaY, timeStamp: (timeStamp += wait) }));
+  };
+
+  it.each([
+    ["a swipe that ramps up", [[0, 9], [100, 1], [16, 3], [16, 7], [16, 15]], 3],
+    ["a swipe after the longest gap", [[0, 20], [WHEEL_LOCK_MS, 8], [16, 16], [16, 17], [16, 40]], 3],
+    ["a swipe back or sideways", [[0, 20], [80, -1], [16, 0, -4]], 2],
+  ] as const)("finds %s once", (_name, steps, at) => {
+    expect(swipesIn(steps)).toEqual(steps.map((_, i) => i === at));
+  });
+
+  it.each([
+    ["momentum fading out", [[0, 40], [16, 20], [16, 8], [33, 2], [60, 1], [90, 1], [60, 1]]],
+    ["momentum after a busy page", [[0, 12], [16, 11], [112, 70], [16, 10], [0, 9], [33, 18]]],
+    ["a gesture after a full pause", [[0, 40], [WHEEL_LOCK_MS + 1, 1], [16, 30]]],
+    ["a gesture that speeds up without a gap", [[0, 1], [79, 1], [16, 30]]],
+    ["a slow drag", [[0, 1], [90, 1], [16, 3], [16, 3]]],
+    ["fingers that rest, then turn back at a steady speed", [[0, 6], [228, -6], [16, -7], [16, -6]]],
+    ["a mouse wheel that spins faster", [[0, 40], [120, 40], [60, 40], [20, 40]]],
+  ] as const)("ignores %s", (_name, steps) => {
+    expect(swipesIn(steps)).not.toContain(true);
   });
 });
 
