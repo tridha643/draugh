@@ -356,6 +356,34 @@ describe("Card pictures in Safari", () => {
     expect(page()).not.toBeNull();
   });
 
+  it("goes live to scroll while it is the only selected Card, then shows its picture again", () => {
+    const only = { selected: true, takesWheel: true };
+    show();
+    answer({ type: "desk:height", height: 900 });
+    answer({ type: "desk:layers", needed: true });
+    expect(page()).toBeNull();
+    show({ selected: true });
+    expect(page()).toBeNull();
+    show(only);
+    expect([shown(), page() !== null]).toEqual([true, true]);
+    answer({ type: "desk:layers", needed: true });
+    expect([shown(), page() !== null, cardScrollState("snap")]).toEqual([false, true, { top: 0, max: 600 }]);
+    show({ ...only, snapshots: far });
+    expect(page()).toBeNull();
+    show(only);
+    expect(page()).not.toBeNull();
+    show();
+    expect([shown(), page(), cardScrollState("snap")]).toEqual([true, null, undefined]);
+  });
+
+  it("keeps the picture of a selected Card that has nothing to scroll", () => {
+    show();
+    answer();
+    answer({ type: "desk:layers", needed: true });
+    show({ selected: true, takesWheel: true });
+    expect([shown(), page()]).toEqual([true, null]);
+  });
+
   it("holds the page still while nobody uses it", () => {
     show();
     const sent = posted();
