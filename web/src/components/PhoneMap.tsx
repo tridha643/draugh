@@ -87,10 +87,9 @@ export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapP
   useEffect(close, [close, viewport]);
   useEffect(() => () => clearTimeout(press.current?.timer), []);
 
-  const aimCamera = (target: MapAim): Camera | null => {
+  const aimCamera = (target: Card | null): Camera | null => {
     const panel = panelRef.current?.getBoundingClientRect();
     if (!target || !panel) return cameFrom;
-    if (target === "board") return fitBounds(bounds, viewport, PHONE_FIT_PADDING, 1, cam.chromeInsetsRef.current);
     const insets = cam.chromeInsetsRef.current;
     const hasRoomAbove = panel.top - (insets.top ?? 0) >= ROOM_ABOVE_PX;
     return fitBounds(target.frame, viewport, PHONE_FIT_PADDING, 1, { ...insets, ...(hasRoomAbove ? { bottom: viewport.h - panel.top } : { left: panel.right }) });
@@ -101,6 +100,7 @@ export function PhoneMap({ board, ordered, cam, selection, swipeRef }: PhoneMapP
     current.aim = target;
     setAim(target);
     if (target) tickHaptic();
+    if (target === "board") return cam.fit();
     const camera = aimCamera(target);
     if (camera) cam.glideCamera(camera);
   };

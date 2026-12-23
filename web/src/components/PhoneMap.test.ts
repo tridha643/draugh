@@ -219,13 +219,24 @@ it("keeps the map open after a hold without a slide, until a tap outside", async
   expect(host.querySelector(PANEL)).toBeNull();
 });
 
-it("shows the whole Board from the map", async () => {
+it.each(["pointerup", "pointercancel"])("previews the whole Board including distant frames, then handles %s", async (release) => {
+  await act(async () => root.unmount());
+  host.remove();
+  const frames = [{ id: "archive", name: "Archive", x: 2000, y: 20, w: 450, h: 350 }];
+  vi.stubGlobal("fetch", async () => Response.json({ seq: 1, cards, frames }));
+  await start();
   await openCard("a");
+  const before = find(".world").style.transform;
   await hold();
+  await send(BUTTON, "pointermove", 340, 360);
+  expect(find('[data-map-card="b"]').dataset.aimed).toBe("true");
   await send(BUTTON, "pointermove", 320, 320);
   expect(find(".phone-map__all").dataset.aimed).toBe("true");
-  await send(BUTTON, "pointerup", 320, 320);
-  expect(centered()).toBeUndefined();
+  const preview = find(".world").style.transform;
+  expect(preview).toContain(`scale(${358 / 2450})`);
+  await send(BUTTON, release, 320, 320);
+  expect(find(".world").style.transform).toBe(release === "pointerup" ? preview : before);
+  expect(host.querySelector(PANEL)).toBeNull();
 });
 
 it("is a plain Fit button on a Board with one Card", async () => {
