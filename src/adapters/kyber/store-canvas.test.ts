@@ -395,11 +395,11 @@ describe("adapters/kyber/store marks and canvas", () => {
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const claude = { ...agentCaller, instance: iid("claude@mac") };
-      const welcome = Exit.succeed(expect.objectContaining({ id: "welcome", rev: 1 }));
+      const welcome = (rev: number) => Exit.succeed(expect.objectContaining({ id: "welcome", rev }));
       const checks = [sendTestCard(agentCaller), sendTestCard(claude)];
-      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      expect(await race(dir, checks)).toEqual([welcome(1), welcome(1)]);
       await run(store.deleteCard(cid("welcome"), human));
-      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      expect(await race(dir, checks)).toEqual([welcome(2), welcome(2)]);
       expect(await run(store.getCard(cid("welcome")))).toMatchObject({ author: agent });
       expect(await messages(dir)).toEqual(["send test card", "delete welcome", "send test card"]);
     }));

@@ -5,6 +5,7 @@ import { agentCaller, cid, makeFakeEventBus } from "../../../test/fakes.ts";
 import { errorOf, human, input, messages, open, race, run, sql, withTempBoard } from "../../../test/board-store.ts";
 import { forkCard } from "../../control/cards.ts";
 import { createInstances } from "../../control/instances.ts";
+import { shownState } from "../../control/shown-view.ts";
 import type { CardRecord } from "../../domain/board.ts";
 import { BoardStore, type BoardStoreShape } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
@@ -51,6 +52,25 @@ describe("adapters/kyber/store instances", () => {
       const event = { type: "card.written", instance: agentCaller.instance, authorKind: "agent", markId: null };
       expect(bus.log).toEqual(cards.map(({ id, seq }) => ({ ...event, seq, cardId: id, at: expect.any(String) })));
       expect(await run(store.history(cards[1]!.id, 5))).toMatchObject([{ rev: 1, message: "instance of button" }]);
+    }));
+
+  it("validates a saved view against the restored source even after another edit", () =>
+    withButton(async (_dir, store, { provide }) => {
+      const { cards } = await run(provide(grid("grid")));
+      const target = (await run(store.snapshot())).head!;
+      const id = cid("button");
+      const edit = async (idempotencyKey: string) => {
+        const baseVersion = (await run(store.getCard(id)))!.baseVersion;
+        await run(store.commitCard(input({ id, baseVersion, content: "<button/>", idempotencyKey })));
+      };
+      await edit("before");
+      await run(store.restoreBoard(target, human));
+      await edit("after");
+      const instance = (await run(store.getCard(cards[1]!.id)))!;
+      const view = { rev: 1, component: { id, rev: 3 }, props: { on: true } };
+      const check = (on: boolean | string) => provide(shownState(instance, undefined, { ...view, props: { on } }));
+      expect(await run(check(true))).toEqual({ cardRev: 1, view });
+      expect(await errorOf(check("invalid"))).toMatchObject({ _tag: "BadRequestError" });
     }));
 
   it("keeps two grids created at the same time apart", () =>

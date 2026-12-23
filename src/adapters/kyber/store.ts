@@ -69,7 +69,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         const card = await readCardChecked(sql, key, id);
         if (!card) return null;
         return await sql<CardRevision[]>`
-          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_history
+          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_card_revisions
           where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`;
       }),
     boardHistory: (limit) =>
