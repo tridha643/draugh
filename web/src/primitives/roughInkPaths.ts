@@ -1,5 +1,4 @@
-import rough from "roughjs";
-import type { RoughGenerator } from "roughjs/bin/generator";
+import { RoughGenerator } from "roughjs/bin/generator.js";
 import { pathDashes, type PathDashes } from "../engine/dashes";
 import { geoPaths, diamondPoints } from "../engine/geo";
 import { fillStyleOf, strokeStyleOf } from "../engine/inkStyle";
@@ -13,7 +12,7 @@ export const INK_COLOR = "currentColor";
 
 let generator: RoughGenerator | null = null;
 function roughGen(): RoughGenerator {
-  generator ??= rough.svg(document.createElementNS(SVG_NS, "svg")).generator;
+  generator ??= new RoughGenerator();
   return generator;
 }
 

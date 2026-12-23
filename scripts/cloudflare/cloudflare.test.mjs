@@ -499,6 +499,28 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("rejects competing titles on the same body and preserves the version for an unchanged save", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const save = (title, baseVersion) => h.req("/v1/cards/plan", {
+      method: "PUT", body: JSON.stringify({ kind: "html", content: "one", title, baseVersion }),
+    });
+    const { baseVersion } = await (await save("First", null)).json();
+    const renamed = await save("Second", baseVersion.slice(7));
+    assert.equal(renamed.status, 200);
+    const current = (await renamed.json()).baseVersion;
+    const stale = await save("Third", baseVersion);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).error.details.currentBaseVersion, current);
+    assert.equal(h.store.getCard("main", "plan").title, "Second");
+    assert.equal((await (await save("Second", current)).json()).baseVersion, current);
+    await h.req("/v1/cards/plan", { method: "DELETE" });
+    const replacement = await save("Replacement", null);
+    assert.equal(replacement.status, 200);
+    assert.equal((await save("Stale", baseVersion)).status, 409);
+    assert.equal(h.store.getCard("main", "plan").title, "Replacement");
+  });
+
   it("normalizes omitted retry fields and rejects changes to the title or base", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -1260,6 +1282,54 @@ describe("Cloudflare access rules", () => {
     await failure(h.req("/v1/marks", { headers: { authorization: `Bearer ${token}` } }), 403, "forbidden", "missing required scope: read");
   });
 
+  it("pages changed marks over HTTP and resumes from a sequence or cursor", async () => {
+    const { h, reader, owner, mark, note } = await setupAgents();
+    const list = async (query) => (await reader("GET", `/v1/marks?${query}`, undefined, { accept: "application/json" })).json();
+    const first = await list("limit=1&cursor=");
+    assert.deepEqual(first.items.map((m) => m.id), [mark.id]);
+    assert.equal(first.nextCursor, Buffer.from(`${mark.seq}\0${mark.id}`).toString("base64url"));
+    assert.equal(first.nextSeq, mark.seq);
+    assert.deepEqual(await list("limit=1"), { items: [mark], nextSeq: mark.seq });
+    assert.deepEqual(await list(`since=${mark.seq}`), { items: [note], nextSeq: note.seq });
+    const last = { items: [note], nextSeq: note.seq, nextCursor: null };
+    assert.deepEqual(await list(`cursor=${first.nextCursor}`), last);
+    assert.deepEqual(await list(`cursor=${Buffer.from(String(mark.seq)).toString("base64url")}`), last);
+    assert.deepEqual(await list(`cursor=&since=${mark.seq}`), last);
+    assert.deepEqual(await list("cursor=&authorKind=agent&cardId=one"), last);
+    await failure(reader("GET", "/v1/marks?cursor=bad!"), 400, "bad_request", "invalid pagination cursor");
+    await failure(reader("GET", "/v1/marks?since=-1"), 400, "bad_request", "invalid marks query");
+
+    const { value: updated } = h.store.updateMark("main", mark.id, { text: "Changed" }, owner);
+    assert.deepEqual(await list(`since=${last.nextSeq}`), { items: [updated], nextSeq: updated.seq });
+  });
+
+  it("walks detached marks in numeric ID order across Worker HTTP and MCP", async () => {
+    const { h, reader, owner } = await setupAgents();
+    for (let i = 3; i <= 10; i++) h.store.createMark("main", { text: String(i), cardId: "one" }, owner);
+    const { value: deletion } = h.store.deleteCard("main", "one", owner);
+    const list = async (args) => {
+      const params = { name: "list_marks", arguments: { authorKind: "human", limit: 8, ...args } };
+      const { result } = await (await reader("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params })).json();
+      return JSON.parse(result.content[0].text);
+    };
+    const legacy = await list({});
+    assert.deepEqual(Object.keys(legacy), ["marks", "seq", "truncated"]);
+    assert.deepEqual(legacy.marks.map((m) => m.id), ["m1", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"]);
+    assert.equal(legacy.truncated, false);
+
+    const first = await list({ cursor: "" });
+    assert.deepEqual(first.marks, legacy.marks.slice(0, 8));
+    assert.equal(first.nextSeq, deletion.seq - 1);
+    assert.equal(first.truncated, true);
+    const { value: edited } = h.store.updateMark("main", "m9", { text: "Changed" }, owner);
+    const second = await (await reader("GET", `/v1/marks?authorKind=human&limit=1&cursor=${first.nextCursor}`)).json();
+    assert.deepEqual(second.marks.map((m) => m.id), ["m10"]);
+    assert.equal(second.nextSeq, deletion.seq);
+    const last = await list({ cursor: second.nextCursor });
+    assert.deepEqual(last, { marks: [edited], seq: edited.seq, truncated: false, nextSeq: edited.seq, nextCursor: null });
+    assert.deepEqual((await list({ since: deletion.seq })).marks, [edited]);
+  });
+
   it("applies the same permissions to MCP tools", async () => {
     const { h, owner, reader, writer, editor, note } = await setupAgents();
     const call = async (agent, name, args = {}) => (await (await agent("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
@@ -1294,6 +1364,15 @@ describe("Cloudflare access rules", () => {
 
     assert.equal((await call(reader, "get_identity", { extra: 1 })).content[0].text, "Invalid arguments for get_identity");
     const { result } = await (await reader("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).json();
+    const listMarks = result.tools.find((t) => t.name === "list_marks");
+    assert.match(listMarks.description, /nextCursor.*nextSeq/);
+    const fields = listMarks.inputSchema.properties;
+    assert.deepEqual(fields.status, { type: "string", enum: ["open", "resolved", "all"] });
+    assert.deepEqual(fields.authorKind, { type: "string", enum: ["human", "agent"] });
+    assert.deepEqual(fields.since, { type: "integer", minimum: 0 });
+    assert.deepEqual([fields.cursor.type, fields.board.type, fields.cardId.type], ["string", "string", "string"]);
+    assert.equal(fields.limit.type, "integer");
+    assert.match(fields.limit.description, /ties/);
     assert.deepEqual(result.tools.find((t) => t.name === "get_identity"), {
       name: "get_identity",
       description: "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting.",

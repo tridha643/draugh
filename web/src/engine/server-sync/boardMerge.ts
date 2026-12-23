@@ -42,7 +42,7 @@ export function mergeServerCards(
     : nextCards;
 }
 
-const isStillFetching = (card: Card): boolean => card.id.startsWith("x-pending-") && card.x?.pending === true;
+const isStillFetching = (card: Card): boolean => card.transient === true && card.x?.pending === true;
 
 function mergeServerCard(previous: Card, card: Card, dragging: ReadonlySet<string>): Card {
   const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };

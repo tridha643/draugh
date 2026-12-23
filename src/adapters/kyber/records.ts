@@ -6,6 +6,7 @@ import { CardKind, CardMeta, HtmlKits } from "../../domain/card-meta.ts";
 import { Edge, replaceIncomingEdges } from "../../domain/card-edges.ts";
 import { Frame, Palette, type CardRecord } from "../../domain/board.ts";
 import { MarkRecord } from "../../domain/mark-record.ts";
+import { cardSummary } from "./card-version.ts";
 
 export const KEYFRAME_INTERVAL = 64;
 
@@ -14,7 +15,9 @@ const StoredCard = Schema.Struct({
   kind: CardKind,
   title: Schema.String,
   frame: Frame,
+  // why: older readers and Git imports use the stored baseVersion as the body key.
   baseVersion: BaseVersion,
+  writeVersion: Schema.optionalKey(BaseVersion),
   rev: Schema.Int,
   seq: Seq,
   author: InstanceId,
@@ -193,10 +196,8 @@ const loadBodies = async (
   sql: Sql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
-  previous?: Iterable<CardRecord>,
+  bodies = new Map<BaseVersion, string>(),
 ): Promise<Map<BaseVersion, string>> => {
-  const bodies = new Map<BaseVersion, string>();
-  for (const card of previous ?? []) bodies.set(card.baseVersion, card.content);
   const missing = new Set<BaseVersion>();
   for (const card of cards) if (!bodies.has(card.baseVersion)) missing.add(card.baseVersion);
   if (missing.size) {
@@ -211,22 +212,22 @@ const loadBodies = async (
 const withBody = (card: StoredCard, bodies: ReadonlyMap<BaseVersion, string>): CardRecord => {
   const content = bodies.get(card.baseVersion);
   if (content === undefined) throw new Error("Missing card body");
-  return { ...card, content };
+  return { ...cardSummary(card), content };
 };
 
 export const loadCard = async (
   sql: Sql,
   key: string,
   card: StoredCard,
-  previous?: Iterable<CardRecord>,
-): Promise<CardRecord> => withBody(card, await loadBodies(sql, key, [card], previous));
+  cache?: Map<BaseVersion, string>,
+): Promise<CardRecord> => withBody(card, await loadBodies(sql, key, [card], cache));
 
 export const loadCards = async (
   sql: Sql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
-  previous?: Iterable<CardRecord>,
+  cache?: Map<BaseVersion, string>,
 ): Promise<ReadonlyArray<CardRecord>> => {
-  const bodies = await loadBodies(sql, key, cards, previous);
+  const bodies = await loadBodies(sql, key, cards, cache);
   return cards.map((card) => withBody(card, bodies));
 };

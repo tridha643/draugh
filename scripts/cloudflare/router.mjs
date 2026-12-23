@@ -255,8 +255,10 @@ const EXACT_ROUTES = {
   "POST /v1/cards/revert": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, await c.store.revertCard(c.boardId, await readJson(c.request), c.caller)).view)),
   "GET /v1/marks": (c) => {
     requireScope(c.caller, "read");
-    const page = c.store.listMarks(c.boardId, { status: c.url.searchParams.get("status") ?? "open", cardId: c.url.searchParams.get("cardId"), limit: c.url.searchParams.get("limit") });
-    return json(200, c.request.headers.get("accept") === "application/json" ? { items: page.marks, nextSeq: page.seq } : page, NO_STORE);
+    const query = Object.fromEntries(c.url.searchParams);
+    if (query.since !== undefined) query.since = Number(query.since);
+    if (query.limit !== undefined) query.limit = Number(query.limit);
+    return json(200, c.store.listMarks(c.boardId, query, c.request.headers.get("accept") === "application/json"), NO_STORE);
   },
   "POST /v1/marks": async (c) => (requireScope(c.caller, "write"), json(201, emit(c, c.store.createMark(c.boardId, { idempotencyKey: c.request.headers.get("idempotency-key"), ...(await readJson(c.request)) }, c.caller), true).value)),
   "POST /v1/feedback/submit": async (c) => {

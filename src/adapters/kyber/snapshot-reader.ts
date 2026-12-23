@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import type { BaseVersion, CardId } from "../../domain/board-ids.ts";
 import type { BoardState, BoardSummary, CardRecord } from "../../domain/board.ts";
 import { runDatabaseCall } from "./database.ts";
+import { cardSummary } from "./card-version.ts";
 import { loadCard, loadCards, type BoardFile, type StoredCard } from "./records.ts";
 import { readBoardAtomic } from "./tables.ts";
 
@@ -44,31 +45,19 @@ const coalesceReads = <A>(read: () => Promise<A>): (() => Promise<A>) => {
 
 interface SnapshotEntry {
   readonly meta: BoardSummary;
+  readonly stored: ReadonlyArray<StoredCard>;
+  readonly bodies: Map<BaseVersion, string>;
   readonly loadedCards: Map<CardId, CardRecord>;
   readonly loadingCards: Map<CardId, Promise<CardRecord>>;
   full: BoardState | undefined;
   hydrating: Promise<BoardState> | undefined;
 }
 
-const carryLoadedCards = (
-  cards: ReadonlyArray<StoredCard>,
-  prior: SnapshotEntry | undefined,
-): Map<CardId, CardRecord> => {
-  const loaded = new Map<CardId, CardRecord>();
-  const bodies = new Map<BaseVersion, string>();
-  for (const card of prior?.loadedCards.values() ?? []) bodies.set(card.baseVersion, card.content);
-  for (const card of cards) {
-    const content = bodies.get(card.baseVersion);
-    if (content !== undefined) loaded.set(card.id, { ...card, content });
-  }
-  return loaded;
-};
-
 const toBoardSummary = (head: string | null, state: BoardFile): BoardSummary => ({
   head,
   seq: state.seq,
   palette: state.palette,
-  cards: state.cards,
+  cards: state.cards.map(cardSummary),
   marks: state.marks,
   edges: state.edges,
   agentPrimitives: state.agentPrimitives ?? [],
@@ -90,9 +79,16 @@ export const makeSnapshotReader = (sql: Sql, key: string) => {
       throw new Error("Board deleted");
     }
     const { head, board: state } = loaded;
+    const bodies = new Map<BaseVersion, string>();
+    for (const card of state.cards) {
+      const content = prior?.bodies.get(card.baseVersion);
+      if (content !== undefined) bodies.set(card.baseVersion, content);
+    }
     const entry: SnapshotEntry = {
       meta: toBoardSummary(head, state),
-      loadedCards: carryLoadedCards(state.cards, prior),
+      stored: state.cards,
+      bodies,
+      loadedCards: new Map(),
       loadingCards: new Map(),
       full: undefined,
       hydrating: undefined,
@@ -104,7 +100,7 @@ export const makeSnapshotReader = (sql: Sql, key: string) => {
   const hydrateAll = (entry: SnapshotEntry): Promise<BoardState> => {
     if (entry.full !== undefined) return Promise.resolve(entry.full);
     if (entry.hydrating !== undefined) return entry.hydrating;
-    const promise = loadCards(sql, key, entry.meta.cards, entry.loadedCards.values())
+    const promise = loadCards(sql, key, entry.stored, entry.bodies)
       .then((cards) => {
         for (const card of cards) entry.loadedCards.set(card.id, card);
         const state: BoardState = { ...entry.meta, cards };
@@ -123,7 +119,7 @@ export const makeSnapshotReader = (sql: Sql, key: string) => {
     if (existing !== undefined) return Promise.resolve(existing);
     const inflight = entry.loadingCards.get(card.id);
     if (inflight !== undefined) return inflight;
-    const promise = loadCard(sql, key, card, entry.loadedCards.values())
+    const promise = loadCard(sql, key, card, entry.bodies)
       .then((loaded) => {
         entry.loadedCards.set(card.id, loaded);
         return loaded;
@@ -140,15 +136,15 @@ export const makeSnapshotReader = (sql: Sql, key: string) => {
   const getCard = (id: CardId) =>
     runDatabaseCall(async () => {
       const entry = await readEntry();
-      const card = entry.meta.cards.find((c) => c.id === id);
+      const card = entry.stored.find((c) => c.id === id);
       return card === undefined ? null : hydrateCard(entry, card);
     });
   const getCards = (ids: ReadonlyArray<CardId>) =>
     runDatabaseCall(async () => {
       const entry = await readEntry();
       const requested = new Set(ids);
-      const wanted = entry.meta.cards.filter((c) => requested.has(c.id));
-      const loaded = await loadCards(sql, key, wanted, entry.loadedCards.values());
+      const wanted = entry.stored.filter((c) => requested.has(c.id));
+      const loaded = await loadCards(sql, key, wanted, entry.bodies);
       for (const card of loaded) entry.loadedCards.set(card.id, card);
       return loaded;
     });
