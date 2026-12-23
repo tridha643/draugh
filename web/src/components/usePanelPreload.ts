@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { whenIdle } from "../engine/whenIdle";
 import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "./panelLoaders";
 import { loadRiggingBox } from "./CanvasStage";
 
@@ -11,13 +12,6 @@ export function usePanelPreload(loaded: boolean): void {
       void loadSearchBar();
       void loadRiggingBox();
     };
-    const requestIdle =
-      typeof window.requestIdleCallback === "function" ? window.requestIdleCallback : null;
-    if (requestIdle) {
-      const handle = requestIdle(warm, { timeout: 1500 });
-      return () => window.cancelIdleCallback?.(handle);
-    }
-    const timer = setTimeout(warm, 600);
-    return () => clearTimeout(timer);
+    return whenIdle(warm, 1500, 600);
   }, [loaded]);
 }

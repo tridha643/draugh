@@ -226,7 +226,10 @@ describe("Card pictures in Safari", () => {
     const calls = vi.spyOn(page()!.contentWindow!, "postMessage").mock.calls;
     return (type: string) => calls.map(([msg]) => msg).filter((msg) => msg.type === type);
   };
-  beforeEach(() => void vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("GestureEvent", class {});
+  });
   afterEach(() => void vi.useRealTimers());
 
   it("covers the page until it answers, so an error page or a blank one never shows", () => {
@@ -361,9 +364,16 @@ describe("Card pictures in Safari", () => {
     show({ inspecting: true });
     show();
     expect(sent("desk:still").map((msg) => msg.on)).toEqual([true, false, true]);
-    show({ snapshots: undefined });
+  });
+
+  it("leaves pages moving and live outside Safari, even when they need their own layer", () => {
+    vi.stubGlobal("GestureEvent", undefined);
+    Reflect.deleteProperty(window, "GestureEvent");
+    show();
+    const sent = posted();
     flushSync(() => page()!.dispatchEvent(new Event("load")));
-    expect(sent("desk:still")).toHaveLength(3);
+    answer({ type: "desk:layers", needed: true });
+    expect([shown(), page() !== null, sent("desk:still")]).toEqual([false, true, []]);
   });
 
   it("opens the page to inspect it or look at an older revision, and turns inspection on once it has loaded", async () => {

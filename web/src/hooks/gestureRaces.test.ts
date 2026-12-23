@@ -404,26 +404,65 @@ it("pans over an overflowing card until the card is selected", () => {
   expect(scrollStates.get("a")?.top).toBe(40);
 });
 
+const mountAt = async (z: number) => {
+  flushSync(() => root.unmount());
+  vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ x: 0, y: 0, zoom: z }), setItem: () => undefined, removeItem: () => undefined });
+  root = createRoot(host);
+  flushSync(() => root.render(createElement(App, { boardId: "main", toasts })));
+  await vi.waitFor(() => find('.card[data-card-id="a"]'));
+  return {
+    live: Array.from(host.querySelectorAll("iframe"), (el) => el.title),
+    scales: Array.from(host.querySelectorAll(".card-png"), (el) => /scale=([\d.]+)/.exec(el.getAttribute("src") ?? "")?.[1]),
+    safari: find(".world").hasAttribute("data-safari"),
+  };
+};
+const failPictures = () => {
+  for (const picture of host.querySelectorAll(".card-png")) flushSync(() => picture.dispatchEvent(new Event("error")));
+};
+
 it("in Safari shows snapshots when zoomed out, and live pages only for the Cards in view when zoomed in", async () => {
   vi.stubGlobal("GestureEvent", class {});
-  const mount = async (z: number) => {
-    flushSync(() => root.unmount());
-    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ x: 0, y: 0, zoom: z }), setItem: () => undefined, removeItem: () => undefined });
-    root = createRoot(host);
-    flushSync(() => root.render(createElement(App, { boardId: "main", toasts })));
-    await vi.waitFor(() => find('.card[data-card-id="a"]'));
-    return {
-      live: Array.from(host.querySelectorAll("iframe"), (el) => el.title),
-      scales: Array.from(host.querySelectorAll(".card-png"), (el) => /scale=([\d.]+)/.exec(el.getAttribute("src") ?? "")?.[1]),
-      safari: find(".world").hasAttribute("data-safari"),
-    };
-  };
   vi.stubGlobal("devicePixelRatio", 2);
-  expect(await mount(0.2)).toEqual({ live: [], scales: ["0.5", "0.5", "0.5"], safari: true });
-  expect(await mount(0.4)).toEqual({ live: [], scales: ["1", "1", "1"], safari: true });
-  expect(await mount(4)).toEqual({ live: ["a"], scales: ["0.5", "0.5", "0.5"], safari: true });
+  expect(await mountAt(0.2)).toEqual({ live: [], scales: ["0.5", "0.5", "0.5"], safari: true });
+  expect(await mountAt(0.4)).toEqual({ live: [], scales: ["1", "1", "1"], safari: true });
+  expect(await mountAt(4)).toEqual({ live: ["a"], scales: ["0.5", "0.5", "0.5"], safari: true });
 
-  await mount(0.2);
-  for (const card of host.querySelectorAll(".card-png")) flushSync(() => card.dispatchEvent(new Event("error")));
+  await mountAt(0.2);
+  failPictures();
   expect(host.querySelectorAll("iframe")).toHaveLength(3);
 });
+
+it("outside Safari shows snapshots only on a zoomed-out Board with over 100 Cards, and turns every Card without one live", async () => {
+  const fill = (count: number) => {
+    server.cards = Array.from({ length: count }, (_, i) => card(i === 0 ? "a" : `n${i}`, (i % 12) * 220, Math.floor(i / 12) * 170));
+  };
+  const settle = (ms = 200) => new Promise((done) => setTimeout(done, ms));
+  const pages = () => host.querySelectorAll("iframe").length;
+  fill(100);
+  expect((await mountAt(0.2)).scales).toEqual([]);
+  await settle();
+  expect(pages()).toBeGreaterThan(0);
+
+  fill(101);
+  const far = await mountAt(0.2);
+  await settle();
+  expect([pages(), far.scales.length, far.safari]).toEqual([0, 101, false]);
+  expect((await mountAt(1)).scales).toEqual(far.scales);
+  await vi.waitFor(() => expect(pages()).toBeGreaterThan(0));
+
+  await vi.waitFor(() => {
+    press("-", { ctrlKey: true });
+    expect(pages()).toBe(0);
+  }, { timeout: 10_000, interval: 300 });
+  await settle(3_000);
+  const mounted = await vi.waitFor(() => {
+    press("=", { ctrlKey: true });
+    expect(pages()).toBeGreaterThan(0);
+    return pages();
+  }, { timeout: 10_000, interval: 20 });
+  expect(mounted).toBeLessThan(40);
+
+  await mountAt(0.2);
+  failPictures();
+  await vi.waitFor(() => expect(pages()).toBe(101), 10_000);
+}, 30_000);

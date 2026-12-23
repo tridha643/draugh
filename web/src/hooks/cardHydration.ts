@@ -1,16 +1,20 @@
+import { isSafari } from "../engine/device";
 import { boundsIntersect } from "../engine/planeGeometry";
 import type { Card } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 
 export const LARGE_BOARD_CARDS = 20;
+const LIVE_BOARD_MAX = 100;
 const HYDRATE_BATCH = 12;
 export const HYDRATE_IDLE_BATCH = 2;
 const HYDRATE_WARM_MAX = 60;
 const MAX_IDLE_LIVE_PAGES = 4;
 const HYDRATE_OVERSCAN_RATIO = 0.3;
 
-const hydratesOnSight = (card: Card): boolean =>
-  card.kind !== "x-post" && card.kind !== "image" && card.kind !== "trace";
+const hydratesOnSight = (card: Card): boolean => !["x-post", "image", "trace"].includes(card.kind);
+
+// why: Safari runs out of memory, and other browsers redo every live page's layers on each frame of an animation.
+export const showsPictures = (cards: readonly Card[]): boolean => isSafari() || cards.filter(hydratesOnSight).length > LIVE_BOARD_MAX;
 
 const mountNext = (mounted: ReadonlySet<string>, pending: readonly string[], size: number) => ({
   ids: new Set([...mounted, ...pending.slice(0, size)]),

@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { lazy, memo, Suspense, useEffect, useState, type ReactElement } from "react";
 import type { PickedElement } from "../engine/bridge";
+import { isSafari } from "../engine/device";
 import { shownView } from "../engine/propView";
 import { sandboxUrl } from "../engine/server-sync/cardUrls";
 import type { DeskClient } from "../engine/server-sync/deskClient";
@@ -78,7 +79,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   const png = useCardSnapshot(card, {
     view: snapshots, hydrated, engaged, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
   });
-  const still = snapshots ? !(engaged || inspecting) : undefined;
+  const still = isSafari() ? !(engaged || inspecting) : undefined;
   const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still, mainRev }, {
     onLoaded: png.onLiveLoaded,
     onUnloaded: () => onAnchorLayout?.(card.id, null),
