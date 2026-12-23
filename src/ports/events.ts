@@ -8,7 +8,8 @@ export interface EventBusShape {
   readonly subscribe: (since: number, exclude: InstanceId | null) => Stream.Stream<DeskEvent>;
   readonly replay: (since: number, mode?: "reviews") => Effect.Effect<EventReplay>;
   readonly feedbackCursor: (instance: InstanceId) => Effect.Effect<number>;
-  readonly advanceFeedbackCursor: (instance: InstanceId, seq: number) => Effect.Effect<void>;
+  // why: only marks above the returned watermark belong to this drain, even if another runtime advanced first.
+  readonly advanceFeedbackCursor: (instance: InstanceId, seq: number) => Effect.Effect<number>;
   readonly registerWebhook: (
     req: WebhookRegistration,
     instance: InstanceId,

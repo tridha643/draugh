@@ -3,7 +3,6 @@ import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import type { InstanceId } from "../../domain/board-ids.ts";
 import type { EventBusOptions } from "./bus.ts";
 
 const Cursors = Schema.Record(Schema.String, Schema.Int);
@@ -48,7 +47,7 @@ export const parseBacklog = (text: string, size: number): DeskEvent[] =>
     .flatMap((line) => Option.toArray(decodeEventLine(line)))
     .slice(-size);
 
-const legacyCursors = (boardDir: string | null): ReadonlyArray<readonly [string, number]> => {
+export const legacyCursors = (boardDir: string | null): ReadonlyArray<readonly [string, number]> => {
   const path = boardDir === null ? null : join(boardDir, "cursors.json");
   if (path === null || !existsSync(path)) return [];
   return Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8")));
@@ -64,20 +63,6 @@ export const openLog = (logPath: string | null) =>
         Effect.sync(() => createLineAppender(logPath)),
         (appender) => Effect.promise(appender.close),
       );
-
-export const openCursors = Effect.fn(function* ({ boardDir, eventLog }: EventBusOptions) {
-  const cursors = new Map(legacyCursors(boardDir ?? null));
-  if (eventLog === undefined) return { cursors, save: () => undefined };
-  for (const [instance, seq] of yield* eventLog.cursors) {
-    cursors.set(instance, Math.max(seq, cursors.get(instance) ?? 0));
-  }
-  let saves: Promise<unknown> = Promise.resolve();
-  yield* Effect.addFinalizer(() => Effect.promise(() => saves));
-  const save = (instance: InstanceId, seq: number): void => {
-    saves = Promise.allSettled([saves, eventLog.saveCursor(instance, seq)]);
-  };
-  return { cursors, save };
-});
 
 export const eventPath = (options: EventBusOptions) =>
   options.eventLog || !options.boardDir ? null : join(options.boardDir, "events.ndjson");

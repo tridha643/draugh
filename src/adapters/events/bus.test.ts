@@ -79,8 +79,8 @@ describe("adapters/events/bus", () => {
           }),
         subscribe: () => Stream.empty,
         replay: () => Effect.succeed({ events: [], head: 0, floor: 0 }),
-        cursors: Effect.succeed([]),
-        saveCursor: () => Promise.resolve(),
+        feedbackCursor: () => Effect.succeed(0),
+        advanceFeedbackCursor: () => Effect.succeed(0),
       },
     });
     await run(bus.publish(event(1), "committed"));
@@ -90,18 +90,24 @@ describe("adapters/events/bus", () => {
 
   it("saves a feedback cursor only when it moves forward", async () => {
     const saved: number[] = [];
+    const boardDir = tempDir();
+    writeFileSync(join(boardDir, "cursors.json"), JSON.stringify({ [agent]: 4 }));
     const bus = await open({
+      boardDir,
       eventLog: {
         append: () => Effect.void,
         subscribe: () => Stream.empty,
         replay: () => Effect.succeed({ events: [], head: 0, floor: 0 }),
-        cursors: Effect.succeed([[agent, 4]]),
-        saveCursor: async (_instance, seq) => {
-          saved.push(seq);
-        },
+        feedbackCursor: () => Effect.succeed(0),
+        advanceFeedbackCursor: (_instance, seq) =>
+          Effect.sync(() => {
+            saved.push(seq);
+            return 0;
+          }),
       },
     });
-    for (const seq of [3, 4, 5, 5]) await run(bus.advanceFeedbackCursor(agent, seq));
+    const previous = await run(Effect.forEach([3, 4, 5, 5], (seq) => bus.advanceFeedbackCursor(agent, seq)));
+    expect(previous).toEqual([4, 4, 4, 5]);
     expect(saved).toEqual([5]);
   });
 

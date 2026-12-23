@@ -167,16 +167,22 @@ export const eventLog = (sql: Sql, dir: string, watchSql: Sql = sql) => {
     return rows.map((r) => decodeEvent(r.event));
   };
   return {
-    cursors: Effect.promise(async () => {
-      const rows = await sql<
-        { instance: string; seq: string }[]
-      >`select instance,seq from draugh_cursors where board=${key} order by seq`;
-      return rows.map((row) => [row.instance, Number(row.seq)] as const);
-    }),
-    saveCursor: async (instance: InstanceId, seq: number) => {
-      await sql`insert into draugh_cursors(board,instance,seq) values(${key},${instance},${seq})
-        on conflict(board,instance) do update set seq=greatest(draugh_cursors.seq,excluded.seq)`;
-    },
+    feedbackCursor: (instance: InstanceId) =>
+      Effect.promise(async () => {
+        const [row] = await sql<
+          { seq: string }[]
+        >`select seq from draugh_cursors where board=${key} and instance=${instance}`;
+        return Number(row?.seq ?? 0);
+      }),
+    advanceFeedbackCursor: (instance: InstanceId, seq: number) =>
+      Effect.promise(async () => {
+        // why: old.seq includes competing claims committed while this upsert waited.
+        const [row] = await sql<{ previous: string }[]>`
+          insert into draugh_cursors(board,instance,seq) values(${key},${instance},${seq})
+          on conflict(board,instance) do update set seq=excluded.seq where draugh_cursors.seq < excluded.seq
+          returning coalesce(old.seq, 0) as previous`;
+        return Number(row?.previous ?? seq);
+      }),
     append: (event: DeskEvent) =>
       Effect.promise(async () => {
         await sql`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)}) on conflict do nothing`;
