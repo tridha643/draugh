@@ -9,7 +9,7 @@ import {
   type Viewport,
   type WheelInput,
 } from "../engine/camera";
-import type { ForwardedKey, ForwardedWheel } from "../engine/forwardedInput";
+import type { ForwardedKey } from "../engine/forwardedInput";
 import { createFrameBatch } from "../engine/frameBatch";
 import type { Board } from "../types";
 import type { Gesture } from "./gestureTypes";
@@ -104,26 +104,23 @@ export function useViewportInput(options: UseViewportInputOptions): void {
 
     const handleCardWheel = createCardWheel(cameraRef, rootRectRef);
     const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
-    let safariPinch: { readonly start: Camera; readonly anchor: Point } | null = null;
+    let safariPinch: { start: Camera; readonly anchor: Point; startScale: number; scale: number } | null = null;
+
+    const steerCamera = ({ deltaX, deltaY, deltaMode, ctrlKey, metaKey }: Omit<WheelInput, "x" | "y">, anchor: Point): void => {
+      const isSafariPinchEcho = (ctrlKey || metaKey) && safariPinch !== null;
+      if (isSafariPinchEcho) return;
+      wheelCamera({ deltaX, deltaY, deltaMode, ctrlKey, metaKey, ...anchor }, wheelFrame.schedule);
+      // why: Safari can send two-finger pans during a pinch, and the next pinch event would undo them.
+      if (safariPinch) {
+        safariPinch.start = cameraRef.current;
+        safariPinch.startScale = safariPinch.scale;
+      }
+    };
 
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
-      const zooming = event.ctrlKey || event.metaKey;
-      const isSafariPinchEcho = zooming && safariPinch !== null;
-      if (isSafariPinchEcho) return;
       if (handleCardWheel(event)) return;
-      const anchor = pointInRoot(rootRectRef.current, event.clientX, event.clientY);
-      wheelCamera(
-        {
-          deltaX: event.deltaX,
-          deltaY: event.deltaY,
-          deltaMode: event.deltaMode,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          ...anchor,
-        },
-        wheelFrame.schedule,
-      );
+      steerCamera(event, pointInRoot(rootRectRef.current, event.clientX, event.clientY));
     };
 
     const onGesture = (phase: "start" | "change" | "end", scale: number, anchor: Point): void => {
@@ -131,11 +128,12 @@ export function useViewportInput(options: UseViewportInputOptions): void {
         // why: iOS sends gesture events and pointer events for one touch pinch.
         if (gestureRef.current) return;
         cancelCameraMotion();
-        safariPinch = { start: cameraRef.current, anchor };
+        safariPinch = { start: cameraRef.current, anchor, startScale: 1, scale: 1 };
         return;
       }
       if (!safariPinch) return;
-      cameraRef.current = gestureCamera(safariPinch.start, safariPinch.anchor, scale);
+      safariPinch.scale = scale;
+      cameraRef.current = gestureCamera(safariPinch.start, safariPinch.anchor, scale / safariPinch.startScale);
       if (phase === "end") {
         safariPinch = null;
         wheelFrame.cancel();
@@ -161,21 +159,6 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       (phase) => [`gesture${phase}`, makeGestureListener(phase)] as const,
     );
 
-    const onForwardedWheel = (message: ForwardedWheel, anchor: Point): void => {
-      if ((message.ctrlKey || message.metaKey) && safariPinch) return;
-      wheelCamera(
-        {
-          deltaX: message.deltaX,
-          deltaY: message.deltaY,
-          deltaMode: message.deltaMode,
-          ctrlKey: message.ctrlKey,
-          metaKey: message.metaKey,
-          ...anchor,
-        },
-        wheelFrame.schedule,
-      );
-    };
-
     const onFrameMessage = (event: MessageEvent): void => {
       const message = parseForwardedInput(event.data);
       if (!message) return;
@@ -199,7 +182,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
         onGesture(message.phase, message.scale, anchor);
         return;
       }
-      onForwardedWheel(message, anchor);
+      steerCamera(message, anchor);
     };
 
     minimapWheelRef.current = (event) => {

@@ -65,15 +65,15 @@ function deltaScale(deltaMode: number): number {
   return 1;
 }
 
+export function directZoomFactor({ deltaY, deltaMode }: Pick<WheelInput, "deltaMode" | "deltaY">): number {
+  const capped = Math.max(-PINCH_DELTA_CAP, Math.min(PINCH_DELTA_CAP, deltaY * deltaScale(deltaMode)));
+  return Math.exp(-capped * PINCH_SENSITIVITY);
+}
+
 export function applyWheel(cam: Camera, input: WheelInput): Camera {
+  if (input.ctrlKey || input.metaKey) return zoomAt(cam, input, cam.z * directZoomFactor(input));
   const scale = deltaScale(input.deltaMode);
-  const dx = input.deltaX * scale;
-  const dy = input.deltaY * scale;
-  if (input.ctrlKey || input.metaKey) {
-    const capped = Math.max(-PINCH_DELTA_CAP, Math.min(PINCH_DELTA_CAP, dy));
-    return zoomAt(cam, { x: input.x, y: input.y }, cam.z * Math.exp(-capped * PINCH_SENSITIVITY));
-  }
-  return panBy(cam, -dx, -dy);
+  return panBy(cam, -input.deltaX * scale, -input.deltaY * scale);
 }
 
 export function fitBounds(bounds: Bounds, viewport: Viewport, padding = Math.min(FIT_PADDING, viewport.w * FIT_PADDING_RATIO), maxZ = 1, insets?: ViewportInsets): Camera {
