@@ -1,12 +1,8 @@
-const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}\/(?:status|article)|i\/(?:web\/status|article))\/(\d{5,25})/;
+const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})\/(?:status|article)|i\/(?:web\/status|article))\/\d{5,25}/;
 
 export function parseXUrl(text: string): string | null {
   const match = X_URL.exec(text.trim());
   return match ? match[0].replace(/^http:/, "https:").replace(/twitter\.com|mobile\.x\.com|www\.x\.com/, "x.com") : null;
 }
 
-export function xUrlParts(url: string): { readonly handle: string; readonly id: string } | null {
-  const m = /x\.com\/([A-Za-z0-9_]{1,15})\/(?:status|article)\/(\d+)/.exec(url) ?? /x\.com\/i\/(?:web\/status|article)\/(\d+)/.exec(url);
-  if (!m) return null;
-  return m.length === 3 ? { handle: m[1] ?? "x", id: m[2] ?? "" } : { handle: "x", id: m[1] ?? "" };
-}
+export const xUrlHandle = (url: string): string => X_URL.exec(url)?.[1] ?? "x";

@@ -68,6 +68,7 @@ export function sameImage(left: ImageContent | undefined, right: ImageContent | 
 
 export function sameCardMeta(left: Card, right: Card): boolean {
   return (
+    left.transient === right.transient &&
     left.kind === right.kind &&
     left.title === right.title &&
     left.rev === right.rev &&

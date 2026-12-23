@@ -514,7 +514,12 @@ describe("control/cards revertCard", () => {
     const view = await run(
       revertCard({ cardId: cid("a"), targetSha: first?.sha ?? "", idempotencyKey: "rv" }, agentCaller),
     );
-    expect(view).toMatchObject({ id: "a", rev: 3, baseVersion: baseVersionOf("one") });
+    expect(view).toMatchObject({ id: "a", rev: 3 });
+    expect(view.baseVersion).not.toBe(v1.baseVersion);
+    expect(await run(readCard(cid("a"), {}, readOnly))).toMatchObject({
+      content: "one",
+      baseVersion: view.baseVersion,
+    });
     expect(view.userFeedback?.map((m) => m.id)).toEqual(["m1"]);
     expect(bus.log.at(-1)).toMatchObject({ type: "card.reverted", cardId: "a", seq: view.seq });
   });

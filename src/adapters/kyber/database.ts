@@ -114,7 +114,7 @@ const installCardRevisions = async (tx: Sql) => {
     foreign key (board, sha) references draugh_history on delete cascade on update cascade)`;
   // why: older restores stamped only the changed Cards with the restore's sequence.
   await tx`insert into draugh_restored_cards(board,sha,card,kind,rev,version)
-    select board,sha,c->>'id',c->>'kind',(c->>'rev')::int,c->>'baseVersion'
+    select board,sha,c->>'id',c->>'kind',(c->>'rev')::int,coalesce(c->>'writeVersion',c->>'baseVersion')
     from draugh_history, json_to_record(state::json) as snapshot(seq bigint, cards json),
          json_array_elements(snapshot.cards) c
     where is_keyframe and card is null and message ~ '^restore snapshot [0-9a-f]{7}$'

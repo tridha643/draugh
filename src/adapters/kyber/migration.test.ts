@@ -118,6 +118,31 @@ it("imports a Git board once, keeps historical links, replays old requests and c
     expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8")).seq).toBe(3);
   }));
 
+it("accepts just one competing rename of an imported card and replays its version", () =>
+  withTempBoard(async (dir) => {
+    const { last } = legacy(dir);
+    const one = await open(dir);
+    const two = await open(dir);
+    const { id, baseVersion } = last.card;
+    const rename = (title: string) => input({ title, content: "🌎\n", baseVersion, idempotencyKey: title });
+    const results = await Promise.allSettled([run(one.commitCard(rename("A"))), run(two.commitCard(rename("B")))]);
+    const reopened = await open(dir);
+    const winner = (await run(reopened.getCard(id)))!;
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")?.reason).toMatchObject({
+      _tag: "ConflictError",
+      currentBaseVersion: winner.baseVersion,
+    });
+    expect(winner.baseVersion).not.toBe(baseVersion);
+    expect(winner).toMatchObject({ content: "🌎\n", rev: 3, seq: 4 });
+    expect(await run(reopened.commitCard(rename(winner.title)))).toEqual(winner);
+    expect((await run(reopened.snapshotMeta!())).cards[0]?.baseVersion).toBe(winner.baseVersion);
+    const history = (await run(reopened.history(id, 2)))!;
+    expect(history.map((r) => r.baseVersion)).toEqual([winner.baseVersion, baseVersion]);
+    expect(await run(reopened.contentAt(id, history[0]!.sha))).toBe(winner.content);
+    expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(2);
+  }));
+
 it("loads multiple bodies per historical snapshot and aborts on a missing Git object", () =>
   withTempBoard(async (dir) => {
     const { git, last } = legacy(dir);
@@ -218,7 +243,13 @@ it("loads only new bodies across independent writes and saves replay data with t
         writer.commitCard(input({ baseVersion: first.baseVersion, content: "edited", idempotencyKey: "edit" })),
       );
       expect((await run(reader.snapshot())).cards).toEqual([copy, edited]);
-      expect(reads).toEqual([first.baseVersion, edited.baseVersion]);
+      const renamed = await run(
+        writer.commitCard(
+          input({ baseVersion: edited.baseVersion, content: "edited", title: "New", idempotencyKey: "rename" }),
+        ),
+      );
+      expect((await run(reader.snapshot())).cards).toEqual([copy, renamed]);
+      expect(reads).toEqual([first.baseVersion, baseVersionOf(edited.content)]);
       expect(bodyQueries).toBe(2);
     } finally {
       await db.end();
