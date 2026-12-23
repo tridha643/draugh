@@ -64,6 +64,19 @@ describe("adapters/kyber/store history", () => {
       ]);
       expect(await run(store.contentAt(first.id, original))).toBe(first.content);
     }));
+  it("rejects edits based on a deleted Card when its replacement has the same body", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const first = await run(store.commitCard(input()));
+      await run(store.deleteCard(first.id, human));
+      const replacement = await run(store.commitCard(input({ title: "Replacement", idempotencyKey: "again" })));
+      const stale = input({ title: "Stale", baseVersion: first.baseVersion, idempotencyKey: "edit" });
+      expect(await errorOf(store.commitCard(stale))).toMatchObject({
+        _tag: "ConflictError",
+        currentBaseVersion: replacement.baseVersion,
+      });
+      expect(await run((await open(dir)).getCard(first.id))).toEqual(replacement);
+    }));
   it("lists history newest first with v-labels, SHAs, authors, and baseVersions", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -263,7 +276,9 @@ describe("adapters/kyber/store history", () => {
       await run(store.restoreBoard(first, human));
       expect(await run(store.getCard(v1.id))).toEqual({ ...v1, seq: 4, rev: 4 });
       await run(store.restoreBoard(renamed, human));
-      expect(await run((await open(dir)).getCard(v1.id))).toMatchObject({
+      const reopened = await open(dir);
+      expect((await run(reopened.history(v1.id, 1)))?.[0]?.baseVersion).toBe(v2.baseVersion);
+      expect(await run(reopened.getCard(v1.id))).toMatchObject({
         title: "Renamed",
         content: v1.content,
         baseVersion: v2.baseVersion,

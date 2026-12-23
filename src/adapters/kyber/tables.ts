@@ -138,12 +138,12 @@ export const saveRestoredCards = (tx: Sql, key: string, sha: string, board: Boar
     "draugh_restored_cards",
     board.cards
       .filter((card) => card.seq === board.seq)
-      .map(({ id, kind, rev, baseVersion }) => ({
+      .map((card) => ({
         board: key,
         sha,
-        card: id,
-        kind,
-        rev,
-        version: baseVersion,
+        card: card.id,
+        kind: card.kind,
+        rev: card.rev,
+        version: writeVersionOf(card),
       })),
   );

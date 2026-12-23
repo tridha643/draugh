@@ -88,6 +88,8 @@ describe("adapters/kyber/store", () => {
       const store = await open(dir);
       const card = await run(store.commitCard(input()));
       expect(card).toMatchObject({ rev: 1, seq: 1, baseVersion: baseVersionOf("<main>v1</main>"), author: agent });
+      const [row] = await sql<{ data: string }[]>`select data from draugh_cards where board=${boardKey(dir)}`;
+      expect(decodeStoredCard(row!.data)).not.toHaveProperty("writeVersion");
       expect(card.frame).toEqual({ x: 0, y: 0, w: 640, h: 400, zIndex: 0, heightMode: "auto" });
       expect((await run(store.getCard(cid("welcome"))))?.content).toBe("<main>v1</main>");
       expect(await messages(dir)).toEqual(["create welcome"]);
@@ -171,6 +173,10 @@ describe("adapters/kyber/store", () => {
       const unchanged = await update(hinted.baseVersion, "same", { kind: "code" });
       expect(new Set([initial, kitted, cleared, code, hinted].map((card) => card.baseVersion)).size).toBe(5);
       expect(unchanged.baseVersion).toBe(hinted.baseVersion);
+      expect(await run(store.placeCard(initial.id, { x: 42 }, human))).toMatchObject({
+        frame: { x: 42 },
+        baseVersion: hinted.baseVersion,
+      });
       expect(await errorOf(store.commitCard(input({ idempotencyKey: "hint" })))).toMatchObject({
         _tag: "ConflictError",
         currentBaseVersion: hinted.baseVersion,

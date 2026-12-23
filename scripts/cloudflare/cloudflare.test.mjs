@@ -514,6 +514,11 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal((await stale.json()).error.details.currentBaseVersion, current);
     assert.equal(h.store.getCard("main", "plan").title, "Second");
     assert.equal((await (await save("Second", current)).json()).baseVersion, current);
+    await h.req("/v1/cards/plan", { method: "DELETE" });
+    const replacement = await save("Replacement", null);
+    assert.equal(replacement.status, 200);
+    assert.equal((await save("Stale", baseVersion)).status, 409);
+    assert.equal(h.store.getCard("main", "plan").title, "Replacement");
   });
 
   it("normalizes omitted retry fields and rejects changes to the title or base", async () => {
