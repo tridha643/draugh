@@ -621,9 +621,14 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal(mark.id, "m1");
     assert.deepEqual(mark.target, floor);
     for (const target of [box, pin]) assert.equal((await edit({ target, text: "lost" })).status, 404);
-    assert.equal((await edit({ target: { ...floor, ...pin } })).status, 400);
+    const mismatch = await edit({ target: { ...floor, ...pin } });
+    assert.equal(mismatch.status, 400);
+    assert.deepEqual((await mismatch.json()).error, { code: "bad_request", message: 'target.cardId must be "plan" for a card ref.' });
     assert.equal(h.store.getBoardState("main").seq, 1);
     await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content: "plan" }) });
+    const missing = await post({ target: { ...box, cardId: "other" } });
+    assert.equal(missing.status, 404);
+    assert.deepEqual((await missing.json()).error, { code: "not_found", message: "card other not found on the board." });
     assert.deepEqual((await (await edit({ target: box })).json()).target, box);
     const pinned = { ...req, target: pin, idempotencyKey: "p" };
     assert.equal((await (await post(pinned)).json()).target.cardId, "plan");
@@ -636,6 +641,40 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual((await (await post(pinned)).json()).target, detached);
     assert.equal(h.broadcasts.length, 5);
     assert.deepEqual((await (await edit({ target: floor })).json()).target, floor);
+  });
+
+  it("preserves older marks and non-card pins when deleting a card with the same id", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const owner = { instance: "owner@cloudflare", kind: "human" };
+    await h.store.putCard("main", "plan", { kind: "md", content: "plan" }, owner);
+    const create = (target) => h.store.createMark("main", { target }, owner).value;
+    h.store.setHumanCanvas("main", { ink: [{ id: "plan" }] }, owner);
+    assert.deepEqual(create({ cardId: "plan" }).target, { cardId: "plan" });
+    const shape = { cardId: null, ref: { kind: "shape", id: "plan" } };
+    assert.deepEqual(create(shape).target, shape);
+    const pin = create({ cardId: "plan", x: 7, y: 8, w: 9, h: 10 });
+    h.sqlStorage.sql.exec("UPDATE boards SET state = json_remove(state, '$.marks[0].target', '$.marks[2].anchor')");
+    const before = h.store.getBoardState("main").marks;
+    h.store.deleteCard("main", "plan", owner);
+    const marks = h.store.getBoardState("main").marks;
+    assert.deepEqual(marks.slice(0, 2), before.slice(0, 2));
+    assert.deepEqual(marks[2].target, { cardId: null, x: pin.target.x, y: pin.target.y, w: 0, h: 0 });
+  });
+
+  it("moves the anchor and ignores malformed anchor and target patches", () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const owner = { instance: "owner@cloudflare", kind: "human" };
+    const { id, target } = h.store.createMark("main", { text: "keep" }, owner).value;
+    const edit = (body) => h.store.updateMark("main", id, body, owner).value;
+    const anchor = { x: 60, y: 90 };
+    assert.deepEqual(edit({ anchor }).anchor, anchor);
+    for (const invalid of ["bad", null]) {
+      const saved = edit({ anchor: invalid, target: invalid });
+      assert.deepEqual(saved.anchor, anchor);
+      assert.deepEqual(saved.target, target);
+    }
   });
 
   it("answers a retried mark with the one it made before", async () => {
