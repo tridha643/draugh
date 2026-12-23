@@ -49,6 +49,61 @@ describe("createWheelMomentum", () => {
     expect(tick(deltaY / 2, { deltaX: 1 })).toBe("pan");
   });
 
+  const starts = [
+    ["Fit", false, "pan"],
+    ["⌘", true, "zoom"],
+  ] as const;
+
+  describe.each(starts)("after %s", (_name, metaKey, fresh) => {
+    const pan = (deltas: readonly number[]) => {
+      const { tick, ignoreRest } = scroll();
+      deltas.forEach((d) => tick(d));
+      if (!metaKey) ignoreRest();
+      return (deltaY: number, wait = TICK_MS, deltaMode = 0) => tick(deltaY, { metaKey, deltaMode }, wait);
+    };
+    const held = metaKey ? "pan" : "drop";
+
+    it("lets every step of a steady new swipe through once the last one faded out", () => {
+      const tick = pan([30, 12, 3, 1]);
+      expect([tick(6, 100), ...each(4, () => tick(6))]).toEqual(Array(5).fill(fresh));
+    });
+
+    it.each([
+      [[30, 12, 3, 1], 1, 100, held],
+      [[30, 12, 3], 4, 80, held],
+      [[30, 12, 3], 5, 80, fresh],
+      [[30, 12, 3], 14, 79, held],
+      [[30, 12, 4], 20, 80, held],
+      [[4, 22, 48], 48, TICK_MS, held],
+      [[20, 10, -20, -18], -16, TICK_MS, held],
+      [[30, 28], 20, WHEEL_GESTURE_GAP_MS, held],
+    ])("reads %j then %d px after %d ms as %s", (deltas, deltaY, wait, expected) => {
+      expect(pan(deltas)(deltaY, wait)).toBe(expected);
+    });
+
+    it("lets a mouse wheel that scrolls by lines through", () => {
+      const tick = pan([30, 12, 3, 1]);
+      expect(each(4, () => tick(3, 20, 1))).toEqual(Array(4).fill(fresh));
+    });
+
+    it.each([[[60, 57, 54, 51]], [[60]]])("holds a coast whose first steps are as big as mouse notches (%j)", (deltas) => {
+      const tick = pan(deltas);
+      expect([46, 41, 36, 30].map((d) => tick(d))).toEqual(Array(4).fill(held));
+    });
+
+    it.each([[[120, 80], [80, 40, 40]], [[200, 100], [100, 100]], [[100, 120], [120, 120]]])("lets mouse notches that change speed through (%j)", (notches, more) => {
+      const tick = pan(notches);
+      expect(more.map((d) => tick(d))).toEqual(more.map(() => fresh));
+    });
+
+    it("lets line steps that slow down through", () => {
+      const { tick, ignoreRest } = scroll();
+      [5, 4].forEach((d) => tick(d, { deltaMode: 1 }));
+      if (!metaKey) ignoreRest();
+      expect([3, 2].map((d) => tick(d, { metaKey, deltaMode: 1 }))).toEqual([fresh, fresh]);
+    });
+  });
+
   it("lets a slow new gesture through by its third tick", () => {
     const { tick, coast, ignoreRest } = scroll();
     coast();
