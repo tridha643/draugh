@@ -19,7 +19,9 @@ import {
   tabNoteSpot,
 } from "./notePlacement";
 import { isTone, loadNoteTone, NOTE_TONE_KEY, saveNoteTone, sharedNoteTone, toneField, toneNotes } from "./noteTone";
-import { loadSentTexts, noteSendState, saveSentTexts, sentTextsKey, submitScope } from "./sentNotes";
+import { openMarksByCard } from "./openMarks";
+import { toMark } from "./server-sync/markDecode";
+import { isUnsentNote, loadSentTexts, noteSendState, saveSentTexts, sentTextsKey, submitScope } from "./sentNotes";
 import { noteEditOutcome, noteKeyAction } from "./noteEditing";
 import { leaderPath } from "./noteLeader";
 import { noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire } from "./noteWire";
@@ -127,6 +129,17 @@ describe("what a Send submits", () => {
 
   it("sends the whole board only when no marks were named", () => {
     expect(submitScope(undefined, marks)).toEqual({ kind: "all" });
+  });
+
+  it.each(["seen", "working", "addressed"])("keeps %s marks open but only re-sends them explicitly", (ack) => {
+    const mark = toMark({ id: "m1", cardId: "hero", text: "edited", status: "open", seenBy: { "agent@dev": ack } })!;
+    const sent = { ...mark, submittedAt: "2026-12-09T10:00:00Z" };
+    const resolved = { ...mark, id: "m2", status: "resolved" } as const;
+    const agent = { ...mark, id: "m3", authorKind: "agent" } as const;
+    expect(mark.status).toBe(ack);
+    expect(openMarksByCard([sent, resolved, agent]).get("hero")).toBe(2);
+    expect([mark, sent, resolved, agent].filter(isUnsentNote)).toEqual([mark]);
+    expect(submitScope(["m1", "m2", "m3"], [sent, resolved, agent])).toEqual({ kind: "marks", ids: ["m1"] });
   });
 
   it("never widens a per-note send on an unsaved note to the whole board", () => {

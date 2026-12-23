@@ -702,7 +702,7 @@
   {
     "name": "list_marks",
     "title": "List marks",
-    "description": "List current marks and sticky notes, including drafts. Defaults to open marks by both humans and agents. Use authorKind='human' for human feedback and status='all' to include resolved marks. Pass nextSeq as since on the same board with the same filters to continue.",
+    "description": "List current marks and sticky notes, including drafts. Defaults to open marks by both humans and agents. Use authorKind='human' for human feedback and status='all' to include resolved marks. Start with cursor='' and pass nextCursor as cursor with the same board and filters until null. Use the final nextSeq as since for later changes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -732,13 +732,17 @@
         "since": {
           "type": "integer",
           "minimum": 0,
-          "description": "Only marks with seq after this cursor."
+          "description": "Only marks changed after this board sequence."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Empty string for page one, then nextCursor."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 50,
-          "description": "Marks per page, 1 to 50.",
+          "description": "1 to 50. Without cursor, pages include all ties at the limit.",
           "default": 50
         },
         "authorKind": {

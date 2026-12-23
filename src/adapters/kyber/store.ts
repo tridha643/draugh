@@ -2,31 +2,41 @@ import { createHash } from "node:crypto";
 import { Effect, Layer, Result, Schema } from "effect";
 import type { Sql } from "postgres";
 import type { CardRevision } from "../../domain/api.ts";
-import { MarkRecord } from "../../domain/mark-record.ts";
+import { markTargetRef, sceneHasTarget } from "../../domain/mark-targets.ts";
+import { MarkRecord, type MarkTarget } from "../../domain/mark-record.ts";
 import type { Palette } from "../../domain/board.ts";
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
-import { ConflictError, type InternalError } from "../../ports/errors.ts";
-import { BoardStore, type BoardStoreShape } from "../../ports/board-store.ts";
+import { type BadRequestError, ConflictError, type InternalError, NotFoundError } from "../../ports/errors.ts";
+import { BoardStore, type BoardStoreShape, type Submission } from "../../ports/board-store.ts";
+import { resolveSubmittedMarks } from "../../ports/review.ts";
 import { cardWrites } from "./cards.ts";
 import { syncCanvasChanges } from "./canvas.ts";
 import { boardKey, runDatabaseCall } from "./database.ts";
 import { contentAt, makeMutate, restoreBoard, Refusal } from "./history.ts";
 import { initializeBoard } from "./import.ts";
 import {
-  filterUnsentMarkIds,
   findMarkRetry,
   readMarkChecked,
   readMarkRow,
+  readPickedMarks,
   stampSubmittedMarks,
   upsertMarkRow,
 } from "./mark-rows.ts";
 import { readScene } from "./tables.ts";
-import { readCardChecked } from "./card-rows.ts";
+import { readCardChecked, readCardRow } from "./card-rows.ts";
 import { makeSnapshotReader } from "./snapshot-reader.ts";
 
 const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
 const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
+
+const missingTarget = async (tx: Sql, key: string, target: MarkTarget) => {
+  const ref = markTargetRef(target);
+  if (!ref) return;
+  const present =
+    target.cardId !== null ? await readCardRow(tx, key, target.cardId) : sceneHasTarget(await readScene(tx, key), ref);
+  if (!present) return new Refusal(new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` }));
+};
 
 const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
   // why: call with the row locked, or a write that outlives its Board lands in a new Board with the same ID.
@@ -69,7 +79,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         const card = await readCardChecked(sql, key, id);
         if (!card) return null;
         return await sql<CardRevision[]>`
-          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_history
+          select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_card_revisions
           where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`;
       }),
     boardHistory: (limit) =>
@@ -99,6 +109,8 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       mutate(async ({ markCounter, seq, tx, commit }) => {
         const prior = await findMarkRetry(tx, key, mark.author, mark.idempotencyKey);
         if (prior) return { mark: prior, replayed: true };
+        const missing = await missingTarget(tx, key, mark.target);
+        if (missing) return missing;
         const nextCounter = markCounter + 1;
         const saved = { ...mark, id: decodeMarkId(`m${nextCounter}`), seq };
         await upsertMarkRow(tx, key, saved);
@@ -118,14 +130,17 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         if (!latest) return null;
         const next = change(latest);
         if (next === latest) return { mark: latest, changed: false };
+        if (next.target !== latest.target) {
+          const missing = await missingTarget(tx, key, next.target);
+          if (missing) return missing;
+        }
         const mark = { ...next, seq };
         await upsertMarkRow(tx, key, mark);
         await commit({ upsertMarks: [mark] }, `mark ${id}`, mark.author);
         return { mark, changed: true };
       }, eventOf),
     submitMarks: (picked, submittedAt, author, request, eventOf) =>
-      mutate(async ({ currentSeq, seq, commit, tx }) => {
-        const ids = request.markIds ? picked : await filterUnsentMarkIds(tx, key, picked);
+      mutate<Submission, BadRequestError | ConflictError | NotFoundError>(async ({ currentSeq, seq, commit, tx }) => {
         const token = request.idempotencyKey;
         const fingerprint = createHash("sha256")
           .update(JSON.stringify([request.markIds, request.message]))
@@ -150,13 +165,16 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
             };
           }
         }
+        const marks = resolveSubmittedMarks(await readPickedMarks(tx, key, picked), request.markIds);
+        if (!Array.isArray(marks)) return new Refusal(marks);
+        const ids = marks.map((mark) => mark.id);
         if (!ids.length && !request.message?.trim())
           return { seq: currentSeq, submittedAt, markIds: ids, replayed: true };
         if (token !== undefined)
           await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
-        await stampSubmittedMarks(tx, key, ids, submittedAt);
+        await stampSubmittedMarks(tx, key, marks, submittedAt);
         await commit({ submitMarks: { ids, submittedAt } }, `submit review (${ids.length})`, author);
-        return { seq, submittedAt, markIds: ids, replayed: false };
+        return { seq, submittedAt, markIds: ids, marks, replayed: false };
       }, eventOf),
     setPalette: (palette, author, eventOf) =>
       mutate(async ({ commit, seq }) => {

@@ -107,6 +107,25 @@ const createCanvasTables = async (tx: Sql) => {
   }
 };
 
+const installCardRevisions = async (tx: Sql) => {
+  await tx`create table draugh_restored_cards (
+    board text, sha text, card text, kind text not null, rev int not null, version text not null,
+    primary key (board, card, sha),
+    foreign key (board, sha) references draugh_history on delete cascade on update cascade)`;
+  // why: older restores stamped only the changed Cards with the restore's sequence.
+  await tx`insert into draugh_restored_cards(board,sha,card,kind,rev,version)
+    select board,sha,c->>'id',c->>'kind',(c->>'rev')::int,coalesce(c->>'writeVersion',c->>'baseVersion')
+    from draugh_history, json_to_record(state::json) as snapshot(seq bigint, cards json),
+         json_array_elements(snapshot.cards) c
+    where is_keyframe and card is null and message ~ '^restore snapshot [0-9a-f]{7}$'
+      and (c->>'seq')::bigint = snapshot.seq`;
+  await tx`create view draugh_card_revisions as
+    select board,sha,ordinal,author,message,at,card,kind,rev,version from draugh_history where card is not null
+    union all
+    select board,sha,h.ordinal,h.author,h.message,h.at,r.card,r.kind,r.rev,r.version
+    from draugh_restored_cards r join draugh_history h using (board,sha)`;
+};
+
 const migrateLegacyBoards = async (tx: Sql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
@@ -141,13 +160,15 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
       // why: repeating ALTER TABLE on reconnect can deadlock with history readers that take the locks in reverse order.
-      const [schema] = await tx<[{ installed: boolean }]>`
-        select to_regclass('draugh_history_keyframes') is not null as installed`;
+      const [schema] = await tx<[{ installed: boolean; revisions: boolean }]>`
+        select to_regclass('draugh_history_keyframes') is not null as installed,
+               to_regclass('draugh_card_revisions') is not null as revisions`;
       if (!schema.installed) {
         for (const stmt of CORE_DDL) await tx.unsafe(stmt);
         for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
         await createCanvasTables(tx);
       }
+      if (!schema.revisions) await installCardRevisions(tx);
       await migrateLegacyBoards(tx);
     });
     return sql;

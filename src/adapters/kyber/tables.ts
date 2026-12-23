@@ -3,6 +3,7 @@ import type { InstanceId } from "../../domain/board-ids.ts";
 import type { Scene } from "../../domain/placement.ts";
 import { decodeBoardFile, type BoardFile, type HistoryDelta, type StoredCard } from "./records.ts";
 import { insertBatched, textKey } from "./row-values.ts";
+import { writeVersionOf } from "./card-version.ts";
 import { markRowOf } from "./mark-rows.ts";
 
 export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) => {
@@ -126,7 +127,23 @@ export const saveRevision = async (
         ? tx`(select ${assembleBoardStateSql(tx)} from draugh_boards b where b.board=${key})`
         : JSON.stringify(data.state);
   const delta = "delta" in data ? JSON.stringify(data.delta) : null;
-  const { id, kind, rev, baseVersion } = card ?? { id: null, kind: null, rev: null, baseVersion: null };
+  const { id, kind, rev } = card ?? { id: null, kind: null, rev: null };
   await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
-    values (${key},${sha},${"state" in data},${state},${delta},${author},${message},${at},${id},${kind},${rev},${baseVersion})`;
+    values (${key},${sha},${"state" in data},${state},${delta},${author},${message},${at},${id},${kind},${rev},${writeVersionOf(card)})`;
 };
+
+export const saveRestoredCards = (tx: Sql, key: string, sha: string, board: BoardFile) =>
+  insertBatched(
+    tx,
+    "draugh_restored_cards",
+    board.cards
+      .filter((card) => card.seq === board.seq)
+      .map((card) => ({
+        board: key,
+        sha,
+        card: card.id,
+        kind: card.kind,
+        rev: card.rev,
+        version: writeVersionOf(card),
+      })),
+  );

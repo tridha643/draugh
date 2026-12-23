@@ -47,3 +47,12 @@ export const upsertCardRow = async (tx: Sql, key: string, card: StoredCard) => {
 export const deleteCardRow = async (tx: Sql, key: string, id: CardId) => {
   await tx`delete from draugh_cards where board=${key} and id=${id}`;
 };
+
+export const readRevisionNumbers = async (tx: Sql, key: string, ids: CardId[]) => {
+  const rows = await tx<{ card: string; rev: number }[]>`
+    select card,max(rev) rev from draugh_card_revisions
+    where board=${key} and card = any(${tx.array(ids)}::text[]) group by card`;
+  const newest = new Map(rows.map((row) => [row.card, row.rev]));
+  return (id: CardId, current?: StoredCard, restored = 0) =>
+    Math.max(restored, current?.rev ?? 0, newest.get(id) ?? 0) + 1;
+};

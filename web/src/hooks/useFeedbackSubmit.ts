@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { SubmitFeedbackRequest } from "../engine/server-sync/deskClient";
 import { mapVersioned } from "../engine/boardHistory";
 import { isLocalNoteId as isLocalId } from "../engine/notes";
-import { loadSentTexts, saveSentTexts, submitScope } from "../engine/sentNotes";
+import { isUnsentNote, loadSentTexts, saveSentTexts, submitScope } from "../engine/sentNotes";
 import type { Board, Mark } from "../types";
 import type { BoardSession } from "./boardSession";
 
@@ -10,8 +10,6 @@ const SETTLE_ROUNDS = 6;
 
 const isRequested = (mark: Mark, requested: readonly string[] | undefined): boolean =>
   !requested || requested.includes(mark.id) || (mark.clientKey !== undefined && requested.includes(mark.clientKey));
-
-const isUnsentNote = (mark: Mark): boolean => !mark.submittedAt && mark.status === "open" && mark.authorKind !== "agent";
 
 const stampSubmitted = (board: Board, submitted: ReadonlySet<string>, submittedAt: string): Board => {
   let changed = false;
@@ -29,7 +27,7 @@ export function useFeedbackSubmit(session: BoardSession, boardId: string, flushP
 
   const isUnsaved = useCallback(
     (mark: Mark, requested: readonly string[] | undefined) =>
-      mark.status === "open" && isRequested(mark, requested) && failedNotesRef.current.has(mark.id),
+      mark.status !== "resolved" && isRequested(mark, requested) && failedNotesRef.current.has(mark.id),
     [failedNotesRef],
   );
 

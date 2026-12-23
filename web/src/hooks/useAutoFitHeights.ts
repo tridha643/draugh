@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "../engine/sizing";
 import type { Board, Card } from "../types";
-import { PENDING_CARD_PREFIX } from "../engine/pendingCards";
 import type { BoardSession } from "./boardSession";
 
 export function useAutoFitHeights(session: BoardSession, shown: Board) {
@@ -18,9 +17,9 @@ export function useAutoFitHeights(session: BoardSession, shown: Board) {
     timers.delete(id);
     const h = autoFitOwedRef.current.get(id);
     autoFitOwedRef.current.delete(id);
-    if (h === undefined || !client.online || id.startsWith(PENDING_CARD_PREFIX)) return;
+    if (h === undefined || !client.online) return;
     const card = historyRef.current.present.cards.find((c) => c.id === id);
-    if (card && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
+    if (card && !card.transient && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
   }, [client]);
 
   const applyAutoFitHeight = useCallback((id: string, measuredH: number) => {

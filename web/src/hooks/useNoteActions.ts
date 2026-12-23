@@ -3,6 +3,7 @@ import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
 import { arrowNoteSpot, clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
 import { findNote, isLocalNoteId } from "../engine/notes";
+import { isUnsentNote } from "../engine/sentNotes";
 import { toneField } from "../engine/noteTone";
 import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
 import { notePosition, noteTargetBounds, targetLookup } from "../engine/noteTargetBounds";
@@ -50,13 +51,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
 
   const agentFeedback = useAgentFeedback(stateRef, showToast);
 
-  const unsubmittedMarks = useMemo(
-    () =>
-      board.marks.filter(
-        (mark) => mark.authorKind !== "agent" && mark.status === "open" && !mark.submittedAt,
-      ),
-    [board.marks],
-  );
+  const unsubmittedMarks = useMemo(() => board.marks.filter(isUnsentNote), [board.marks]);
 
   const startNote = useCallback(
     (world: Point) => {

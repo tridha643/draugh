@@ -6,7 +6,7 @@ import type { Bounds } from "../domain/geo.ts";
 import { markSummaryView } from "../domain/mark-views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { commitAndPublish, drainUserFeedback, nowIso, requireScope } from "./feedback.ts";
 import { renderedCard } from "./instances.ts";
 import { markEvent, requireMarkText, requireTargetRef, cardStateOf } from "./mark-checks.ts";
@@ -58,12 +58,20 @@ export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "edit");
-  if (req.target !== undefined) yield* requireTargetRef(req.target);
-  if (req.target === undefined || !isRepin(mark.target, req.target)) {
-    return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
+  if (req.target !== undefined) {
+    const board = yield* readBoardMeta(store);
+    yield* requireTargetRef(req.target, board);
+    if (isRepin(mark.target, req.target)) {
+      const state = yield* cardStateOf(req.target, board);
+      return yield* changeMark(
+        id,
+        (latest) => withCardState(mergeMarkUpdate(latest, req), state),
+        "mark.updated",
+        caller,
+      );
+    }
   }
-  const state = yield* cardStateOf(req.target);
-  return yield* changeMark(id, (latest) => withCardState(mergeMarkUpdate(latest, req), state), "mark.updated", caller);
+  return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
 });
 
 type AckRequest = typeof AckMarkRequest.Type;

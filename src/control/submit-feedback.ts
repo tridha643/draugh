@@ -1,10 +1,9 @@
 import { Duration, Effect, Stream } from "effect";
 import type { Caller, SubmitFeedbackRequest } from "../domain/api.ts";
-import { markAuthorKind, type MarkRecord } from "../domain/mark-record.ts";
-import type { MarkId } from "../domain/board-ids.ts";
+import type { MarkRecord } from "../domain/mark-record.ts";
 import { markDigest } from "../domain/events.ts";
 import type { SubmitFeedbackView } from "../domain/mark-views.ts";
-import { BadRequestError, NotFoundError } from "../ports/errors.ts";
+import { isPendingReviewMark } from "../ports/review.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import {
@@ -35,38 +34,6 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
-const isSubmittableHumanMark = (mark: MarkRecord): boolean =>
-  markAuthorKind(mark) === "human" && mark.status === "open";
-
-const resolveSubmittedMarks = (
-  marks: ReadonlyArray<MarkRecord>,
-  ids: ReadonlyArray<MarkId> | undefined,
-): Effect.Effect<ReadonlyArray<MarkRecord>, BadRequestError | NotFoundError> => {
-  if (ids === undefined) {
-    return Effect.succeed(
-      marks
-        .filter((m) => isSubmittableHumanMark(m) && (m.submittedAt ?? null) === null)
-        .toSorted((a, b) => a.seq - b.seq),
-    );
-  }
-  const byId = new Map(marks.map((mark) => [mark.id, mark]));
-  const picked: MarkRecord[] = [];
-  for (const id of new Set(ids)) {
-    const mark = byId.get(id);
-    if (mark === undefined) return Effect.fail(new NotFoundError({ message: `Mark ${id} not found.` }));
-    if (!isSubmittableHumanMark(mark)) {
-      return Effect.fail(
-        new BadRequestError({
-          message: `Mark ${id} cannot be submitted; only open human marks can be sent to an agent.`,
-          issues: [{ path: "markIds", message: `mark ${id} is not an open human mark` }],
-        }),
-      );
-    }
-    picked.push(mark);
-  }
-  return Effect.succeed(picked);
-};
-
 const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
   const cards = new Set(marks.map((mark) => mark.target.cardId));
   return cards.size === 1 ? (marks[0]?.target.cardId ?? null) : null;
@@ -75,22 +42,18 @@ const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
 export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;
-  const board = yield* readBoardMeta(store);
-  const selected = yield* resolveSubmittedMarks(board.marks, req.markIds);
+  const picked = req.markIds ?? (yield* store.readMarks()).filter(isPendingReviewMark).map((mark) => mark.id);
   const trimmed = req.message?.trim();
   const message = trimmed === "" ? undefined : trimmed;
   const submittedAt = yield* nowIso;
-  if (selected.length === 0 && message === undefined && req.idempotencyKey === undefined) {
-    return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;
-  }
   const receipt = yield* commitAndPublish(
     store.submitMarks,
-    [selected.map((mark) => mark.id), submittedAt, caller.instance, req],
+    [picked, submittedAt, caller.instance, req],
     "review.submitted",
     caller,
-    ({ seq, markIds, replayed }) => {
-      if (replayed) return null;
-      const sent = selected.filter((mark) => markIds.includes(mark.id));
+    (submission) => {
+      if (submission.replayed) return null;
+      const { seq, markIds, marks: sent } = submission;
       return {
         seq,
         cardId: commonCardId(sent),

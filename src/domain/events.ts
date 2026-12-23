@@ -20,8 +20,12 @@ export const matchesEventCard = (event: DeskEvent, cardId: string | null | undef
 
 export const webhookEventOf = (type: DeskEvent["type"]): WebhookEvent | null => WEBHOOK_EVENT_BY_TYPE.get(type) ?? null;
 
-export const publicEventOf = (event: Pick<DeskEvent, "type" | "authorKind">): WebhookEvent | null =>
-  event.authorKind === "agent" && event.type.startsWith("mark.") ? null : webhookEventOf(event.type);
+export const publicEventOf = (
+  event: Pick<DeskEvent, "type" | "authorKind" | "markAuthorKind">,
+): WebhookEvent | null => {
+  const markAuthor = event.markAuthorKind ?? event.authorKind;
+  return markAuthor === "agent" && event.type.startsWith("mark.") ? null : webhookEventOf(event.type);
+};
 
 export const eventNameOf = (event: WebhookEvent): string => `draugh.${event}`;
 

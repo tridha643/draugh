@@ -7,6 +7,8 @@ import { resetEngine, setEngine } from "../host";
 import { savedCanvas } from "../testCanvas";
 import type { Board, Card, InkShape, Mark } from "../types";
 import { useBoardState } from "./useBoardState";
+import type { CardInsertionOptions } from "./cardInsertionOptions";
+import { useXPostCards } from "./useXPostCards";
 
 type BoardState = ReturnType<typeof useBoardState>;
 
@@ -18,14 +20,14 @@ interface Sent {
 
 const SHAPE: InkShape = { id: "ink-box", seed: 1, kind: "rect", x1: 0, y1: 0, x2: 120, y2: 80 };
 
-function fakeServer() {
+function fakeServer(initialMarks: readonly object[] = []) {
   const sent: Sent[] = [];
   const rejected = new Set<string>();
   const lost = new Set<string>();
   const held = new Map<string, Promise<void>>();
   const marks = new Map<string, object>();
   const reply = (route: string, body: Record<string, unknown>, key: string): unknown => {
-    if (route === "GET /v1/board") return { cards: [], marks: [], ink: [], frames: [], seq: 1 };
+    if (route === "GET /v1/board") return { cards: [], marks: initialMarks, ink: [], frames: [], seq: 1 };
     if (route === "POST /v1/marks") {
       const id = `m${marks.size + 1}`;
       const mark = marks.get(key) ?? { id, label: `#${id}`, status: "open", text: body.text, target: body.target, anchor: body.anchor };
@@ -243,19 +245,141 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   expect(now().present().cards[0]?.frame.x).toBe(900);
 });
 
-it("keeps the placeholder of a post being fetched through a Board refresh", async () => {
+const post: Card = {
+  id: "x-pending-plan", title: "x.com/a", kind: "x-post", rev: 0, order: 0,
+  frame: { x: 600, y: 0, w: 400, h: 300, heightMode: "auto" },
+  x: { url: "https://x.com/a/status/1", author: { name: "a", handle: "a" }, text: "", mediaUrls: [], pending: true },
+};
+
+const placeholder: Card = { ...post, id: "fetching", transient: true };
+
+function startPost(state: BoardState, online = true) {
+  const done = vi.fn();
+  let finish!: (ids: string[] | null) => void;
+  const options = {
+    stateRef: { current: state },
+    client: { online, ingestX: () => new Promise((resolve) => { finish = resolve; }) },
+    cameraController: { revealFrame: vi.fn() },
+    selectionState: { setSelection: done },
+    showToast: done,
+  } as unknown as CardInsertionOptions;
+  let ingest!: (url: string) => void;
+  function Editor() {
+    ingest = useXPostCards(options, (card) => state.commitBoard({ ...state.present(), cards: [...state.present().cards, card] }));
+    return null;
+  }
+  const editor = createRoot(document.createElement("div"));
+  flushSync(() => editor.render(createElement(Editor)));
+  flushSync(() => ingest("https://x.com/a/status/12345"));
+  editor.unmount();
+  const pending = state.present().cards.at(-1)!;
+  return { pending, done, finish };
+}
+
+it.each(["offline", "online", "same ID"])("places a post after saved Cards and only cleans up its own placeholder (%s)", async (mode) => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const deleted = vi.spyOn(now().client, "deleteCard");
+  flushSync(() => now().addTransientCard(placeholder));
+  const { pending, done, finish } = startPost(now(), mode !== "offline");
+  expect(pending).toMatchObject({ transient: true, title: "x.com/a", frame: { x: 512 }, x: { pending: mode !== "offline" } });
+  if (mode === "offline") {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id])));
+    flushSync(() => now().restoreCards());
+    await settle();
+    expect(now().present().cards).toContain(pending);
+  } else {
+    const id = mode === "same ID" ? pending.id : "saved";
+    server.addsCard(id);
+    finish([id]);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledWith(new Set([id])));
+    expect(now().present().cards.map((c) => c.id)).toEqual([post.id, placeholder.id, id]);
+    expect(now().present().cards.at(-1)?.transient).toBeUndefined();
+  }
+  expect(deleted).not.toHaveBeenCalled();
+});
+
+it("releases a stashed placeholder when ingest saves a Card under the same ID", async () => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const { pending, finish } = startPost(now());
+  flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id])));
+  server.addsCard(pending.id);
+  finish([pending.id]);
+  await vi.waitFor(() => expect(now().present().cards.map((c) => c.id)).toEqual([post.id, pending.id]));
+  expect(now().present().cards.at(-1)?.transient).toBeUndefined();
+  expect(now().restoreCards()).toBe(false);
+});
+
+it.each(["success", "failure"])("Undo after X ingest %s restores the other Card and its binding without reviving the placeholder", async (result) => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const { pending, done, finish } = startPost(now());
+  const startBinding = { targetKind: "card", targetId: post.id, anchor: "e" } as const;
+  const arrow: InkShape = { ...SHAPE, kind: "arrow", startBinding, endBinding: { ...startBinding, targetId: pending.id } };
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [arrow] }));
+  flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id, post.id])));
+  if (result === "success") server.addsCard("saved");
+  finish(result === "success" ? ["saved"] : null);
+  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  flushSync(() => now().restoreCards());
+  expect(now().present().cards.map((c) => c.id)).toContain(post.id);
+  expect(now().present().cards.map((c) => c.id)).not.toContain(pending.id);
+  expect(now().present().ink[0]).toMatchObject({ startBinding });
+  expect(now().present().ink[0]).not.toHaveProperty("endBinding");
+  await now().refresh();
+  expect(now().present().cards.map((c) => c.id).sort()).toEqual(result === "success" ? ["saved", post.id] : [post.id]);
+  await vi.waitFor(() => expect(server.ink()[0]).toMatchObject({ startBinding }));
+});
+
+it("keeps only a transient post being fetched through a Board refresh", async () => {
   liveServer("a");
   const { now } = await mountBoard();
-  const x = { url: "https://x.com/a/status/1", author: { name: "a", handle: "a" }, text: "", mediaUrls: [] };
-  const post = (id: string, pending: boolean): Card => ({ id, title: "x.com/a", kind: "x-post", rev: 0, order: 0, frame: { x: 600, y: 0, w: 400, h: 300 }, x: { ...x, pending } });
-  flushSync(() => now().addTransientCard(post("x-pending-fetching", true)));
-  flushSync(() => now().addTransientCard(post("x-pending-offline", false)));
-  flushSync(() => now().addTransientCard(post("x-1", true)));
+  flushSync(() => now().addTransientCard(placeholder));
+  flushSync(() => now().addTransientCard({ ...placeholder, id: "offline", x: { ...placeholder.x!, pending: false } }));
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [...now().present().cards, post] }));
   await now().refresh();
-  expect(now().present().cards.map((c) => c.id)).toEqual(["a", "x-pending-fetching"]);
-  flushSync(() => now().deleteCards(new Set(["x-pending-fetching"])));
+  expect(now().present().cards.map((c) => c.id)).toEqual(["a", "fetching"]);
+  flushSync(() => now().deleteCards(new Set(["fetching"])));
   await now().refresh();
   expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+});
+
+it.each(["immediate", "deferred"])("%s deletion of a mixed selection only deletes the saved Card on the server", async (mode) => {
+  const id = "x-pending-plan";
+  const deletes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") deletes.push(url);
+    return Response.json({ cards: deletes.includes(`/v1/cards/${id}`) ? [] : [{ id }], seq: 1 });
+  });
+  const { now } = await mountBoard();
+  flushSync(() => now().addTransientCard(placeholder));
+  const ids = new Set([id, placeholder.id]);
+  if (mode === "immediate") flushSync(() => now().deleteCards(ids));
+  else {
+    flushSync(() => now().deleteCardsLater(now().present(), ids));
+    expect(deletes).toEqual([]);
+    flushSync(() => now().flushCardDeletes());
+  }
+  await now().refresh();
+  expect(deletes).toEqual(["/v1/cards/x-pending-plan"]);
+  expect(now().present().cards).toEqual([]);
+});
+
+it("saves moves and auto-fit for x-pending-plan but skips the placeholder", async () => {
+  const server = fakeServer();
+  const { now } = await mountBoard();
+  const saved: Card = { id: "x-pending-plan", title: "Plan", kind: "html", rev: 1, order: 0, frame: { ...placeholder.frame, x: 0 } };
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [saved, placeholder] }));
+  const moved = now().present().cards.map((c) => ({ ...c, frame: { ...c.frame, y: 10 } }));
+  flushSync(() => now().commitBoard({ ...now().present(), cards: moved }));
+  await now().client.cardWritesSettled();
+  for (const card of moved) flushSync(() => now().applyAutoFitHeight(card.id, 500));
+  window.dispatchEvent(new Event("pagehide"));
+  expect(server.routes()).toEqual(["PATCH /v1/cards/x-pending-plan/frame", "PATCH /v1/cards/x-pending-plan/frame"]);
+  expect(server.sent.at(-1)?.body).toEqual({ h: 500, reason: "autofit" });
+  await now().client.cardWritesSettled();
 });
 
 describe("undoing a card delete after someone else changed the card", () => {
@@ -469,7 +593,9 @@ it("lets a constrained auto card grow when the card below moves away and restore
   flushSync(() => now().undo());
   expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
   window.dispatchEvent(new Event("pagehide"));
+  await now().client.cardWritesSettled();
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
+  await now().client.cardWritesSettled();
 });
 
 it("sends a move that waits for an earlier one when the page closes", async () => {
@@ -480,6 +606,7 @@ it("sends a move that waits for an earlier one when the page closes", async () =
   expect(server.routes()).toEqual(["PATCH /v1/cards/a/frame"]);
   window.dispatchEvent(new Event("pagehide"));
   expect(server.sent.at(-1)?.body).toMatchObject({ x: 20 });
+  await now().client.cardWritesSettled();
 });
 
 it("keeps space for a deleted neighbor until its undo window closes", async () => {
@@ -684,20 +811,26 @@ describe("a note whose first save is never answered", () => {
 });
 
 describe("ordering and failure of writes before handoff", () => {
-  it("retains a rejected edit and retries it before recording the note as sent", async () => {
-    const server = fakeServer();
-    const board = await mountBoard();
-    addNote(board.now(), note("m1", "old"));
-    board.now().syncNote("m1", "new text");
+  it.each([
+    { id: "m1", badge: "open", fields: {} },
+    { id: "m7", badge: "addressed", fields: { submittedAt: "2026-12-08T10:00:00Z", seenBy: { "agent@dev": "addressed" } } },
+  ])("retries a rejected edit before sending a note with the $badge badge", async ({ id, badge, fields }) => {
+    const server = fakeServer([{ id, text: "old", status: "open", ...fields }]);
+    const { now } = await mountBoard();
+    const scope = { markIds: [id] };
+    now().syncNote(id, "new text");
     server.rejected.add("PATCH /v1/marks/:id");
-    const scope = { markIds: ["m1"] };
-    expect(await board.now().submitFeedback(scope)).toBeNull();
+    expect(await now().submitFeedback(scope)).toBeNull();
     expect(server.routes()).toEqual(["PATCH /v1/marks/:id"]);
-    expect(board.now().sentTexts.has("m1")).toBe(false);
+    expect(now().sentTexts.has(id)).toBe(false);
+
     server.rejected.clear();
-    expect(await board.now().submitFeedback(scope)).toMatchObject({ count: 1 });
+    expect(await now().submitFeedback(scope)).toMatchObject({ count: 1, markIds: [id] });
+    expect(server.routes()).toEqual(["PATCH /v1/marks/:id", "PATCH /v1/marks/:id", "POST /v1/feedback/submit"]);
     expect(server.sent.at(-2)?.body).toMatchObject({ text: "new text" });
-    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("new text"));
+    expect(server.sent.at(-1)?.body).toEqual(scope);
+    expect(now().present().marks[0]?.status).toBe(badge);
+    await vi.waitFor(() => expect(now().sentTexts.get(id)).toBe("new text"));
   });
 
   it("stops a batch when creation failed and sends nothing until retry", async () => {

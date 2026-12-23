@@ -20,6 +20,7 @@ import {
   runWorkspace,
 } from "../../../test/fakes.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
+import { encodeMarkCursor } from "../../domain/projection.ts";
 import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
@@ -56,7 +57,7 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
     makeEventBus({
       bufferSize,
       fetchImpl: recorder.fetchImpl,
-      ...(log ? { eventLog: { ...log, cursors: Effect.succeed([]) } } : {}),
+      ...(log ? { eventLog: log } : {}),
     }).pipe(Scope.provide(scope)),
   );
   const layer = Layer.mergeAll(
@@ -175,6 +176,81 @@ describe("adapters/mcp/events events/poll", () => {
     expect(updated?.result).toMatchObject({ events: [{ eventId: "main:3" }], cursor: "3" });
     const resolved = await rpc(h, "events/poll", { name: "draugh.mark.resolved", cursor: "0" });
     expect(resolved?.result).toMatchObject({ events: [], cursor: "3" });
+  });
+
+  it("keeps human changes to agent notes in replay but sends only human marks to webhooks and polls", async () => {
+    const h = harness();
+    const board = h.workspace.main;
+    const events = ["mark.created", "mark.updated", "mark.resolved"] as const;
+    await board.registerWebhook({ url: "http://100.101.1.2/hook", events }, humanCaller);
+    const note = await board.createMark({ text: "agent note", target: mark.target }, agentCaller);
+    await board.updateMark(note.id, { text: "human edit" }, humanCaller);
+    await board.resolveMark(note.id, humanCaller);
+    const feedback = await board.createMark({ text: "human mark", target: mark.target }, humanCaller);
+    await board.updateMark(feedback.id, { text: "revised" }, humanCaller);
+    await board.resolveMark(feedback.id, humanCaller);
+    await board.ackMark(mark.id, { status: "seen" }, agentCaller);
+
+    const deliveries = await h.recorder.count(3);
+    expect(deliveries.map(({ body }) => JSON.parse(body))).toMatchObject(
+      events.map((type) => ({ type, markId: feedback.id })),
+    );
+    for (const type of events) {
+      const result = await rpc(h, "events/poll", { name: `draugh.${type}`, cursor: "0" }, humanCaller);
+      expect(result?.result).toMatchObject({ events: [{ data: { markId: feedback.id, type } }] });
+    }
+    const replay = await board.replayEvents(0, humanCaller);
+    const human = { instance: humanCaller.instance, authorKind: "human" };
+    const agent = { instance: agentCaller.instance, authorKind: "agent" };
+    expect(replay.events).toMatchObject([
+      { ...agent, type: "mark.created", markId: note.id, markAuthorKind: "agent" },
+      { ...human, type: "mark.updated", markId: note.id, markAuthorKind: "agent" },
+      { ...human, type: "mark.resolved", markId: note.id, markAuthorKind: "agent" },
+      ...events.map((type) => ({ ...human, type, markId: feedback.id, markAuthorKind: "human" })),
+      { ...agent, type: "mark.acked", markId: mark.id, markAuthorKind: "human" },
+    ]);
+  });
+
+  it("skips legacy human edits of agent notes and preserves mark authorship in the event log", () =>
+    withTempBoard(async (dir) => {
+      await open(dir);
+      const note = makeMark("m2", { authorKind: "agent", author: agentCaller.instance });
+      const h = harness(100, [mark, note], eventLog(sql, dir));
+      const type = "mark.updated";
+      await h.publish([
+        humanMark(1, { type, markId: note.id }),
+        humanMark(2, { type, markId: mid("m3"), markAuthorKind: "agent" }),
+        humanMark(3, { type }),
+      ]);
+      const poll = async (cursor: string) =>
+        (await rpc(h, "events/poll", { name: "draugh.mark.updated", cursor, maxEvents: 1 }))?.result;
+      expect(await poll("0")).toMatchObject({ events: [], cursor: "1", hasMore: true });
+      expect(await poll("1")).toMatchObject({ events: [{ eventId: "main:3" }], cursor: "3", hasMore: false });
+    }));
+
+  it("filters legacy edits of agent notes beyond a page of tied marks", async () => {
+    const marks = Array.from({ length: 50 }, (_, i) => makeMark(`m${i + 1}`));
+    const note = makeMark("m51", { authorKind: "agent", author: agentCaller.instance });
+    const h = harness(100, [...marks, note]);
+    await h.publish([humanMark(1, { type: "mark.updated" }), humanMark(2, { type: "mark.updated", markId: note.id })]);
+    const poll = await rpc(h, "events/poll", { name: "draugh.mark.updated", cursor: "0" });
+    expect(poll?.result).toMatchObject({
+      events: [{ eventId: "main:1", data: { mark: { text: marks[0]!.text } } }],
+      cursor: "2",
+    });
+  });
+
+  it("omits current agent notes when enriching a legacy review", async () => {
+    const note = makeMark("m2", { authorKind: "agent", author: agentCaller.instance });
+    const h = harness(100, [mark, note]);
+    await h.publish([
+      humanMark(1, { type: "review.submitted", cardId: null, markId: note.id, markIds: [note.id, mark.id] }),
+    ]);
+    const snapshot = vi.spyOn(h.workspace.main, "snapshot");
+    const review = await rpc(h, "events/poll", { name: "draugh.review.submitted", cursor: "0" });
+    expect(review?.result).toMatchObject({ events: [{ data: { marks: [{ id: mark.id }] } }] });
+    expect(JSON.stringify(review)).not.toContain(note.author);
+    expect(snapshot).not.toHaveBeenCalled();
   });
 
   it("returns matching events after the cursor, enriched with the mark and card, skipping the caller's own", async () => {
@@ -350,7 +426,10 @@ describe("adapters/mcp/events events/poll", () => {
       ],
     });
     expect(list).toHaveBeenCalledTimes(2);
-    expect(list).toHaveBeenLastCalledWith({ status: "all", since: 50 }, agentCaller);
+    expect(list).toHaveBeenLastCalledWith(
+      { status: "all", cursor: encodeMarkCursor({ seq: 50, id: mid("m50") }) },
+      agentCaller,
+    );
   });
 
   it("replays submitted reviews across the retained window and advances past filtered pages", () =>

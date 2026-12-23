@@ -88,6 +88,7 @@ describe("adapters/http/client httpBoardClient", () => {
     expect(view).toMatchObject({ seq: 1, cards: [{ id: "hero", kind: "html", title: "hero" }] });
     expect(view).toHaveProperty("edges");
     expect((await client.listMarks({ status: "open", limit: 5 })).items.map((mark) => mark.id)).toEqual(["m1"]);
+    expect((await client.listMarks({ cursor: "" })).nextCursor).toBeNull();
     expect(await client.listMarks({})).toMatchObject({ items: [{ id: "m1", author: "tri@mac" }] });
     expect(await client.getCard(cid("hero"))).toMatchObject({ truncated: true, totalBytes: 9000 });
     expect(await client.getCard(cid("hero"), false)).toMatchObject({ truncated: true, totalBytes: 9000 });

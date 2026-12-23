@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import rough from "roughjs";
+import { RoughGenerator } from "roughjs/bin/generator.js";
 import { nudgeSelection, translateShape } from "../engine/translateSelection";
 import { hitTestInkShape } from "../engine/inkHitTest";
 import { inkShapeBounds } from "../engine/inkShapeBounds";
@@ -83,8 +83,8 @@ describe("InkShapeView local-coordinate translation", () => {
       };
     });
 
-    const prototype = Object.getPrototypeOf(rough.generator());
-    const spies = ["rectangle", "polygon", "ellipse", "path"].map((method) => vi.spyOn(prototype, method));
+    const methods = ["rectangle", "polygon", "ellipse", "path"] as const;
+    const spies = methods.map((method) => vi.spyOn(RoughGenerator.prototype, method));
     try {
       const moved = shapes.map((s) => translateShape(s, 35, -15));
       moved.forEach((shape, i) => {

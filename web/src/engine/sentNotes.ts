@@ -31,12 +31,16 @@ export function noteSendState(mark: Pick<Mark, "submittedAt" | "note">, sentText
 
 export type SubmitScope = { readonly kind: "all" } | { readonly kind: "marks"; readonly ids: readonly string[] } | { readonly kind: "none" };
 
+const isOpenHumanMark = (mark: Mark): boolean => mark.status !== "resolved" && mark.authorKind !== "agent";
+
+export const isUnsentNote = (mark: Mark): boolean => !mark.submittedAt && isOpenHumanMark(mark);
+
 export function submitScope(requested: readonly string[] | undefined, marks: readonly Mark[]): SubmitScope {
   if (requested === undefined) return { kind: "all" };
   const ids = new Set<string>();
   for (const key of requested) {
     const mark = findNote(marks, key);
-    if (mark?.status === "open" && mark.authorKind !== "agent" && !isLocalNoteId(mark.id)) ids.add(mark.id);
+    if (mark && isOpenHumanMark(mark) && !isLocalNoteId(mark.id)) ids.add(mark.id);
   }
   return ids.size > 0 ? { kind: "marks", ids: [...ids] } : { kind: "none" };
 }

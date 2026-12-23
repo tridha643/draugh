@@ -21,8 +21,8 @@ import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../domain/canvas-
 import type { CardRecord } from "../domain/board.ts";
 import type { Edge } from "../domain/card-edges.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
+import { encodeIndexCursor } from "../domain/projection.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
-import { BoardStore } from "../ports/board-store.ts";
 import { EventBus } from "../ports/events.ts";
 import { ackMark, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
 import { createMark } from "./create-mark.ts";
@@ -118,6 +118,30 @@ describe("control/marks listMarks", () => {
     expect(three.nextSeq).toBe(4);
   });
 
+  it("keeps the watermark behind a split sequence and applies filters before paging", async () => {
+    const { run } = harness({
+      marks: [
+        makeMark("m9", { seq: 1 }),
+        makeMark("m2", { seq: 2 }),
+        makeMark("m3", { seq: 2, authorKind: "agent" }),
+        makeMark("m4", { seq: 2 }),
+        makeMark("m5", { seq: 6 }),
+      ],
+    });
+    const query = { since: 1, limit: 1, authorKind: "human" } as const;
+    const first = await run(listMarks({ ...query, cursor: "" }, agentCaller));
+    expect(await run(listMarks({ cursor: encodeIndexCursor(1), limit: 1 }, agentCaller))).toEqual(first);
+    expect(first).toMatchObject({ items: [{ id: "m2" }], nextSeq: 1 });
+    const second = await run(listMarks({ ...query, cursor: first.nextCursor! }, agentCaller));
+    expect(second).toMatchObject({ items: [{ id: "m4" }], nextSeq: 5 });
+    expect(await run(listMarks({ ...query, cursor: second.nextCursor! }, agentCaller))).toMatchObject({
+      items: [{ id: "m5" }],
+      nextSeq: 6,
+      nextCursor: null,
+    });
+    expect(await run(listMarks(query, agentCaller))).toMatchObject({ items: [{ id: "m2" }, { id: "m4" }], nextSeq: 5 });
+  });
+
   it("403s without read scope", async () => {
     const { fail } = harness();
     expect((await fail(listMarks({}, noScopes)))._tag).toBe("ForbiddenError");
@@ -126,7 +150,7 @@ describe("control/marks listMarks", () => {
 
 describe("control/marks createMark", () => {
   it("lets humans create marks with a fresh id and publishes mark.created", async () => {
-    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 1 })] });
+    const { run, bus } = harness({ cards: [makeCard("a")], marks: [makeMark("m1", { seq: 1 })] });
     const view = await run(createMark(newMark, humanCaller));
     expect(view).toMatchObject({
       id: "m2",
@@ -158,7 +182,7 @@ describe("control/marks createMark", () => {
   });
 
   it("accepts text at exactly MAX_MARK_TEXT", async () => {
-    const { run } = harness();
+    const { run } = harness({ cards: [makeCard("a")] });
     expect((await run(createMark({ ...newMark, text: "x".repeat(MAX_MARK_TEXT) }, humanCaller))).id).toBe("m1");
   });
 });
@@ -232,7 +256,7 @@ describe("control/marks ackMark", () => {
 
 describe("control/marks createMark tone", () => {
   it("stores a sticky-note tone only when one is given", async () => {
-    const { run, git } = harness();
+    const { run, git } = harness({ cards: [makeCard("a")] });
     const toned = await run(createMark({ ...newMark, tone: "butter" }, humanCaller));
     expect(toned.tone).toBe("butter");
     expect((await run(git.shape.getMark(toned.id)))?.tone).toBe("butter");
@@ -244,7 +268,7 @@ describe("control/marks createMark tone", () => {
 
 describe("control/marks createMark lineRange", () => {
   it("stores a forward line range only when one is given and rejects a reversed one", async () => {
-    const { run, fail, git } = harness();
+    const { run, fail, git } = harness({ cards: [makeCard("a")] });
     const ranged = await run(createMark({ ...newMark, lineRange: { start: 12, end: 24 } }, humanCaller));
     expect(ranged.lineRange).toEqual({ start: 12, end: 24 });
     expect((await run(git.shape.getMark(ranged.id)))?.lineRange).toEqual({ start: 12, end: 24 });
@@ -263,7 +287,7 @@ describe("control/marks createMark lineRange", () => {
 
 describe("control/marks noteSize", () => {
   it("stores a manual note size on create only when one is given", async () => {
-    const { run, git } = harness();
+    const { run, git } = harness({ cards: [makeCard("a")] });
     const sized = await run(createMark({ ...newMark, noteSize: { w: 340, h: 180 } }, humanCaller));
     expect(sized.noteSize).toEqual({ w: 340, h: 180 });
     expect((await run(git.shape.getMark(sized.id)))?.noteSize).toEqual({ w: 340, h: 180 });
@@ -330,7 +354,6 @@ describe("control/marks cardRev", () => {
     expect(await revOf(onCard("a"))).toBe(4);
     expect(await revOf({ ...onCard("a"), element })).toBe(4);
     expect(await revOf({ ...onCard("a"), element: { ...element, view: { rev: 2, props: {} } } })).toBe(2);
-    expect(await revOf(onCard("gone"))).toBeUndefined();
     const picked = { ...element, view: { rev: 2, props: {} } };
     expect(await revOf({ ...onCard("a"), cardId: null, element: picked })).toBeUndefined();
   });
@@ -545,6 +568,48 @@ describe("control/marks target refs", () => {
     expect((await run(listMarks({ cardId: cid("a") }, agentCaller))).items.map((m) => m.id)).toEqual(["m5"]);
   });
 
+  it("rejects missing cards with or without an explicit ref, without changing existing marks", async () => {
+    const legacy = makeMark("m1", { target: onCard("gone") });
+    const { run, fail, git, bus } = harness({ marks: [legacy] });
+    const ref = { kind: "card", id: "gone" } as const;
+    const missing = { _tag: "NotFoundError", message: "card gone not found on the board." };
+    for (const target of [legacy.target, { ...legacy.target, ref }]) {
+      expect(await fail(createMark({ ...newMark, target }, humanCaller))).toMatchObject(missing);
+      expect(await fail(updateMark(legacy.id, { target, text: "lost" }, humanCaller))).toMatchObject(missing);
+    }
+    expect(await run(git.shape.readMarks())).toEqual([legacy]);
+    expect(bus.log).toEqual([]);
+    expect(await run(updateMark(legacy.id, { text: "kept" }, humanCaller))).toMatchObject({
+      text: "kept",
+      target: legacy.target,
+    });
+    const floor = { ...newMark.target, cardId: null };
+    expect(await run(createMark({ ...newMark, target: floor }, humanCaller))).toMatchObject({
+      id: "m2",
+      target: floor,
+    });
+  });
+
+  it("replays a removed pin only for the same author and key", async () => {
+    const prior = makeMark("m1", { idempotencyKey: "original", text: "edited" });
+    const { run, fail, bus } = harness({ marks: [prior] });
+    const request = {
+      text: "first",
+      idempotencyKey: "original",
+      target: { ref: { kind: "card", id: "gone" } },
+    } as const;
+    expect(await run(createMark(request, humanCaller))).toMatchObject({
+      id: prior.id,
+      text: prior.text,
+      target: prior.target,
+    });
+    expect(await fail(createMark(request, agentCaller))).toMatchObject({ _tag: "NotFoundError" });
+    expect(await fail(createMark({ ...request, idempotencyKey: "other" }, humanCaller))).toMatchObject({
+      _tag: "NotFoundError",
+    });
+    expect(bus.log).toEqual([]);
+  });
+
   it("rejects a ref to a missing object with 404 before allocating a mark id", async () => {
     const { run, fail, git } = harness(scene);
     expect(await fail(createMark(pinnedTo("shape", "ghost"), humanCaller))).toMatchObject({
@@ -613,7 +678,10 @@ describe("control/marks waitForFeedback", () => {
   });
 
   it("keeps waiting through events that bring no feedback, then returns the human's new mark", async () => {
-    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 4, author: agentCaller.instance })] });
+    const { run, bus } = harness({
+      cards: [makeCard("a")],
+      marks: [makeMark("m1", { seq: 4, author: agentCaller.instance })],
+    });
     const waiting = run(waitForFeedback(5, agentCaller));
     await Effect.runPromise(bus.shape.publish(makeEvent(90, { instance: humanCaller.instance })));
     const created = await run(createMark(newMark, humanCaller));
@@ -623,7 +691,7 @@ describe("control/marks waitForFeedback", () => {
   });
 
   it("keeps a mark whose cursor is still being saved when the wait times out", async () => {
-    const git = makeFakeBoardStore({ marks: [] });
+    const git = makeFakeBoardStore({ cards: [makeCard("a")], marks: [] });
     const bus = makeFakeEventBus();
     const page = await Effect.runPromise(
       Effect.gen(function* () {
@@ -636,9 +704,10 @@ describe("control/marks waitForFeedback", () => {
             Stream.unwrap(Effect.as(Deferred.succeed(listening, undefined), bus.shape.subscribe(since, exclude))),
           advanceFeedbackCursor: (instance, seq) =>
             Effect.gen(function* () {
-              yield* bus.shape.advanceFeedbackCursor(instance, seq);
+              const previous = yield* bus.shape.advanceFeedbackCursor(instance, seq);
               yield* Deferred.succeed(saving, undefined);
               yield* Deferred.await(saved);
+              return previous;
             }),
         });
         const waiting = yield* Effect.forkChild(Effect.provide(waitForFeedback(5, agentCaller), slowSave));
@@ -653,22 +722,34 @@ describe("control/marks waitForFeedback", () => {
     expect(page.items.map((mark) => mark.id)).toEqual(["m1"]);
   });
 
-  it("times out with no items", async () => {
-    const { run } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
+  it("keeps waiting when open marks are at or below the shared cursor", async () => {
+    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })] });
+    await run(bus.shape.advanceFeedbackCursor(agentCaller.instance, 2));
+    const subscribe = vi.spyOn(bus.shape, "subscribe");
+    expect(await run(waitForFeedback(0, agentCaller))).toEqual({ items: [], nextSeq: 2 });
+    expect(subscribe).toHaveBeenCalledWith(2, null);
+  });
+
+  it("times out with no items and makes no claim when all marks are resolved", async () => {
+    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
+    const claim = vi.spyOn(bus.shape, "advanceFeedbackCursor");
     expect(await run(waitForFeedback(0.05, agentCaller))).toEqual({ items: [], nextSeq: 4 });
+    expect(claim).not.toHaveBeenCalled();
   });
 });
 
 describe("control/marks submitFeedback", () => {
-  it("does not notify local listeners for a replay from a store without an event log", async () => {
-    const { git, run, bus } = harness();
-    const receipt = { seq: 7, submittedAt: "2026-01-01T00:00:00.000Z", markIds: [], replayed: true };
-    const send = submitFeedback({ idempotencyKey: "retry", message: "sent" }, humanCaller);
-    const result = await run(
-      send.pipe(Effect.provideService(BoardStore, { ...git.shape, submitMarks: () => Effect.succeed(receipt) })),
-    );
-    expect(result.seq).toBe(7);
-    expect(bus.log).toEqual([]);
+  it("replays a review after resolution without notifying local listeners again", async () => {
+    const { run, fail, bus } = harness({ marks: [makeMark("m1")] });
+    const id = mid("m1");
+    const req = { idempotencyKey: "retry", markIds: [id] };
+    const first = await run(submitFeedback(req, humanCaller));
+    await run(resolveMark(id, humanCaller));
+    expect(await run(submitFeedback(req, humanCaller))).toEqual(first);
+    expect(await fail(submitFeedback({ ...req, message: "changed" }, humanCaller))).toMatchObject({
+      _tag: "ConflictError",
+    });
+    expect(bus.log.map((event) => event.type)).toEqual(["review.submitted", "mark.resolved"]);
   });
 
   it("batches only unsubmitted open human marks in seq order and stamps submittedAt", async () => {

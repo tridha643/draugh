@@ -20,7 +20,7 @@ const couldShow = Effect.fn(function* (main: CardRecord, rev: number, props: Pro
   const store = yield* BoardStore;
   const revisions = (yield* store.history(main.id, MAX_REVISIONS)) ?? [];
   const named = revisions.filter((revision) => revision.rev === rev);
-  // why: restoring a Board gives its Cards revisions that their history does not list.
+  // why: older Boards and the bounded history window can leave past revisions unlisted.
   if (named.length === 0) return rev < main.rev;
   const contents = yield* Effect.forEach(named, ({ sha }) => store.contentAt(main.id, sha));
   return contents.some((content) => fits(content, props));

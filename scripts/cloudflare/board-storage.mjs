@@ -2,6 +2,7 @@
 // Keeps the original single-board `BoardStorage` class plus `createWorkspaceStorage` for full
 // multi-project, multi-board persistence, revisions, marks, events, auth, and R2 asset LRU tracking.
 
+import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 
@@ -196,6 +197,14 @@ function findRetriedMark(state, { idempotencyKey }, caller) {
   return idempotencyKey && state.marks.find((m) => m.idempotencyKey === idempotencyKey && m.author === caller.instance);
 }
 
+function feedbackKey(header, body) {
+  const key = header ?? body?.idempotencyKey;
+  if (key !== undefined && (typeof key !== "string" || !key.length || key.length > 128)) {
+    throw new StorageError(400, "bad_request", "invalid idempotency key");
+  }
+  return key;
+}
+
 function markSummary(mark) {
   const replies = Array.isArray(mark.replies) ? mark.replies : [];
   const textReplies = replies.filter((r) => typeof r.body === "string" && r.body.trim() !== "");
@@ -301,7 +310,7 @@ function pickCardMeta(body, existing) {
 
 function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSeq, now, author) {
   const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
-  return {
+  const record = {
     id: cardId,
     kind: body.kind || "html",
     title: rawTitle || existing?.title || cardId,
@@ -314,6 +323,8 @@ function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSe
     updatedAt: now,
     ...pickCardMeta(body, existing),
   };
+  record.baseVersion = cardVersion(revisedBaseVersion(existing, record, existing?.content === record.content));
+  return record;
 }
 
 // Existing Worker cards store the digest without the CLI's sha256 prefix.
@@ -384,15 +395,42 @@ function updateAgentPrimitivesList(current, rawBody) {
   return upsertMapItems(current, [], incoming);
 }
 
-function applyMarkPatch(mark, rawBody) {
-  const body = rawBody ?? {};
+function markCardId(target) {
+  const ref = target?.ref;
+  if (ref) return ref.kind === "card" ? ref.id : null;
+  return target?.cardId ?? null;
+}
+
+function checkedMarkTarget(state, target) {
+  const id = markCardId(target);
+  if (target.cardId !== undefined && target.cardId !== id) {
+    throw new StorageError(400, "bad_request", `target.cardId must be ${JSON.stringify(id)} for a ${target.ref.kind} ref.`);
+  }
+  if (id === null) return target;
+  const card = state.cards.find((item) => item.id === id);
+  if (!card) throw new StorageError(404, "not_found", `card ${id} not found on the board.`);
+  if (target.cardId !== undefined) return target;
+  const { x, y, w, h } = card.frame;
+  return { x, y, w, h, ...target, cardId: id };
+}
+
+function detachCardMarks(marks, cardId, seq) {
+  for (const mark of marks) {
+    if (markCardId(mark.target) !== cardId) continue;
+    mark.feedbackSeq = markFeedbackSeq(mark);
+    mark.seq = seq;
+    const { x, y } = mark.anchor ?? mark.target;
+    mark.target = { cardId: null, x, y, w: 0, h: 0 };
+  }
+}
+
+function applyMarkPatch(state, mark, body) {
   if (typeof body.text === "string") mark.text = body.text;
   if (body.tone !== undefined) mark.tone = body.tone;
   if (body.noteSize === null) delete mark.noteSize;
   else if (body.noteSize !== undefined) mark.noteSize = body.noteSize;
-  for (const key of ["anchor", "target"]) {
-    if (body[key] && typeof body[key] === "object") mark[key] = body[key];
-  }
+  if (body.anchor && typeof body.anchor === "object") mark.anchor = body.anchor;
+  if (body.target && typeof body.target === "object") mark.target = checkedMarkTarget(state, body.target);
 }
 
 /**
@@ -550,12 +588,15 @@ export function createWorkspaceStorage(storage) {
       "INSERT INTO card_revisions (board_id, card_id, rev, sha, at, author, message, title, kind, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       boardId, cardId, record.rev, revSha, now, author, message, record.title, record.kind, record.content,
     );
-    if (idem) {
-      sql.exec(
-        "INSERT OR REPLACE INTO idempotency_keys (board_id, author, idem_key, fingerprint, result) VALUES (?, ?, ?, ?, ?)",
-        boardId, author, idem, fingerprint, JSON.stringify(record),
-      );
-    }
+    recordIdempotency(boardId, author, idem, fingerprint, record);
+  }
+
+  function recordIdempotency(boardId, author, idem, fingerprint, result) {
+    if (!idem) return;
+    sql.exec(
+      "INSERT OR REPLACE INTO idempotency_keys (board_id, author, idem_key, fingerprint, result) VALUES (?, ?, ?, ?, ?)",
+      boardId, author, idem, fingerprint, JSON.stringify(result),
+    );
   }
 
   function resolvePutFrame(state, existing, requestedFrame) {
@@ -803,6 +844,7 @@ export function createWorkspaceStorage(storage) {
           if (idx === -1) return { __noop: true, value: { deleted: false, seq: state.seq } };
           state.cards.splice(idx, 1);
           state.edges = state.edges.filter((e) => e.from !== cardId && e.to !== cardId);
+          detachCardMarks(state.marks, cardId, nextSeq);
           return { deleted: true, seq: nextSeq };
         },
         {
@@ -976,6 +1018,7 @@ export function createWorkspaceStorage(storage) {
         (state, nextSeq, now) => {
           const prior = findRetriedMark(state, body, caller);
           if (prior) return { __noop: true, value: markSummary(prior) };
+          const target = checkedMarkTarget(state, body.target || { cardId: body.cardId || null, x: 0, y: 0, w: 0, h: 0 });
           state.markCounter = lastMarkNumber(state) + 1;
           const mark = {
             id: `m${state.markCounter}`,
@@ -984,7 +1027,7 @@ export function createWorkspaceStorage(storage) {
             authorKind,
             status: "open",
             text: typeof body.text === "string" ? body.text : "",
-            target: body.target || { cardId: body.cardId || null, x: 0, y: 0, w: 0, h: 0 },
+            target,
             anchor: body.anchor || { x: 0, y: 0 },
             strokes: pickArr(body.strokes),
             shapes: pickArr(body.shapes),
@@ -1010,7 +1053,7 @@ export function createWorkspaceStorage(storage) {
         (state, nextSeq) => {
           const mark = findMarkOrThrow(state, markId);
           requireEditor(mark, caller);
-          applyMarkPatch(mark, body);
+          applyMarkPatch(state, mark, body ?? {});
           delete mark.feedbackSeq;
           mark.seq = nextSeq;
           return markSummary(mark);
@@ -1063,16 +1106,22 @@ export function createWorkspaceStorage(storage) {
       );
     },
 
-    submitFeedback(boardId, body, caller) {
+    async submitFeedback(boardId, body, caller, idempotencyKey) {
       requireHuman(caller);
+      const idem = feedbackKey(idempotencyKey, body);
+      const fingerprint = idem && await sha256Hex(JSON.stringify([body?.markIds, body?.message]));
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
+          const replayed = checkIdempotency(boardId, caller.instance, idem, fingerprint);
+          if (replayed) return { __noop: true, value: replayed };
           const requested = Array.isArray(body?.markIds) ? new Set(body.markIds) : null;
           const matched = state.marks.filter((m) => m.status === "open" && m.authorKind !== "agent" && (requested ? requested.has(m.id) : !m.submittedAt));
           for (const m of matched) m.submittedAt = now;
           const markIds = matched.map((m) => m.id);
-          return { seq: nextSeq, submittedAt: now, markIds, count: markIds.length };
+          const receipt = { seq: nextSeq, submittedAt: now, markIds, count: markIds.length };
+          recordIdempotency(boardId, caller.instance, idem, fingerprint, receipt);
+          return receipt;
         },
         {
           author: caller.instance,

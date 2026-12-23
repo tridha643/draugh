@@ -1,15 +1,17 @@
 import { boardKey } from "./database.ts";
 import { Effect, Exit } from "effect";
+import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
-import { connectCards, drawCanvas, mutateCanvas, setHumanCanvas } from "../../control/canvas.ts";
+import { connectCards, drawCanvas, mutateCanvas, readAnnotations, setHumanCanvas } from "../../control/canvas.ts";
 import { deleteCard, placeCard, sendTestCard, writeCard } from "../../control/cards.ts";
 import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf } from "../../domain/board-ids.ts";
 import { validateTreeEdgeAdditions } from "../../domain/card-edges.ts";
 import { NotFoundError } from "../../ports/errors.ts";
+import { createMark } from "../../control/create-mark.ts";
 import { ackMark, resolveMark, updateMark } from "../../control/marks.ts";
 import { submitFeedback } from "../../control/submit-feedback.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
@@ -81,6 +83,41 @@ describe("adapters/kyber/store marks and canvas", () => {
         ["m4", cardFreed],
       ]);
     }));
+  it("rejects stale pins queued behind deletion and replays a detached mark without writing again", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["welcome"]);
+      const bus = makeFakeEventBus();
+      const { target, anchor, text } = markDraft("m1");
+      const request = { target, anchor, text, idempotencyKey: "saved" };
+      const create = createMark(request, humanCaller).pipe(
+        Effect.provideService(BoardStore, store),
+        Effect.provide(bus.layer),
+      );
+      const first = await run(create);
+      const pin = { ...target, ref: { kind: "card", id: "welcome" } as const };
+      const results = await race<unknown, unknown>(
+        dir,
+        [
+          deleteCard(cid("welcome"), humanCaller),
+          Effect.flip(createMark({ target, anchor, text }, humanCaller)),
+          Effect.flip(updateMark(first.id, { target: pin, text: "lost" }, humanCaller)),
+          store.createMark({ ...markDraft("m1"), ...request }),
+        ],
+        bus,
+      );
+      const missing = Exit.succeed(new NotFoundError({ message: "card welcome not found on the board." }));
+      const detached = { id: first.id, seq: 3, text, target: { cardId: null, ...anchor, w: 0, h: 0 } };
+      expect(results.slice(1)).toEqual([
+        missing,
+        missing,
+        Exit.succeed({ mark: expect.objectContaining(detached), replayed: true }),
+      ]);
+      expect(await run(create)).toMatchObject(detached);
+      expect(await run((await open(dir)).snapshot())).toMatchObject({ seq: 3, marks: [detached] });
+      expect(bus.log.map((event) => event.type)).toEqual(["mark.created", "card.deleted"]);
+      expect(await run(store.nextMarkId())).toBe("m2");
+    }));
+
   it("keeps a sticky note's manual size across a reopen", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -216,6 +253,24 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(ids.filter((id) => id.startsWith("an-"))).toHaveLength(2);
       expect(board.agentPrimitives.map((p) => p.id).toSorted()).toEqual(["bottom", "top"]);
     }));
+  it("retains annotation membership across reopens and replaces the parts in one commit", () =>
+    withTempBoard(async (dir) => {
+      const bus = makeFakeEventBus();
+      const on = <A, E>(store: BoardStoreShape, effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+        run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
+      const first = await openWithCards(dir, ["a"]);
+      const targets = [{ kind: "card", id: "a" }] as const;
+      const id = "scope";
+      await on(first, annotateBoard({ kind: "highlight", id, targets, title: "Title" }, agentCaller));
+      const reopened = await open(dir);
+      const around = await on(reopened, readAnnotations({ cardId: cid("a") }, agentCaller));
+      expect(around.shapes.map((s) => s.id)).toEqual(["scope", "scope-label"]);
+      await on(reopened, annotateBoard({ kind: "highlight", id, targets, shape: "frame" }, agentCaller));
+      const board = await run((await open(dir)).snapshot());
+      expect(board.seq).toBe(3);
+      expect(board.canvasShapes).toEqual([]);
+      expect(board.canvasFrames).toMatchObject([{ id, annotation: { id, kind: "highlight" } }]);
+    }));
   it("saves nothing when a canvas edit fails", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -327,24 +382,35 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(seen).toEqual([{ mark, changed: true }, { mark, changed: false }, null]);
       expect((await messages(dir))[0]).toBe("mark m1");
     }));
-  it("replays the original review across restarts and isolates keys by caller, board and payload", () =>
+  it("replays reviews across restarts and scopes keys to the caller and payload", ({ onTestFinished }) =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const original = { idempotencyKey: "send" };
       const ids = [mid("m1")];
-      await run(store.seedMark(markDraft("m1")));
+      const mark = await run(store.seedMark(markDraft("m1")));
       const at = "2026-01-15T12:00:00.000Z";
       const later = "2026-01-15T12:00:01.000Z";
       const saved = await run(store.submitMarks(ids, at, human, original));
-      expect(saved).toEqual({ seq: 2, markIds: ids, submittedAt: at, replayed: false });
-      const reopened = await open(dir);
-      expect(await run(reopened.submitMarks([], later, human, original))).toEqual({ ...saved, replayed: true });
+      const receipt = { seq: 2, markIds: ids, submittedAt: at };
+      expect(saved).toEqual({ ...receipt, marks: [mark], replayed: false });
+      let markReads = 0;
+      const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+        debug: (_, query) => {
+          if (query.includes("from draugh_marks")) markReads++;
+        },
+      });
+      onTestFinished(() => db.end());
+      const reopened = await run(makeBoardStore(db, dir));
+      for (const picked of [ids, []]) {
+        expect(await run(reopened.submitMarks(picked, later, human, original))).toEqual({ ...receipt, replayed: true });
+      }
       expect(await run(reopened.submitMarks([], later, human, { idempotencyKey: "empty", message: "  " }))).toEqual({
         seq: 2,
         markIds: [],
         submittedAt: later,
         replayed: true,
       });
+      expect(markReads).toBe(0);
       for (const change of [{ message: "updated" }, { markIds: ids }]) {
         expect(await run(Effect.flip(store.submitMarks(ids, later, human, { ...original, ...change })))).toMatchObject({
           _tag: "ConflictError",
@@ -375,6 +441,65 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(bus.log).toHaveLength(1);
     }));
 
+  it("checks the committed review before validating resolved or missing marks", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const bus = makeFakeEventBus();
+      const { id } = await run(store.seedMark(markDraft("m1")));
+      const req = { markIds: [id], idempotencyKey: "review" };
+      const send = (request: SubmitFeedbackRequest) =>
+        submitFeedback(request, humanCaller).pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer));
+      const saved = await run(send(req));
+      await run(resolveMark(id, humanCaller).pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
+      expect(await run(send(req))).toEqual(saved);
+      expect(await errorOf(send({ ...req, message: "changed" }))).toMatchObject({ _tag: "ConflictError" });
+      expect(await errorOf(send({ ...req, markIds: [mid("m9")] }))).toMatchObject({ _tag: "ConflictError" });
+      expect(await errorOf(send({ ...req, idempotencyKey: "fresh" }))).toMatchObject({ _tag: "BadRequestError" });
+      expect(await errorOf(send({ markIds: [mid("m9")] }))).toMatchObject({ _tag: "NotFoundError" });
+      expect(bus.log.map((event) => event.type)).toEqual(["review.submitted", "mark.resolved"]);
+      expect((await run(store.snapshot())).seq).toBe(3);
+      expect(await sql`select seq from draugh_events where board=${boardKey(dir)}`).toHaveLength(2);
+    }));
+
+  it("rechecks fresh sends when a mark resolves while waiting for the board lock", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const bus = makeFakeEventBus();
+      const { id } = await run(store.seedMark(markDraft("m1")));
+      const results = await race<unknown, unknown>(
+        dir,
+        [
+          resolveMark(id, humanCaller),
+          submitFeedback({ markIds: [id], idempotencyKey: "explicit" }, humanCaller).pipe(Effect.flip),
+          submitFeedback({}, humanCaller),
+        ],
+        bus,
+      );
+      expect(results[1]).toEqual(Exit.succeed(expect.objectContaining({ _tag: "BadRequestError" })));
+      expect(results[2]).toEqual(Exit.succeed({ seq: 2, submittedAt: expect.any(String), markIds: [], count: 0 }));
+      expect(bus.log.map((event) => event.type)).toEqual(["mark.resolved"]);
+      expect((await run(store.getMark(id)))?.submittedAt).toBeUndefined();
+    }));
+
+  it("sends current mark details without picking up marks added after the implicit send", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const bus = makeFakeEventBus();
+      const { id } = await run(store.seedMark(markDraft("m1")));
+      const results = await race<unknown, unknown>(
+        dir,
+        [
+          store.updateMark(id, (mark) => ({ ...mark, text: "edited" })),
+          store.seedMark(markDraft("m2")),
+          submitFeedback({}, humanCaller),
+        ],
+        bus,
+      );
+      expect(results.every(Exit.isSuccess)).toBe(true);
+      expect(bus.log).toMatchObject([{ markIds: [id], marks: [{ id, text: "edited" }] }]);
+      expect((await run(store.getMark(mid("m2"))))?.submittedAt).toBeUndefined();
+    }));
+
   it("hands each mark over once when two reviews are sent together", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -395,11 +520,11 @@ describe("adapters/kyber/store marks and canvas", () => {
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const claude = { ...agentCaller, instance: iid("claude@mac") };
-      const welcome = Exit.succeed(expect.objectContaining({ id: "welcome", rev: 1 }));
+      const welcome = (rev: number) => Exit.succeed(expect.objectContaining({ id: "welcome", rev }));
       const checks = [sendTestCard(agentCaller), sendTestCard(claude)];
-      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      expect(await race(dir, checks)).toEqual([welcome(1), welcome(1)]);
       await run(store.deleteCard(cid("welcome"), human));
-      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      expect(await race(dir, checks)).toEqual([welcome(2), welcome(2)]);
       expect(await run(store.getCard(cid("welcome")))).toMatchObject({ author: agent });
       expect(await messages(dir)).toEqual(["send test card", "delete welcome", "send test card"]);
     }));

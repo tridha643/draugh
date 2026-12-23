@@ -1,4 +1,4 @@
-import { baseVersionOf, type InstanceId } from "../../domain/board-ids.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
 import { resolveCardKits, resolveCardMeta, resolveCardTitle, resolveComponent } from "../../domain/card-meta.ts";
 import { toggledEdges } from "../../domain/card-edges.ts";
 import type { CardRecord } from "../../domain/board.ts";
@@ -17,8 +17,9 @@ import {
   type Mutation,
   type Replay,
 } from "./history.ts";
+import { cardSummary, versionedCard, writeVersionOf } from "./card-version.ts";
 import { loadCard, loadCards, saveBody, type ReplayedCards, type StoredCard } from "./records.ts";
-import { deleteCardRow, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
+import { deleteCardRow, readRevisionNumbers, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
 import { deleteEdgeRow, deleteTouchingEdgeRows, readEdgeRows, upsertEdgeRow } from "./edge-rows.ts";
 import { detachMarkTargets } from "./mark-rows.ts";
 import { withReplay, withReplayedCards } from "./replay.ts";
@@ -37,20 +38,21 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
   const component = resolveComponent(kind, content);
-  return {
+  const nextRev = await readRevisionNumbers(m.tx, m.key, [id]);
+  return versionedCard(current, {
     id,
     kind,
     title: resolveCardTitle(id, input.title, current?.title),
     seq: m.seq,
     author,
     baseVersion: baseVersionOf(content),
-    rev: (current?.rev ?? 0) + 1,
+    rev: nextRev(id, current),
     updatedAt: new Date().toISOString(),
     frame: await revisionFrame(m, input, current),
     ...(kits === undefined ? {} : { kits }),
     ...(meta === undefined ? {} : { meta }),
     ...(component === undefined ? {} : { component }),
-  };
+  });
 };
 
 const writeCard = async (
@@ -60,7 +62,7 @@ const writeCard = async (
 ): Promise<CardRecord | Refusal<BadRequestError | ConflictError>> => {
   const { key, tx } = m;
   const current = (await readCardRow(tx, key, input.id)) ?? undefined;
-  const currentBaseVersion = current?.baseVersion ?? null;
+  const currentBaseVersion = writeVersionOf(current);
   if (currentBaseVersion !== input.baseVersion) {
     return new Refusal(
       new ConflictError({
@@ -80,7 +82,7 @@ const writeCard = async (
     input.author,
     { revision: { replay, card } },
   );
-  return { ...card, content: input.content };
+  return { ...cardSummary(card), content: input.content };
 };
 
 const writeCards = async (
@@ -155,7 +157,7 @@ export const cardWrites = (
           return writeCard(
             m,
             {
-              ...current,
+              ...cardSummary(current),
               content,
               frame: undefined,
               edges: undefined,

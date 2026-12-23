@@ -118,6 +118,31 @@ it("imports a Git board once, keeps historical links, replays old requests and c
     expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8")).seq).toBe(3);
   }));
 
+it("accepts just one competing rename of an imported card and replays its version", () =>
+  withTempBoard(async (dir) => {
+    const { last } = legacy(dir);
+    const one = await open(dir);
+    const two = await open(dir);
+    const { id, baseVersion } = last.card;
+    const rename = (title: string) => input({ title, content: "🌎\n", baseVersion, idempotencyKey: title });
+    const results = await Promise.allSettled([run(one.commitCard(rename("A"))), run(two.commitCard(rename("B")))]);
+    const reopened = await open(dir);
+    const winner = (await run(reopened.getCard(id)))!;
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")?.reason).toMatchObject({
+      _tag: "ConflictError",
+      currentBaseVersion: winner.baseVersion,
+    });
+    expect(winner.baseVersion).not.toBe(baseVersion);
+    expect(winner).toMatchObject({ content: "🌎\n", rev: 3, seq: 4 });
+    expect(await run(reopened.commitCard(rename(winner.title)))).toEqual(winner);
+    expect((await run(reopened.snapshotMeta!())).cards[0]?.baseVersion).toBe(winner.baseVersion);
+    const history = (await run(reopened.history(id, 2)))!;
+    expect(history.map((r) => r.baseVersion)).toEqual([winner.baseVersion, baseVersion]);
+    expect(await run(reopened.contentAt(id, history[0]!.sha))).toBe(winner.content);
+    expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(2);
+  }));
+
 it("loads multiple bodies per historical snapshot and aborts on a missing Git object", () =>
   withTempBoard(async (dir) => {
     const { git, last } = legacy(dir);
@@ -218,7 +243,13 @@ it("loads only new bodies across independent writes and saves replay data with t
         writer.commitCard(input({ baseVersion: first.baseVersion, content: "edited", idempotencyKey: "edit" })),
       );
       expect((await run(reader.snapshot())).cards).toEqual([copy, edited]);
-      expect(reads).toEqual([first.baseVersion, edited.baseVersion]);
+      const renamed = await run(
+        writer.commitCard(
+          input({ baseVersion: edited.baseVersion, content: "edited", title: "New", idempotencyKey: "rename" }),
+        ),
+      );
+      expect((await run(reader.snapshot())).cards).toEqual([copy, renamed]);
+      expect(reads).toEqual([first.baseVersion, baseVersionOf(edited.content)]);
       expect(bodyQueries).toBe(2);
     } finally {
       await db.end();
@@ -423,6 +454,48 @@ it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", 
     expect(names).toContain("draugh_activity_cover");
     expect(names).toContain("draugh_revisions_cover");
     expect(names).toContain("draugh_history_keyframes");
+  }));
+
+it("indexes only changed Cards from old restore snapshots and advances past reused revision numbers", () =>
+  withTempBoard(async (dir) => {
+    const schema = "legacy_" + boardKey(dir).slice(0, 16);
+    const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"]!);
+    url.searchParams.set("search_path", schema);
+    await sql`create schema ${sql(schema)}`;
+    try {
+      const db = await connectDatabase(url.toString());
+      const id = cid("welcome");
+      const same = cid("same");
+      let restored: string;
+      try {
+        const store = await run(makeBoardStore(db, dir));
+        await run(store.commitCard(input()));
+        await run(store.commitCard(input({ id: same, idempotencyKey: "same" })));
+        const target = (await run(store.snapshot())).head!;
+        await run(store.deleteCard(id, human));
+        restored = (await run(store.restoreBoard(target, human)))!.sha;
+        await run(store.deleteCard(id, human));
+        await run(store.commitCard(input({ idempotencyKey: "recreated" })));
+        await db`drop view draugh_card_revisions`;
+        await db`drop table draugh_restored_cards`;
+        await db`update draugh_history set rev=1 where card=${id} and rev=3`;
+        await db`update draugh_cards set data=jsonb_set(data::jsonb, '{rev}', '1')::text where id=${id}`;
+      } finally {
+        await db.end();
+      }
+      const upgraded = await connectDatabase(url.toString());
+      try {
+        const store = await run(makeBoardStore(upgraded, dir));
+        expect(await run(store.history(same, 5))).toMatchObject([{ rev: 1 }]);
+        expect(await run(store.history(id, 5))).toMatchObject([{ rev: 1 }, { rev: 2, sha: restored }, { rev: 1 }]);
+        const baseVersion = (await run(store.getCard(id)))!.baseVersion;
+        expect(await run(store.commitCard(input({ baseVersion, idempotencyKey: "edit" })))).toMatchObject({ rev: 3 });
+      } finally {
+        await upgraded.end();
+      }
+    } finally {
+      await sql`drop schema ${sql(schema)} cascade`;
+    }
   }));
 
 it("reconnects while a history reader holds its table lock", async () => {
