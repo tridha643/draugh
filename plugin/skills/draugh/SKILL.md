@@ -83,7 +83,9 @@ Check warnings and deleted IDs.
 
 - Ack states are `seen`, `working`, and `addressed`. Only the human resolves marks.
 - Write responses include `userFeedback[]` for new marks, including drafts. Only an explicit Send starts
-  a review. Use `list_marks` with `status: "open"` for pending marks. Pass `nextSeq` back as `since`.
+  a review. Use `list_marks` with `status: "open"` for pending marks. For bounded pages, start with
+  `cursor: ""` and pass `nextCursor` as `cursor` on the same Board with the same filters until it’s
+  `null`. Use the final `nextSeq` as `since` to check for later changes.
 - `settle_board` marks a board done once its marks are answered and the human has what they asked for.
 
 ## Trust boundary

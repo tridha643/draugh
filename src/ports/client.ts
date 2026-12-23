@@ -11,7 +11,11 @@ export const CliMark = Schema.Struct({
   target: Schema.Struct({ cardId: Schema.NullOr(Schema.String) }),
 });
 
-export const CliMarkPage = Schema.Struct({ items: Schema.Array(CliMark), nextSeq: Schema.Number });
+export const CliMarkPage = Schema.Struct({
+  items: Schema.Array(CliMark),
+  nextSeq: Schema.Number,
+  nextCursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
 
 export const CliBoard = Schema.Struct({
   head: Schema.NullOr(Schema.String),

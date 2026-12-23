@@ -386,7 +386,7 @@ const TOOLS = [
     name: "list_marks",
     label: "Draugh Marks",
     description:
-      "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Pass nextSeq as since with the same filters to continue.",
+      "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Start with cursor='' and pass nextCursor as cursor with the same board and filters until null. Use the final nextSeq as since for later changes.",
     promptSnippet: "List open marks and sticky notes on a Draugh board.",
     promptGuidelines: [
       "Use draugh_list_marks to inspect current marks and check submittedAt. For a submitted batch, address only the named marks.",
@@ -394,8 +394,9 @@ const TOOLS = [
     properties: {
       status: { type: "string", enum: ["open", "resolved", "all"], description: "Default open." },
       cardId: string("Only marks targeting this card."),
-      since: number("Only marks with seq after this cursor."),
-      limit: number("Page size from 1 to 50. Defaults to 50."),
+      since: number("Only marks changed after this board sequence."),
+      cursor: string("Empty string for page one, then nextCursor."),
+      limit: number("1 to 50, default 50. Without cursor, pages include all ties at the limit."),
       authorKind: { type: "string", enum: ["human", "agent"], description: "Omit to include both." },
     },
     request: ({ status = "open", ...query }) => ({ path: "/v1/marks", query: { status, ...query } }),

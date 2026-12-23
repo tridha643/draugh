@@ -8,8 +8,10 @@ import {
   WORKSPACE_FIELDS,
   decodeFeedCursor,
   decodeIndexCursor,
+  decodeMarkCursor,
   encodeFeedCursor,
   encodeIndexCursor,
+  encodeMarkCursor,
   parseFieldMask,
   pickEntries,
   splitCsv,
@@ -17,7 +19,7 @@ import {
 import type { BoardState, CardRecord } from "./board.ts";
 import { traceView, type TraceStep } from "./trace.ts";
 import { recentFeed, type FeedSource } from "./workspace.ts";
-import { bid, cid, iid, makeCard, pid } from "../../test/fakes.ts";
+import { bid, cid, iid, makeCard, mid, pid } from "../../test/fakes.ts";
 
 const boardStateWith = (cards: ReadonlyArray<CardRecord>): BoardState => ({
   head: null,
@@ -93,6 +95,15 @@ describe("domain/projection", () => {
     expect(decodeIndexCursor(Buffer.from("12.3").toString("base64url"))).toBeNull();
     expect(decodeIndexCursor(Buffer.from("01").toString("base64url"))).toBeNull();
     expect(decodeIndexCursor(Buffer.from("9007199254740993").toString("base64url"))).toBeNull();
+  });
+
+  it("reads mark positions and legacy sequence cursors, rejecting malformed keys", () => {
+    const position = { seq: 42, id: mid("m10") };
+    expect(decodeMarkCursor(encodeMarkCursor(position))).toEqual(position);
+    expect(decodeMarkCursor(encodeIndexCursor(42))).toEqual({ seq: 42, id: null });
+    for (const raw of ["-1\0m1", "42\0", "42\0m0", "42\0m1\0extra", "42\0m1\0"]) {
+      expect(decodeMarkCursor(Buffer.from(raw).toString("base64url"))).toBeNull();
+    }
   });
 
   it("paginates recentFeed deterministically with opt-in cursor while leaving default shape unchanged", () => {

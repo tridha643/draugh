@@ -891,7 +891,7 @@ export const API_ROUTES = [
     "GET",
     "/v1/marks",
     "read",
-    "Marks filtered by status, card, author kind, and since cursor; ?wait=<0..60> long-polls for undelivered human marks",
+    "Filter marks by status, card, author kind and since=<seq>. Start with ?cursor= and follow nextCursor for bounded pages. ?wait=<0..60> long-polls for undelivered human marks.",
   ),
   route("POST", "/v1/marks", "write", "Create a red-pen mark (human) or an auto-placed cobalt sticky note (agent)"),
   route(

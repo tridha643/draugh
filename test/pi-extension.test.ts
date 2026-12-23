@@ -802,6 +802,8 @@ describe("extensions/draugh request shape", () => {
       "GET /v1/annotations?cardId=a&includeResolved=1",
     );
     expect(await route("list_marks")).toBe("GET /v1/marks?status=open");
+    expect(await route("list_marks", { cursor: "" })).toBe("GET /v1/marks?status=open&cursor=");
+    expect(await route("list_marks", { cursor: "abc" })).toBe("GET /v1/marks?status=open&cursor=abc");
     expect(await route("list_marks", { authorKind: "human" })).toBe("GET /v1/marks?status=open&authorKind=human");
     expect(await route("list_marks", { status: "all", cardId: "a", since: 3, limit: 5 })).toBe(
       "GET /v1/marks?status=all&cardId=a&since=3&limit=5",

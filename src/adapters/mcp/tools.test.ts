@@ -386,6 +386,30 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(call("ack_mark", { id: "m9", status: "seen" })).rejects.toThrow("Mark m9 not found");
   });
 
+  it("list_marks traverses all 51 marks detached by one deletion, with or without a cursor", async () => {
+    const card = makeCard("hero");
+    const target = { cardId: card.id, x: 0, y: 0, w: 10, h: 10 };
+    const marks = Array.from({ length: 51 }, (_, i) => makeMark(`m${i + 1}`, { seq: i + 2, target }));
+    const call = harness({ cards: [card], marks: marks.toReversed() });
+    await call("delete_card", { id: card.id }, humanCaller);
+    const list = async (args: { since?: number; cursor?: string }) =>
+      (await call("list_marks", args)).structured as Awaited<ReturnType<typeof call.workspace.main.listMarks>>;
+    const ids = marks.map((mark) => mark.id);
+    const first = await list({ since: 52, cursor: "" });
+    expect(first.items.map((mark) => mark.id)).toEqual(ids.slice(0, 50));
+    expect(first.nextSeq).toBe(52);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(await list({ cursor: first.nextCursor! })).toMatchObject({
+      items: [{ id: "m51", seq: 53, target: { cardId: null } }],
+      nextCursor: null,
+      nextSeq: 53,
+    });
+    const legacy = await list({});
+    expect(legacy.items.map((mark) => mark.id)).toEqual(ids);
+    expect(await list({ since: legacy.nextSeq })).toEqual({ items: [], nextSeq: 53 });
+    expect((await call("get_mark_crop", { id: "m51" })).structured).toMatchObject({ mark: { id: "m51" } });
+  });
+
   it("get_mark_crop returns a whole review in order, flags changed cards and survives a missing mark", async () => {
     const box = { x: 0, y: 0, w: 10, h: 10 };
     const call = harness({

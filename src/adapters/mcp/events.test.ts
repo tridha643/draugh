@@ -20,6 +20,7 @@ import {
   runWorkspace,
 } from "../../../test/fakes.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
+import { encodeMarkCursor } from "../../domain/projection.ts";
 import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
@@ -350,7 +351,10 @@ describe("adapters/mcp/events events/poll", () => {
       ],
     });
     expect(list).toHaveBeenCalledTimes(2);
-    expect(list).toHaveBeenLastCalledWith({ status: "all", since: 50 }, agentCaller);
+    expect(list).toHaveBeenLastCalledWith(
+      { status: "all", cursor: encodeMarkCursor({ seq: 50, id: mid("m50") }) },
+      agentCaller,
+    );
   });
 
   it("replays submitted reviews across the retained window and advances past filtered pages", () =>
