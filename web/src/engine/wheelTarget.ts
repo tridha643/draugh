@@ -19,23 +19,34 @@ export interface WheelHitInfo {
 const SWIPE_GAP_MS = 80;
 const FADING_STEP_PX = 3;
 
-// why: Safari hides the gesture phase. After a pause, compare against the fading tail so even a steady new swipe can take over.
-export function createSwipeDetector(): (event: Pick<WheelEvent, "deltaX" | "deltaY" | "timeStamp">) => boolean {
-  let at = -Infinity;
-  let lastStep = Infinity;
-  let swipeAbove = Infinity;
-  return ({ deltaX, deltaY, timeStamp }) => {
-    const wait = timeStamp - at;
-    const distance = Math.max(Math.abs(deltaX), Math.abs(deltaY));
-    at = timeStamp;
-    if (wait >= SWIPE_GAP_MS) {
-      const mayRestart = wait <= WHEEL_LOCK_MS && lastStep <= FADING_STEP_PX && distance >= lastStep;
-      swipeAbove = mayRestart ? Math.max(FADING_STEP_PX, lastStep * 2) : Infinity;
-    }
-    lastStep = distance;
-    if (distance <= swipeAbove) return false;
-    swipeAbove = Infinity;
-    return true;
+type WheelStep = Pick<WheelEvent, "deltaX" | "deltaY" | "timeStamp" | "clientX" | "clientY">;
+const distance = (step: WheelStep) => Math.max(Math.abs(step.deltaX), Math.abs(step.deltaY));
+
+const pointerMoved = (a: WheelStep, b: WheelStep) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) > 2;
+
+// why: Safari hides gesture phases, but the pointer can move between swipes while momentum is still running.
+function swipeStart(last: WheelStep, step: WheelStep, ramp: WheelStep | undefined): WheelStep | undefined {
+  const wait = step.timeStamp - last.timeStamp;
+  if (wait > WHEEL_LOCK_MS) return undefined;
+  if (pointerMoved(last, step)) return last;
+  if (wait < SWIPE_GAP_MS) return ramp;
+  return distance(last) <= FADING_STEP_PX && distance(step) >= distance(last) ? last : undefined;
+}
+
+export function createSwipeDetector(): (event: WheelStep) => boolean {
+  let previous: WheelStep | undefined;
+  let ramp: WheelStep | undefined;
+  return ({ deltaX, deltaY, timeStamp, clientX, clientY }) => {
+    const last = previous;
+    const step = { deltaX, deltaY, timeStamp, clientX, clientY };
+    previous = step;
+    if (!last) return false;
+    ramp = swipeStart(last, step, ramp);
+    if (!ramp || distance(step) <= Math.max(FADING_STEP_PX, distance(ramp) * 2)) return false;
+    const reversing = ramp.deltaX * deltaX + ramp.deltaY * deltaY < 0;
+    const fresh = ramp === last || !reversing || pointerMoved(ramp, step);
+    ramp = undefined;
+    return fresh;
   };
 }
 

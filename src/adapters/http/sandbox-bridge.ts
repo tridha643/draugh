@@ -360,7 +360,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     return delta < 0 ? pos > 0 : pos < max - 1;
   };
   let wheelOwner = "", wheelAt = -Infinity, lastStep = Infinity, swipeAbove = Infinity, scrollRest = 0;
-  // Same rule as createSwipeDetector in web/src/engine/wheelTarget.ts.
+  // The iframe moves with the Board, so its local pointer coordinates cannot identify a new swipe.
   const startsSwipe = (event, wait) => {
     const distance = Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY));
     if (wait >= ${SWIPE_GAP_MS}) {

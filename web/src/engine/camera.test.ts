@@ -202,7 +202,7 @@ describe("createSwipeDetector", () => {
   const swipesIn = (steps: readonly (readonly [wait: number, deltaY: number, deltaX?: number])[]): boolean[] => {
     const startsSwipe = createSwipeDetector();
     let timeStamp = 1000;
-    return steps.map(([wait, deltaY, deltaX = 0]) => startsSwipe({ deltaX, deltaY, timeStamp: (timeStamp += wait) }));
+    return steps.map(([wait, deltaY, deltaX = 0]) => startsSwipe({ deltaX, deltaY, clientX: 0, clientY: 0, timeStamp: (timeStamp += wait) }));
   };
 
   it.each([

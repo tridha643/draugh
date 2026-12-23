@@ -28,12 +28,12 @@ function mountTraceCard(zoom: number, id = "trace") {
     { current: { left: 0, top: 0, width: 800, height: 600 } },
   );
   let now = 1000;
-  const wheel = (target: HTMLElement, deltaY: number, wait = 16): boolean => {
+  const wheel = (target: HTMLElement, deltaY: number, wait = 16, clientX = 0): boolean => {
     now += wait;
     let scrolledCard = false;
     target.addEventListener("wheel", (event) => (scrolledCard = onWheel(event)), { once: true });
     const event = new WheelEvent("wheel", { deltaY, bubbles: true });
-    Object.defineProperty(event, "timeStamp", { value: now });
+    Object.defineProperties(event, { timeStamp: { value: now }, clientX: { value: clientX }, clientY: { value: 0 } });
     target.dispatchEvent(event);
     return scrolledCard;
   };
@@ -94,6 +94,7 @@ describe("createCardWheel", () => {
   it.each([
     { pan: [10, 10, 10] },
     { pan: [12, 9, 6, 3, 2] },
+    { pan: [2, 2, 1, 1, 1] },
   ])("keeps a Board pan $pan on the Board when fingers pause and reverse over a selected Card", ({ pan }) => {
     const { reader, wheel } = mountTraceCard(1);
     reader.scrollTop = 150;
@@ -101,6 +102,28 @@ describe("createCardWheel", () => {
     expect(wheel(reader, -1, 200)).toBe(false);
     for (const dy of [-3, -9, -14]) expect(wheel(reader, dy)).toBe(false);
     expect(reader.scrollTop).toBe(150);
+  });
+
+  it.each([1, 6])("lets a new swipe interrupt a %d px pan after the pointer moves to a Card", (last) => {
+    const { reader, wheel } = mountTraceCard(1);
+    for (const dy of [12, 9, 7, last]) wheel(document.body, dy);
+    expect(wheel(reader, 20, 54, 150)).toBe(true);
+    expect(reader.scrollTop).toBe(20);
+  });
+
+  it("keeps coasting through a pointer move without a new swipe", () => {
+    const { reader, wheel } = mountTraceCard(1);
+    wheel(document.body, 6);
+    expect(wheel(reader, 5, 54, 150)).toBe(false);
+    expect(wheel(reader, 2, 16, 150)).toBe(false);
+  });
+
+  it("accepts a strong new swipe in reverse at the same pointer position", () => {
+    const { reader, wheel } = mountTraceCard(1);
+    reader.scrollTop = 150;
+    for (const dy of [12, 3, 1, 1]) wheel(document.body, dy);
+    expect(wheel(reader, -20, 130)).toBe(true);
+    expect(reader.scrollTop).toBe(130);
   });
 
   it("keeps scrolling a Card whose id is canvas", () => {
