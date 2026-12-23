@@ -44,8 +44,25 @@ describe("adapters/kyber/store history", () => {
       const reopened = await open(dir);
       expect((await run(reopened.snapshot())).cards.map((c) => c.id).toSorted()).toEqual(["kept", "other", "welcome"]);
       expect(await run(reopened.commitCard(input({ id: cid("notes"), idempotencyKey: "k9" })))).toMatchObject({
-        rev: 1,
+        rev: 2,
       });
+      expect(await run(reopened.history(cid("notes"), 5))).toMatchObject([{ rev: 2 }]);
+    }));
+  it("keeps both incarnations of a Card addressable after deletion and recreation", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const first = await run(store.commitCard(input()));
+      const original = (await run(store.snapshot())).head!;
+      await run(store.deleteCard(first.id, human));
+      const request = input({ content: "replacement", idempotencyKey: "again" });
+      const next = await run(store.commitCard(request));
+      expect(next.rev).toBe(2);
+      expect(await run(store.commitCard(request))).toEqual(next);
+      expect(await run(store.history(first.id, 5))).toMatchObject([
+        { rev: 2, label: "v2", baseVersion: next.baseVersion },
+        { rev: 1, label: "v1", sha: original },
+      ]);
+      expect(await run(store.contentAt(first.id, original))).toBe(first.content);
     }));
   it("lists history newest first with v-labels, SHAs, authors, and baseVersions", () =>
     withTempBoard(async (dir) => {
@@ -166,6 +183,26 @@ describe("adapters/kyber/store history", () => {
         ["edited", "v1", 7, 3],
         ["deleted", "v1", 7, 3],
       ]);
+      const restored = await head();
+      const reopened = await open(dir);
+      expect(await run(reopened.boardHistory(10))).toHaveLength(7);
+      expect(await run(reopened.history(cid("same"), 10))).toMatchObject([{ rev: 1 }]);
+      for (const id of [cid("edited"), cid("deleted")]) {
+        const current = (await run(reopened.getCard(id)))!;
+        expect(await run(reopened.history(id, 3))).toMatchObject([
+          {
+            sha: restored,
+            rev: 3,
+            label: "v3",
+            author: human,
+            baseVersion: current.baseVersion,
+            message: `restore snapshot ${first.slice(0, 7)}`,
+          },
+          { rev: 2 },
+          { rev: 1 },
+        ]);
+        expect(await run(reopened.contentAt(id, restored))).toBe(current.content);
+      }
       const second = await restore(edited);
       expect(second.toSorted()).toEqual([
         ["deleted", "v2", 8, 4],
@@ -175,6 +212,12 @@ describe("adapters/kyber/store history", () => {
       const undone = await head();
       await run(store.deleteCard(cid("deleted"), human));
       expect(await restore(undone)).toContainEqual(["deleted", "v2", 10, 5]);
+      const revert = { cardId: cid("edited"), targetSha: restored, author: agent, idempotencyKey: "undo" };
+      expect(await run(store.revertCard(revert))).toMatchObject({ rev: 5, content: input().content });
+      await run(store.deleteCard(cid("deleted"), human));
+      expect(await run(store.commitCard(input({ id: cid("deleted"), idempotencyKey: "again" })))).toMatchObject({
+        rev: 6,
+      });
     }));
   it("restores nothing for unknown, unreachable, or pre-history SHAs and fails on a corrupt board.json", () =>
     withTempBoard((emptyDir) =>

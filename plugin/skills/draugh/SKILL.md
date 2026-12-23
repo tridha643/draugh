@@ -81,12 +81,11 @@ Marks include ink, shapes, notes and picked elements. Filter shapes and frames i
 by `ids` or `bounds`. `limit` caps shapes. Use `mutate_canvas` with `changesOnly: true` for small edits.
 Check warnings and deleted IDs.
 
-- Ack states are `seen`, `working`, and `addressed`. Only the human resolves marks.
-- Write responses include `userFeedback[]` for new marks, including drafts. Only an explicit Send starts
-  a review. Use `list_marks` with `status: "open"` for pending marks. For bounded pages, start with
-  `cursor: ""` and pass `nextCursor` as `cursor` on the same Board with the same filters until it’s
-  `null`. Use the final `nextSeq` as `since` to check for later changes.
-- `settle_board` marks a board done once its marks are answered and the human has what they asked for.
+- Ack with `seen`, `working` or `addressed`. Only humans resolve human marks.
+- Writes return new marks in `userFeedback[]`, including drafts. Only Send starts a review.
+- `list_marks` defaults to open marks. Start with `cursor: ""`. Pass `nextCursor` as `cursor` with
+  the same Board and filters until null. For later changes, pass the final `nextSeq` as `since`.
+- Use `settle_board` when marks are answered and the human has what they need.
 
 ## Trust boundary
 

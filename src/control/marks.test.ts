@@ -23,7 +23,6 @@ import type { Edge } from "../domain/card-edges.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
 import { encodeIndexCursor } from "../domain/projection.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
-import { BoardStore } from "../ports/board-store.ts";
 import { EventBus } from "../ports/events.ts";
 import { ackMark, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
 import { createMark } from "./create-mark.ts";
@@ -685,15 +684,17 @@ describe("control/marks waitForFeedback", () => {
 });
 
 describe("control/marks submitFeedback", () => {
-  it("does not notify local listeners for a replay from a store without an event log", async () => {
-    const { git, run, bus } = harness();
-    const receipt = { seq: 7, submittedAt: "2026-01-01T00:00:00.000Z", markIds: [], replayed: true };
-    const send = submitFeedback({ idempotencyKey: "retry", message: "sent" }, humanCaller);
-    const result = await run(
-      send.pipe(Effect.provideService(BoardStore, { ...git.shape, submitMarks: () => Effect.succeed(receipt) })),
-    );
-    expect(result.seq).toBe(7);
-    expect(bus.log).toEqual([]);
+  it("replays a review after resolution without notifying local listeners again", async () => {
+    const { run, fail, bus } = harness({ marks: [makeMark("m1")] });
+    const id = mid("m1");
+    const req = { idempotencyKey: "retry", markIds: [id] };
+    const first = await run(submitFeedback(req, humanCaller));
+    await run(resolveMark(id, humanCaller));
+    expect(await run(submitFeedback(req, humanCaller))).toEqual(first);
+    expect(await fail(submitFeedback({ ...req, message: "changed" }, humanCaller))).toMatchObject({
+      _tag: "ConflictError",
+    });
+    expect(bus.log.map((event) => event.type)).toEqual(["review.submitted", "mark.resolved"]);
   });
 
   it("batches only unsubmitted open human marks in seq order and stamps submittedAt", async () => {
