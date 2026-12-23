@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
-import { prefersReducedMotion } from "../engine/device";
+import { isSafari, prefersReducedMotion } from "../engine/device";
 import {
   applyWheel,
+  directZoomFactor,
   isDiscreteWheel,
   snapCameraToDpr,
   wheelZoomFactor,
@@ -19,6 +20,7 @@ import {
   type PanVelocity,
   type ZoomSpring,
 } from "../engine/cameraMotion";
+import { WHEEL_LOCK_MS } from "../engine/wheelTarget";
 import type { Gesture } from "./gestureTypes";
 import type { RootRect } from "./rootRect";
 
@@ -49,11 +51,21 @@ interface CameraMotionController {
   readonly wheelCamera: (input: WheelInput, schedule: () => void) => void;
 }
 
+// why: a fast trackpad scroll has pixel ticks as big as a mouse wheel notch, and Safari on a Mac reports both in pixels.
+function springsZoom(input: WheelInput, directZoomAtRef: React.RefObject<number>): boolean {
+  const now = performance.now();
+  const isTrackpad = input.deltaMode === 0 && (isSafari() || now - directZoomAtRef.current <= WHEEL_LOCK_MS);
+  if (!isTrackpad && isDiscreteWheel(input) && !prefersReducedMotion()) return true;
+  directZoomAtRef.current = now;
+  return false;
+}
+
 export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionController {
   const { cameraRef, rootRectRef, gestureRef, applyCamera, onCameraMovingChange } = options;
   const motionRef = useRef<CameraMotion | null>(null);
   const motionFrameRef = useRef<number | null>(null);
   const motionLastRef = useRef<number | null>(null);
+  const directZoomAtRef = useRef(-Infinity);
 
   const cancelCameraMotion = useCallback((): boolean => {
     const active = motionRef.current !== null || motionFrameRef.current !== null;
@@ -165,17 +177,17 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
 
   const wheelCamera = useCallback(
     (input: WheelInput, schedule: () => void): void => {
-      if ((input.ctrlKey || input.metaKey) && isDiscreteWheel(input) && !prefersReducedMotion()) {
+      if (input.ctrlKey || input.metaKey) {
+        const springs = springsZoom(input, directZoomAtRef);
         const current = motionRef.current;
         const existingSpring = current?.kind === "zoom" ? current.spring : null;
-        const spring = retargetZoomSpring(
-          cameraRef.current,
-          existingSpring,
-          { x: input.x, y: input.y },
-          wheelZoomFactor(input),
-        );
-        runCameraMotion({ kind: "zoom", spring });
-        return;
+        // why: a direct tick joins a running spring, because cancelling it would drop the zoom it still owes.
+        if (existingSpring || springs) {
+          const factor = springs ? wheelZoomFactor(input) : directZoomFactor(input);
+          const spring = retargetZoomSpring(cameraRef.current, existingSpring, input, factor);
+          runCameraMotion({ kind: "zoom", spring });
+          return;
+        }
       }
       cancelCameraMotion();
       cameraRef.current = applyWheel(cameraRef.current, input);
