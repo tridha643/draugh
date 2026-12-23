@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Point } from "../../../src/domain/geo";
 import { fitBounds, PHONE_FIT_PADDING, screenToWorld, type Camera } from "../engine/camera";
 import { GLIDE_OMEGA_KEY } from "../engine/cameraMotion";
-import { cardInView, trackCardSwipe, type SwipeFrame } from "../engine/cardSwipe";
+import { cardInView, trackCardSwipe } from "../engine/cardSwipe";
 import { prefersReducedMotion } from "../engine/device";
 import { tickHaptic } from "../engine/haptics";
 import { touchGrabsSelection } from "../hooks/gestureTouch";
@@ -11,12 +11,7 @@ import type { CameraController } from "../hooks/useCameraController";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Board, Card } from "../types";
 
-export type SwipePeek = Pick<SwipeFrame, "direction" | "target" | "willLand">;
-
-const isSamePeek = (a: SwipePeek | null, b: SwipePeek): boolean => a?.target === b.target && a?.willLand === b.willLand && a?.direction === b.direction;
-
 export interface BoardSwipe {
-  readonly peek: SwipePeek | null;
   readonly fit: (card: Card) => Camera;
   readonly startSwipe: (heading: Camera, at: Point) => CardSwipe;
 }
@@ -24,26 +19,22 @@ export interface BoardSwipe {
 export function useBoardSwipe(board: Board, cam: CameraController, selection: SelectionController, swipeRef: RefObject<StartCardSwipe | null>): BoardSwipe {
   const { cards, edges } = board;
   const { viewport: view } = cam;
-  const [peek, setPeek] = useState<SwipePeek | null>(null);
   const fit = (card: Card): Camera => fitBounds(card.frame, view, PHONE_FIT_PADDING, 1, cam.chromeInsetsRef.current);
 
   const startSwipe = (heading: Camera, start: Point): CardSwipe => {
     const from = cardInView(cards, heading, view, fit);
     const home = from ? fit(from) : heading;
     const swipe = trackCardSwipe({ cards, edges, from, home, live: cam.cameraRef.current, view, start, fit });
-    let shown: SwipePeek | null = null;
+    let wouldLand = false;
     return {
       move: (at, time) => {
-        const { camera, ...next } = swipe.move(at, time);
+        const { camera, willLand } = swipe.move(at, time);
         cam.applyCamera(camera, "hold");
-        if (isSamePeek(shown, next)) return;
-        if (next.willLand && !shown?.willLand) tickHaptic();
-        shown = next;
-        setPeek(next);
+        if (willLand && !wouldLand) tickHaptic();
+        wouldLand = willLand;
       },
       end: (liftedAt) => {
         const { target, velocity } = swipe.end(liftedAt ?? 0);
-        setPeek(null);
         const landing = liftedAt === null ? null : target;
         if (landing) selection.clearAllSelections({ includeEngaged: true });
         const goal = landing ? fit(landing) : home;
@@ -69,5 +60,5 @@ export function useBoardSwipe(board: Board, cam: CameraController, selection: Se
     };
   }, [swipeRef]);
 
-  return { peek, fit, startSwipe };
+  return { fit, startSwipe };
 }

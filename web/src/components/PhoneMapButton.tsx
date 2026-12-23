@@ -13,18 +13,17 @@ interface MapButtonProps {
   readonly bounds: Bounds;
   readonly here: Card | null;
   readonly isOpen: boolean;
-  readonly isHeld: boolean;
   readonly onTap: (event: MouseEvent) => void;
 }
 
-export function MapButton({ cards, bounds, here, isOpen, isHeld, onTap }: MapButtonProps): ReactElement {
+export function MapButton({ cards, bounds, here, isOpen, onTap }: MapButtonProps): ReactElement {
   const glyph = useMemo(() => minimapTransform(bounds, GLYPH, 0), [bounds]);
   const glyphPath = useMemo(() => cards.map((card) => boxPath(boundsToMinimap(glyph, card.frame))).join(""), [cards, glyph]);
   const hasMap = cards.length > 1;
   const spoken = { "aria-label": hasMap ? "Board map" : "Fit board", "aria-expanded": hasMap ? isOpen : undefined };
   return (
     <>
-      <button type="button" className="icon-btn flick-btn" {...(TICKS_ON_SWITCH ? { "aria-hidden": true, tabIndex: -1 } : spoken)} data-held={isHeld || undefined} onClick={onTap}>
+      <button type="button" className="icon-btn flick-btn" {...(TICKS_ON_SWITCH ? { "aria-hidden": true, tabIndex: -1 } : spoken)} data-held={isOpen || undefined} onClick={onTap}>
         <svg className="phone-map__glyph" viewBox={`0 0 ${GLYPH.w} ${GLYPH.h}`} aria-hidden="true">
           <path d={glyphPath} />
           {here && <path d={boxPath(boundsToMinimap(glyph, here.frame))} data-here="" />}

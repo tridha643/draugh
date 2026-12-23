@@ -1,11 +1,9 @@
 import { useMemo, type CSSProperties, type ReactElement, type RefObject } from "react";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import type { NavDirection } from "../engine/boardNavigation";
 import { boundsToMinimap, type MinimapTransform } from "../engine/minimap";
 import { openMarksByCard } from "../engine/openMarks";
 import { boundsCenter } from "../engine/planeGeometry";
 import type { Board, Card } from "../types";
-import type { SwipePeek } from "./useBoardSwipe";
 import { useMenuDismiss } from "./useMenuDismiss";
 
 export type MapAim = Card | "board" | null;
@@ -14,25 +12,6 @@ const AIM_SLOP_PX = 28;
 const LABEL_MIN_PX = 64;
 
 const boxStyle = ({ x, y, w, h }: Bounds): CSSProperties => ({ left: x, top: y, width: w, height: h });
-
-const MISSING: Readonly<Record<NavDirection, string>> = { left: "to the left", right: "to the right", up: "above", down: "below" };
-
-interface PeekProps {
-  readonly peek: SwipePeek | null;
-  readonly leaving: boolean;
-  readonly count: (card: Card) => string;
-}
-
-export function MapPeek({ peek, leaving, count }: PeekProps): ReactElement | null {
-  if (!peek) return null;
-  const { target, direction, willLand } = peek;
-  return (
-    <span className="phone-map__peek" role="status" data-aimed={willLand || undefined} data-leaving={leaving || undefined}>
-      <span className="phone-map__title">{target?.title ?? `No Card ${MISSING[direction]}`}</span>
-      {target && <span className="phone-map__count">{count(target)}</span>}
-    </span>
-  );
-}
 
 interface MapPanelProps {
   readonly board: Board;

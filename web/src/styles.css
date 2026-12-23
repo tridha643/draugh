@@ -3015,16 +3015,13 @@ button {
 .phone-map:has(.phone-map__tick:focus-visible) .icon-btn {
   outline: 2px solid var(--accent);
 }
-.phone-map__panel,
-.phone-map__peek {
+.phone-map__panel {
   position: absolute;
   bottom: calc(100% + 8px);
+  left: 0;
   background: var(--surface);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
-}
-.phone-map__panel {
-  left: 0;
   border-radius: var(--overlay-radius);
   touch-action: none;
   -webkit-user-select: none;
@@ -3042,33 +3039,6 @@ button {
   transform: scale(0.97);
   pointer-events: none;
   transition-duration: var(--dur-exit);
-}
-.phone-map__peek {
-  left: calc(50vw - 10px);
-  display: flex;
-  gap: 6px;
-  max-width: calc(100vw - 40px);
-  padding: 9px 13px;
-  border-radius: 99px;
-  font: 500 13px/1 var(--sans);
-  transform: translateX(-50%);
-  transition: transform 140ms var(--ease-out), opacity 140ms var(--ease-out), background-color 80ms ease, color 80ms ease;
-  pointer-events: none;
-
-  @starting-style {
-    opacity: 0;
-    transform: translate(-50%, 6px);
-  }
-}
-.phone-map__peek[data-leaving] {
-  opacity: 0;
-}
-.phone-map__peek[data-aimed] {
-  background: var(--accent);
-  color: var(--surface);
-}
-.phone-map__peek[data-aimed] .phone-map__count {
-  color: inherit;
 }
 .phone-map__title {
   overflow: hidden;
@@ -3176,11 +3146,6 @@ button {
 
     @starting-style {
       transform: none;
-    }
-  }
-  .phone-map__peek {
-    @starting-style {
-      transform: translateX(-50%);
     }
   }
   .phone-map__card:active,
