@@ -626,6 +626,55 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("replays the original feedback receipt after resolution and refuses changes under the same key", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = (fields) => h.req("/v1/feedback/submit", {
+      method: "POST", headers: { "Idempotency-Key": "review-1" }, body: JSON.stringify(fields),
+    });
+    const review = { markIds: [id], message: "First pass" };
+    const receipt = await (await submit(review)).json();
+    assert.deepEqual(receipt.markIds, [id]);
+    assert.equal(receipt.count, 1);
+    const resolved = await (await h.req(`/v1/marks/${id}/resolve`, { method: "POST" })).json();
+    assert.deepEqual(await (await submit(review)).json(), receipt);
+    assert.deepEqual(await (await submit({ ...review, idempotencyKey: "ignored" })).json(), receipt);
+    assert.equal((await submit({ ...review, message: "Second pass" })).status, 409);
+    assert.equal((await submit({ ...review, markIds: ["m99"] })).status, 409);
+    assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
+    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "feedback.submitted", "mark.resolved"]);
+  });
+
+  it("keeps a retried batch intact and lets a fresh key explicitly resend an open mark", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const mark = async () => (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = async (fields) => (await h.req("/v1/feedback/submit", { method: "POST", body: JSON.stringify(fields) })).json();
+    const first = await mark();
+    const batch = await submit({ idempotencyKey: "batch" });
+    assert.deepEqual(batch.markIds, [first.id]);
+    const second = await mark();
+    assert.deepEqual(await submit({ idempotencyKey: "batch" }), batch);
+    const resend = await submit({ idempotencyKey: "resend", markIds: [first.id] });
+    assert.deepEqual(resend.markIds, [first.id]);
+    assert.equal(resend.seq, second.seq + 1);
+    const again = await submit({ idempotencyKey: "again", markIds: [first.id] });
+    assert.deepEqual(again.markIds, [first.id]);
+    assert.equal(again.seq, resend.seq + 1);
+    assert.deepEqual((await submit({})).markIds, [second.id]);
+  });
+
+  it("rejects invalid feedback retry keys before committing a review", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    for (const idempotencyKey of ["", 42, "x".repeat(129)]) {
+      const body = JSON.stringify({ message: "First pass", idempotencyKey });
+      assert.equal((await h.req("/v1/feedback/submit", { method: "POST", body })).status, 400);
+    }
+    assert.deepEqual(h.broadcasts, []);
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
