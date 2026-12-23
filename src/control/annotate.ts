@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { AnnotateRequest, AnnotationTarget, CanvasFrameInput, CanvasShapeInput, Caller } from "../domain/api.ts";
-import { freshId, textExtent } from "../domain/canvas.ts";
+import { annotationOf, freshAnnotationId, withLegacyCallouts } from "../domain/annotation-parts.ts";
+import { textExtent } from "../domain/canvas.ts";
 import type { Bounds, Size } from "../domain/geo.ts";
 import {
   grownBounds,
@@ -102,11 +103,6 @@ const pointee = Effect.fn(function* (board: Scene, target: AnnotationTarget, sec
   return pinned;
 });
 
-const isPartOf = (id: string, base: string): boolean => id === base || id.startsWith(`${base}-`);
-
-const obstaclesFor = (board: Scene, base: string) =>
-  placementObstacles({ ...board, canvasShapes: board.canvasShapes.filter((s) => !isPartOf(s.id, base)) });
-
 const textShape = (id: string, x: number, top: number, text: string): PlannedShape => ({
   id,
   kind: "text",
@@ -131,7 +127,7 @@ const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: strin
   const target = yield* pointee(board, req.target, `${base}-section`);
   const inset = req.style === "box" ? BOX_PAD : 0;
   const size = padded(textExtent(req.text, LABEL_SIZE), inset);
-  const { side, box } = placeBeside(target.bounds, size, obstaclesFor(board, base), req.side);
+  const { side, box } = placeBeside(target.bounds, size, placementObstacles(board), req.side);
   const label = textShape(`${base}-label`, box.x + inset, box.y + inset, req.text);
   const holder = inset === 0 ? [] : [boxShape(`${base}-box`, "rect", box)];
   const arrow: PlannedShape = {
@@ -150,13 +146,14 @@ const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: strin
   return plan;
 });
 
-const highlightError = (message: string, path: string) => new BadRequestError({ message, issues: [{ path, message }] });
+const annotationError = (message: string, path: string) =>
+  new BadRequestError({ message, issues: [{ path, message }] });
 
 const requireLoneSection = (req: Highlight): Effect.Effect<void, BadRequestError> => {
-  if (req.targets.length > 1) return Effect.fail(highlightError("a section highlight takes one target", "targets"));
-  if (req.shape === "frame") return Effect.fail(highlightError("a section highlight is a rect or ellipse", "shape"));
+  if (req.targets.length > 1) return Effect.fail(annotationError("a section highlight takes one target", "targets"));
+  if (req.shape === "frame") return Effect.fail(annotationError("a section highlight is a rect or ellipse", "shape"));
   if (req.title !== undefined) {
-    return Effect.fail(highlightError("label a section highlight with a callout, not a title", "title"));
+    return Effect.fail(annotationError("label a section highlight with a callout, not a title", "title"));
   }
   return Effect.void;
 };
@@ -175,7 +172,7 @@ const requireObjects = (
   const refs = targets.flatMap((t) => (t.kind === "section" ? [] : [t]));
   return refs.length === targets.length
     ? Effect.succeed(refs)
-    : Effect.fail(highlightError("a section highlight takes one target", "targets"));
+    : Effect.fail(annotationError("a section highlight takes one target", "targets"));
 };
 
 const planObjectHighlight = Effect.fn(function* (board: Scene, req: Highlight, base: string) {
@@ -199,13 +196,40 @@ const planHighlight = (board: Scene, req: Highlight, base: string) => {
     : planObjectHighlight(board, req, base);
 };
 
-const takenIds = (board: Scene): ReadonlySet<string> =>
-  new Set([...board.canvasShapes.map((s) => s.id), ...board.canvasFrames.map((f) => f.id)]);
-
 const annotate = Effect.fn(function* (board: Scene, req: AnnotateRequest, caller: Caller) {
-  const base = req.id ?? freshId("an-", takenIds(board));
-  const plan = req.kind === "callout" ? yield* planCallout(board, req, base) : yield* planHighlight(board, req, base);
-  const edit = yield* editCanvas(board, { upsertShapes: plan.shapes, upsertFrames: plan.frames }, caller);
+  const base = req.id ?? freshAnnotationId(board);
+  const shapes = withLegacyCallouts(board.canvasShapes);
+  const rest = {
+    ...board,
+    canvasShapes: shapes.filter((s) => annotationOf(s)?.id !== base),
+    canvasFrames: board.canvasFrames.filter((f) => annotationOf(f)?.id !== base),
+  };
+  const plan = req.kind === "callout" ? yield* planCallout(rest, req, base) : yield* planHighlight(rest, req, base);
+  const nextShapes = new Set(plan.shapes.map((s) => s.id));
+  const nextFrames = new Set(plan.frames.map((f) => f.id));
+  const collision = [...rest.canvasShapes, ...rest.canvasFrames].find(
+    ({ id }) => nextShapes.has(id) || nextFrames.has(id),
+  );
+  if (collision)
+    return yield* annotationError(`canvas item ${collision.id} already exists outside annotation ${base}`, "id");
+  const targets = req.kind === "callout" ? [req.target] : req.targets;
+  const cardIds = targets.flatMap((t) => (t.kind === "section" ? [t.cardId] : t.kind === "card" ? [t.id] : []));
+  const tag = <T extends PlannedShape | PlannedFrame>(item: T) => ({
+    ...item,
+    annotation: { id: base, kind: req.kind, partId: item.id, cardIds },
+  });
+  const edit = yield* editCanvas(
+    board,
+    {
+      upsertShapes: plan.shapes.map(tag),
+      upsertFrames: plan.frames.map(tag),
+      deleteShapeIds: shapes.filter((s) => annotationOf(s)?.id === base && !nextShapes.has(s.id)).map((s) => s.id),
+      deleteFrameIds: board.canvasFrames
+        .filter((f) => annotationOf(f)?.id === base && !nextFrames.has(f.id))
+        .map((f) => f.id),
+    },
+    caller,
+  );
   return { ...edit, base, plan };
 });
 

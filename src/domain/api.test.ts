@@ -151,6 +151,22 @@ describe("domain/api agent notes and annotations", () => {
     expect(decodes(AnnotateRequest, { ...highlight, shape: "star" })).toBe(false);
   });
 
+  it("accepts stored callout parts and bounds highlight membership to 50 targets", () => {
+    const label = { id: "why-label", kind: "text", x: 0, y: 0, seed: 1, text: "why", size: 16 };
+    const accepts = (kind: string, count: number) => {
+      const annotation = {
+        id: "why",
+        partId: label.id,
+        kind,
+        cardIds: Array.from({ length: count }, (_, i) => `card-${i}`),
+      };
+      return decodes(SetCanvasRequest, { ink: [{ ...label, annotation }], frames: [] });
+    };
+    expect(accepts("callout", 1)).toBe(true);
+    expect(accepts("highlight", 50)).toBe(true);
+    expect(accepts("highlight", 51)).toBe(false);
+  });
+
   it("bounds fitPadding and accepts a cardId patch", () => {
     const anchor = { selector: "h1", offsetX: 0, offsetY: 0, fallbackDocX: 0, fallbackDocY: 0 };
     const shape = { kind: "rect", x1: 0, y1: 0, x2: 1, y2: 1 };
