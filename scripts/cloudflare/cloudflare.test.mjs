@@ -472,21 +472,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
-  it("connects a Card's scrolling to the Board only inside a Board frame", async () => {
+  it("connects a Card's scrolling and input to the Board only inside an app frame", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const origin = "https://draugh.example.workers.dev";
     const content = "<html><head></head><body><main>Plan</main></body></html>";
     await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content }) });
 
-    const open = async (path, { framed = true } = {}) => {
+    const open = async (path, { framed = true, name = "" } = {}) => {
       const html = await (await h.req(path)).text();
-      const listeners = { message: [], wheel: [] };
+      const listeners = { message: [], wheel: [], keydown: [], click: [] };
       const posts = [];
       const parent = { postMessage: (message, target) => posts.push({ ...message, target }) };
+      const addEventListener = (type, run) => listeners[type]?.push(run);
       const page = {
-        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener() {} },
-        addEventListener: (type, run) => listeners[type]?.push(run),
+        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener },
+        addEventListener,
+        name,
         setTimeout: (run) => run(),
         Element: class {},
         innerHeight: 300,
@@ -496,7 +498,11 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       page.window = page;
       page.parent = framed ? parent : page;
       for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) runInNewContext(script, page);
-      const send = (type, event) => listeners[type].forEach((run) => run({ preventDefault() {}, cancelable: true, timeStamp: 1000, ...event }));
+      const send = (type, event) => {
+        let prevented = false;
+        for (const run of listeners[type]) run({ preventDefault: () => (prevented = true), cancelable: true, timeStamp: 1000, ...event });
+        return prevented;
+      };
       return { page, posts, listeners, send, parent, types: () => posts.map((post) => post.type) };
     };
 
@@ -509,16 +515,24 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     board.send("message", { source: board.parent, origin, data: scroll });
     assert.deepEqual(board.posts.at(-1), { cardId: "plan", type: "desk:scroll-state", top: 40, max: 600, target: origin });
     board.page.scrollY = 600;
-    board.send("wheel", { deltaX: 0, deltaY: 30, deltaMode: 0 });
-    assert.equal(board.types().at(-1), "desk:wheel");
+    const wheel = { deltaX: 0, deltaY: 30, deltaMode: 0 };
+    const space = { key: " ", code: "Space" };
+    const posted = board.posts.length;
+    assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [false, false]);
+    assert.equal(board.posts.length, posted);
+    board.send("message", { source: board.parent, origin, data: { type: "desk:board-input", on: true } });
+    assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [true, true]);
+    assert.deepEqual(board.types().slice(posted), ["desk:wheel", "desk:key"]);
     board.send("message", { source: board.parent, origin, data: { type: "desk:palette", palette: "peach" } });
     assert.equal(board.page.document.documentElement.dataset.palette, "peach");
 
-    const permalinkFrame = await open("/s/plan");
-    assert.deepEqual(permalinkFrame.types(), ["desk:size"]);
-    assert.equal(permalinkFrame.listeners.wheel.length, 0);
+    const [, src, name] = /<iframe src="([^"]+)".* name="([^"]+)"/.exec(await (await h.req("/p/plan")).text());
+    const permalinkFrame = await open(new URL(src.replaceAll("&amp;", "&")).pathname, { name });
     const alone = await open("/s/plan?palette=night&rev=1", { framed: false });
-    assert.equal(alone.listeners.wheel.length, 0);
+    assert.deepEqual(permalinkFrame.types(), ["desk:size"]);
+    for (const { listeners } of [permalinkFrame, alone]) {
+      assert.deepEqual([listeners.wheel, listeners.keydown, listeners.click], [[], [], []]);
+    }
   });
 
   it("rejects a save whose If-Match, If-None-Match or baseVersion no longer fits the card", async () => {

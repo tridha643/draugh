@@ -167,6 +167,12 @@ describe("DeepDiveModal", () => {
     const liveFrame = cardHost.el.querySelector("iframe");
     expect(liveFrame).not.toBeNull();
     expect(canBorrowLiveFrame(CARD.id)).toBe(true);
+    const posts = vi.fn();
+    Object.defineProperty(liveFrame, "contentWindow", { value: { postMessage: posts } });
+    const load = () => liveFrame!.dispatchEvent(new Event("load"));
+    const boardInput = () => posts.mock.calls.splice(0).map(([msg]) => msg).filter((msg) => msg.type === "desk:board-input").map((msg) => msg.on);
+    load();
+    expect(boardInput()).toEqual([true]);
 
     const createdIframes: HTMLIFrameElement[] = [];
     const origCreateElement = document.createElement.bind(document);
@@ -199,6 +205,8 @@ describe("DeepDiveModal", () => {
     expect(createdIframes).toHaveLength(0);
     const diveHost = document.querySelector(".dive-frame-host");
     expect(diveHost?.contains(liveFrame)).toBe(true);
+    load();
+    expect(boardInput()).toEqual([false, false]);
 
     await new Promise((r) => setTimeout(r, 20));
     const revButtons = [...document.querySelectorAll<HTMLButtonElement>(".rev-pill")];
@@ -207,6 +215,7 @@ describe("DeepDiveModal", () => {
     expect(createdIframes).toHaveLength(1);
     expect(createdIframes[0]?.src).toContain(`rev=${REVS[0]?.sha}`);
     expect(cardHost.el.contains(liveFrame)).toBe(true);
+    expect(boardInput()).toEqual([true]);
 
     flushSync(() => revButtons[1]?.click());
     expect(createdIframes).toHaveLength(1);

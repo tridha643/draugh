@@ -18,6 +18,7 @@ import {
   markCardPreviewing,
   livePalette,
   holdStill,
+  giveInputToBoard,
 } from "./liveCardFrames";
 
 const ANSWER_MS = 1_500;
@@ -125,6 +126,8 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
         frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
       }
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
+      const isInDeepDive = frame.parentElement !== host;
+      giveInputToBoard(frame, !isInDeepDive);
       const { inspecting: inspect, still: hold } = latestUse.current;
       if (inspect) frame.contentWindow?.postMessage({ type: "desk:inspect", enabled: true }, "*");
       if (hold !== undefined) holdStill(frame, hold);

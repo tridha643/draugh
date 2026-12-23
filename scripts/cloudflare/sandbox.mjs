@@ -172,10 +172,9 @@ function renderPreCard(content, kind) {
   return `<div class="desk-doc"><pre><code>${escapeHtml(text)}</code></pre></div>`;
 }
 
-function bridgeScript(cardId, mainOrigin, onBoard) {
-  // why: the Board's bridge takes wheel, zoom, Space and link clicks, which nothing answers on a permalink or a page opened alone.
-  const boardBridge = onBoard ? `<script>if (parent !== window) ${bridgeJs(cardId, mainOrigin)}</script>` : "";
-  return `${boardBridge}<script>(() => {
+function bridgeScript(cardId, mainOrigin) {
+  // why: the shared bridge sends link clicks to its parent, which nothing answers on a permalink or a page opened alone.
+  return `<script>if (parent !== window && window.name !== "permalink") ${bridgeJs(cardId, mainOrigin)}</script><script>(() => {
   const CARD_ID = ${JSON.stringify(cardId)};
   const PARENT = ${JSON.stringify(mainOrigin)};
   const post = (msg) => { try { window.parent.postMessage(msg, PARENT); } catch {} };
@@ -205,10 +204,10 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
   return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, () => `${bridge}</body>`) : `${withHead}${bridge}`;
 }
 
-export function renderSandboxHtml(card, palette, mainOrigin, onBoard) {
+export function renderSandboxHtml(card, palette, mainOrigin) {
   const pal = ["light", "peach", "black", "night"].includes(palette) ? palette : "night";
   const palCss = paletteCss(pal);
-  const bridge = bridgeScript(card.id, mainOrigin, onBoard);
+  const bridge = bridgeScript(card.id, mainOrigin);
   if (card.kind === "shader") {
     const shader = renderShaderCard(card.content);
     return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8"><style>${palCss}${shader.css}</style></head><body>${shader.html}${bridge}</body></html>`;

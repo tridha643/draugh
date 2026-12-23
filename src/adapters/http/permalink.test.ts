@@ -30,7 +30,7 @@ describe("adapters/http/permalink", () => {
     expect(html).toContain('<meta name="twitter:image" content="https://desk.example/u/tri/v1/cards/plan?png=1">');
     expect(html).toContain(`<header>${title}</header>`);
     expect(html).toContain(
-      `<iframe src="https://sandbox.example/s/plan" title="${title}" sandbox="allow-scripts" loading="eager"></iframe>`,
+      `<iframe src="https://sandbox.example/s/plan" title="${title}" sandbox="allow-scripts" loading="eager" name="permalink"></iframe>`,
     );
     expect(html).toContain('<link rel="canonical" href="https://desk.example/u/tri/p/plan">\n<meta property="og:type"');
     expect(html).toContain(

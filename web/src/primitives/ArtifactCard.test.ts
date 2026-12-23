@@ -115,6 +115,7 @@ it("sends the palette and watched anchors again once its document loads, since a
   frame.dispatchEvent(new Event("load"));
   expect(post.mock.calls).toEqual([
     [{ type: "desk:palette", palette: expect.any(String) }, "*"],
+    [{ type: "desk:board-input", on: true }, "*"],
     [{ type: "desk:watch-anchors", anchors }, "*"],
   ]);
 });

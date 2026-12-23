@@ -312,7 +312,10 @@ export const BRIDGE_TEMPLATE = `(() => {
   const isEditable = (el) => el instanceof Element && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName));
   const ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
   const ZOOM_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
+  // why: only a Card on the canvas has a Board to answer these. Elsewhere they stay with the page.
+  let boardInput = false;
   const boardShortcut = (event) => {
+    if (!boardInput) return false;
     const mod = event.metaKey || event.ctrlKey;
     if (mod) return !event.altKey && (ZOOM_KEYS.has(event.key) || ZOOM_CODES.has(event.code) || String(event.key).toLowerCase() === "k");
     if (event.altKey || isEditable(event.target)) return false;
@@ -323,7 +326,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     metaKey: Boolean(event.metaKey), ctrlKey: Boolean(event.ctrlKey), shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey),
   });
   document.addEventListener("keyup", (event) => {
-    if (event.code === "Space") forwardKey(event, "up");
+    if (boardInput && event.code === "Space") forwardKey(event, "up");
   }, true);
   document.addEventListener("keydown", (event) => {
     const step = boardStep(event);
@@ -366,6 +369,7 @@ export const BRIDGE_TEMPLATE = `(() => {
       wheelOwner = fresh ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
       if (wheelOwner === "card") return;
     }
+    if (!boardInput) return;
     event.preventDefault();
     post({
       type: "desk:wheel", deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,
@@ -374,6 +378,7 @@ export const BRIDGE_TEMPLATE = `(() => {
   }, { passive: false });
   for (const phase of ["start", "change", "end"]) {
     addEventListener("gesture" + phase, (event) => {
+      if (!boardInput) return;
       event.preventDefault();
       post({ type: "desk:gesture", phase, scale: event.scale, clientX: event.clientX, clientY: event.clientY });
     }, { passive: false });
@@ -401,6 +406,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     const data = event.data;
     if (event.source !== parent || !allowedOrigins.includes(event.origin) || !data) return;
     targetOrigin = event.origin;
+    if (data.type === "desk:board-input") boardInput = Boolean(data.on);
     if (data.type === "desk:props" && declaration && data.declaration === declaration) applyProps(data.values);
     if (data.type === "desk:asset" && data.blob) receiveAsset(data.path, data.blob);
     if (data.type === "desk:still") setStill(Boolean(data.on));
