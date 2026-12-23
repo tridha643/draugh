@@ -259,7 +259,11 @@ const EXACT_ROUTES = {
     return json(200, c.request.headers.get("accept") === "application/json" ? { items: page.marks, nextSeq: page.seq } : page, NO_STORE);
   },
   "POST /v1/marks": async (c) => (requireScope(c.caller, "write"), json(201, emit(c, c.store.createMark(c.boardId, { idempotencyKey: c.request.headers.get("idempotency-key"), ...(await readJson(c.request)) }, c.caller), true).value)),
-  "POST /v1/feedback/submit": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.submitFeedback(c.boardId, await readJson(c.request), c.caller)).value)),
+  "POST /v1/feedback/submit": async (c) => {
+    requireScope(c.caller, "write");
+    const result = await c.store.submitFeedback(c.boardId, await readJson(c.request), c.caller, c.request.headers.get("idempotency-key"));
+    return json(200, emit(c, result).value);
+  },
   "POST /v1/assets": handleAssetUpload,
   "GET /v1/ws": handleWsUpgrade,
   "GET /v1/stream": handleSseStream,

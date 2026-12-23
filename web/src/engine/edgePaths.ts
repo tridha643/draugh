@@ -1,7 +1,6 @@
-import rough from "roughjs";
+import { RoughGenerator } from "roughjs/bin/generator.js";
 import { pathDashes, pathLength, type PathDashes } from "./dashes";
 import type { Options } from "roughjs/bin/core";
-import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { arrowHead } from "./linePath";
@@ -28,7 +27,7 @@ export interface EdgePaths extends PathDashes {
 }
 
 let roughGenerator: RoughGenerator | null = null;
-const roughGen = (): RoughGenerator => (roughGenerator ??= rough.generator());
+const roughGen = (): RoughGenerator => (roughGenerator ??= new RoughGenerator());
 
 export function edgeSeed(id: string): number {
   let h = 0x811c9dc5;

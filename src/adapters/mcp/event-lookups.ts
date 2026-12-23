@@ -13,15 +13,14 @@ const liveMarkIds = (event: DeskEvent): ReadonlyArray<string> =>
 
 const currentMarks = async (handlers: DeskApiHandlers, wanted: Set<string>, caller: Caller) => {
   const marks: MarkSummaryView[] = [];
-  let since = 0;
+  let cursor = "";
   while (wanted.size) {
-    const page = await handlers.listMarks({ status: "all", since }, caller);
+    const page = await handlers.listMarks({ status: "all", cursor }, caller);
     for (const mark of page.items) {
       if (wanted.delete(mark.id)) marks.push(mark);
     }
-    const last = page.items.at(-1);
-    if (last === undefined) break;
-    since = last.seq;
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
   }
   return marks;
 };

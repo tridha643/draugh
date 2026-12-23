@@ -3,8 +3,13 @@ import { EventEmitter, once } from "node:events";
 import postgres from "postgres";
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { describe, expect, it } from "vitest";
-import { open, run, sql, withTempBoard } from "../../../test/board-store.ts";
-import { bid, makeEvent } from "../../../test/fakes.ts";
+import { markDraft, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
+import { agentCaller, bid, iid, makeEvent } from "../../../test/fakes.ts";
+import { drainUserFeedback, takeUserFeedback } from "../../control/feedback.ts";
+import { waitForFeedback } from "../../control/submit-feedback.ts";
+import { BoardStore } from "../../ports/board-store.ts";
+import { EventBus } from "../../ports/events.ts";
+import type { BoardPorts } from "../../ports/workspace.ts";
 import { boardKey, connectDatabase, connectWatchDatabase } from "./database.ts";
 import { eventLog } from "./events.ts";
 import { makeWorkspaceStore } from "./workspace.ts";
@@ -60,6 +65,65 @@ const instrumentedDb = (max = 10, applicationName?: string) => {
 const waitUntil = async (events: EventEmitter, name: string, predicate: () => boolean): Promise<void> => {
   while (!predicate()) await once(events, name);
 };
+
+const openRuntime = (boardDir: string, id = "main") =>
+  makeWorkspaceStore({ sql, boardDir, fetchImpl: fetch, allowedWebhookHosts: new Set() }).openBoard(bid(id));
+
+const on = <A, E>({ store, bus }: BoardPorts, effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+  effect.pipe(Effect.provideService(BoardStore, store), Effect.provideService(EventBus, bus));
+
+it("shares feedback between open runtimes and waits, isolated by board and agent", () =>
+  withTempBoard((dir) =>
+    run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* openRuntime(dir);
+          const cli = yield* openRuntime(dir);
+          yield* server.store.seedMark(markDraft("m1"));
+          expect(yield* on(server, drainUserFeedback(agentCaller))).toMatchObject([{ id: "m1" }]);
+          expect(yield* cli.bus.feedbackCursor(agentCaller.instance)).toBe(1);
+          expect((yield* on(cli, waitForFeedback(0, agentCaller))).items).toEqual([]);
+          yield* cli.store.seedMark(markDraft("m2"));
+          expect((yield* on(cli, waitForFeedback(0, agentCaller))).items).toMatchObject([{ id: "m2" }]);
+          expect(yield* on(server, drainUserFeedback(agentCaller))).toEqual([]);
+          const other = { ...agentCaller, instance: iid("pi@mac") };
+          expect(yield* on(server, drainUserFeedback(other))).toMatchObject([{ id: "m1" }, { id: "m2" }]);
+          const restarted = yield* openRuntime(dir);
+          expect(yield* on(restarted, drainUserFeedback(agentCaller))).toEqual([]);
+          const board = yield* openRuntime(dir, "other");
+          yield* board.store.seedMark(markDraft("m1"));
+          expect(yield* on(board, drainUserFeedback(agentCaller))).toMatchObject([{ id: "m1" }]);
+        }),
+      ),
+    ),
+  ));
+
+it("claims concurrent feedback drains once, including overlapping snapshots", () =>
+  withTempBoard((dir) =>
+    run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* openRuntime(dir);
+          const cli = yield* openRuntime(dir);
+          yield* server.store.seedMark(markDraft("m1"));
+          const drain = drainUserFeedback(agentCaller);
+          const same = yield* Effect.all([on(server, drain), on(cli, drain)], { concurrency: "unbounded" });
+          expect(same.flat()).toMatchObject([{ id: "m1" }]);
+
+          yield* server.store.seedMark(markDraft("m2"));
+          const older = { marks: yield* server.store.readMarks() };
+          yield* cli.store.seedMark(markDraft("m3"));
+          const newer = { marks: yield* cli.store.readMarks() };
+          const overlap = yield* Effect.all(
+            [on(server, takeUserFeedback(older, agentCaller)), on(cli, takeUserFeedback(newer, agentCaller))],
+            { concurrency: "unbounded" },
+          );
+          expect(overlap.flat()).toMatchObject([{ id: "m2" }, { id: "m3" }]);
+          expect(yield* on(server, drainUserFeedback(agentCaller))).toEqual([]);
+        }),
+      ),
+    ),
+  ));
 
 describe("adapters/kyber/events shared watcher", () => {
   it("runs one poll at a time and stops on an empty result after the last waiter cancels", async () => {

@@ -499,6 +499,28 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("rejects competing titles on the same body and preserves the version for an unchanged save", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const save = (title, baseVersion) => h.req("/v1/cards/plan", {
+      method: "PUT", body: JSON.stringify({ kind: "html", content: "one", title, baseVersion }),
+    });
+    const { baseVersion } = await (await save("First", null)).json();
+    const renamed = await save("Second", baseVersion.slice(7));
+    assert.equal(renamed.status, 200);
+    const current = (await renamed.json()).baseVersion;
+    const stale = await save("Third", baseVersion);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).error.details.currentBaseVersion, current);
+    assert.equal(h.store.getCard("main", "plan").title, "Second");
+    assert.equal((await (await save("Second", current)).json()).baseVersion, current);
+    await h.req("/v1/cards/plan", { method: "DELETE" });
+    const replacement = await save("Replacement", null);
+    assert.equal(replacement.status, 200);
+    assert.equal((await save("Stale", baseVersion)).status, 409);
+    assert.equal(h.store.getCard("main", "plan").title, "Replacement");
+  });
+
   it("normalizes omitted retry fields and rejects changes to the title or base", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -606,6 +628,77 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("checks card pins on create and edit, then keeps the note on the floor after deletion", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const post = (body) => h.req("/v1/marks", { method: "POST", body: JSON.stringify(body) });
+    const edit = (body) => h.req("/v1/marks/m1", { method: "PATCH", body: JSON.stringify(body) });
+    const floor = { cardId: null, x: 1, y: 2, w: 3, h: 4 };
+    const box = { ...floor, cardId: "plan" };
+    const pin = { ref: { kind: "card", id: "plan" } };
+    for (const target of [box, pin, { ...box, ...pin }]) assert.equal((await post({ target })).status, 404);
+    assert.equal((await post({ cardId: "plan" })).status, 404);
+    const req = { target: floor, anchor: { x: 20, y: 30 }, text: "keep", idempotencyKey: "m" };
+    const mark = await (await post(req)).json();
+    assert.equal(mark.id, "m1");
+    assert.deepEqual(mark.target, floor);
+    for (const target of [box, pin]) assert.equal((await edit({ target, text: "lost" })).status, 404);
+    const mismatch = await edit({ target: { ...floor, ...pin } });
+    assert.equal(mismatch.status, 400);
+    assert.deepEqual((await mismatch.json()).error, { code: "bad_request", message: 'target.cardId must be "plan" for a card ref.' });
+    assert.equal(h.store.getBoardState("main").seq, 1);
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content: "plan" }) });
+    const missing = await post({ target: { ...box, cardId: "other" } });
+    assert.equal(missing.status, 404);
+    assert.deepEqual((await missing.json()).error, { code: "not_found", message: "card other not found on the board." });
+    assert.deepEqual((await (await edit({ target: box })).json()).target, box);
+    const pinned = { ...req, target: pin, idempotencyKey: "p" };
+    assert.equal((await (await post(pinned)).json()).target.cardId, "plan");
+    await h.req("/v1/cards/plan", { method: "DELETE" });
+    const detached = { cardId: null, ...req.anchor, w: 0, h: 0 };
+    const saved = h.store.getBoardState("main");
+    assert.deepEqual(saved.marks.map((m) => [m.target, m.text, m.seq, m.feedbackSeq]), [
+      [detached, "keep", 5, 3], [detached, "keep", 5, 4],
+    ]);
+    assert.deepEqual((await (await post(pinned)).json()).target, detached);
+    assert.equal(h.broadcasts.length, 5);
+    assert.deepEqual((await (await edit({ target: floor })).json()).target, floor);
+  });
+
+  it("preserves older marks and non-card pins when deleting a card with the same id", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const owner = { instance: "owner@cloudflare", kind: "human" };
+    await h.store.putCard("main", "plan", { kind: "md", content: "plan" }, owner);
+    const create = (target) => h.store.createMark("main", { target }, owner).value;
+    h.store.setHumanCanvas("main", { ink: [{ id: "plan" }] }, owner);
+    assert.deepEqual(create({ cardId: "plan" }).target, { cardId: "plan" });
+    const shape = { cardId: null, ref: { kind: "shape", id: "plan" } };
+    assert.deepEqual(create(shape).target, shape);
+    const pin = create({ cardId: "plan", x: 7, y: 8, w: 9, h: 10 });
+    h.sqlStorage.sql.exec("UPDATE boards SET state = json_remove(state, '$.marks[0].target', '$.marks[2].anchor')");
+    const before = h.store.getBoardState("main").marks;
+    h.store.deleteCard("main", "plan", owner);
+    const marks = h.store.getBoardState("main").marks;
+    assert.deepEqual(marks.slice(0, 2), before.slice(0, 2));
+    assert.deepEqual(marks[2].target, { cardId: null, x: pin.target.x, y: pin.target.y, w: 0, h: 0 });
+  });
+
+  it("moves the anchor and ignores malformed anchor and target patches", () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const owner = { instance: "owner@cloudflare", kind: "human" };
+    const { id, target } = h.store.createMark("main", { text: "keep" }, owner).value;
+    const edit = (body) => h.store.updateMark("main", id, body, owner).value;
+    const anchor = { x: 60, y: 90 };
+    assert.deepEqual(edit({ anchor }).anchor, anchor);
+    for (const invalid of ["bad", null]) {
+      const saved = edit({ anchor: invalid, target: invalid });
+      assert.deepEqual(saved.anchor, anchor);
+      assert.deepEqual(saved.target, target);
+    }
+  });
+
   it("answers a retried mark with the one it made before", async () => {
     const h = makeHarness();
     try {
@@ -624,6 +717,72 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("replays the original feedback receipt after resolution and refuses changes under the same key", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = (fields) => h.req("/v1/feedback/submit", {
+      method: "POST", headers: { "Idempotency-Key": "review-1" }, body: JSON.stringify(fields),
+    });
+    const review = { markIds: [id], message: "First pass" };
+    const receipt = await (await submit(review)).json();
+    assert.deepEqual(receipt.markIds, [id]);
+    assert.equal(receipt.count, 1);
+    const resolved = await (await h.req(`/v1/marks/${id}/resolve`, { method: "POST" })).json();
+    assert.deepEqual(await (await submit(review)).json(), receipt);
+    assert.deepEqual(await (await submit({ ...review, idempotencyKey: "ignored" })).json(), receipt);
+    assert.equal((await submit({ ...review, message: "Second pass" })).status, 409);
+    assert.equal((await submit({ ...review, markIds: ["m99"] })).status, 409);
+    assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
+    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "feedback.submitted", "mark.resolved"]);
+    assert.equal(h.broadcasts[1].event.message, review.message);
+  });
+
+  it("keeps a retried batch intact and lets a fresh key explicitly resend an open mark", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const mark = async () => (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = async (fields) => (await h.req("/v1/feedback/submit", { method: "POST", body: JSON.stringify(fields) })).json();
+    const first = await mark();
+    const batch = await submit({ idempotencyKey: "batch" });
+    assert.deepEqual(batch.markIds, [first.id]);
+    const second = await mark();
+    assert.deepEqual(await submit({ idempotencyKey: "batch" }), batch);
+    const resend = await submit({ idempotencyKey: "resend", markIds: [first.id] });
+    assert.deepEqual(resend.markIds, [first.id]);
+    assert.equal(resend.seq, second.seq + 1);
+    const again = await submit({ idempotencyKey: "again", markIds: [first.id] });
+    assert.deepEqual(again.markIds, [first.id]);
+    assert.equal(again.seq, resend.seq + 1);
+    assert.deepEqual((await submit({})).markIds, [second.id]);
+  });
+
+  it("accepts a 128-character feedback key and treats a null body as an implicit batch", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const submit = (headers) => h.req("/v1/feedback/submit", { method: "POST", body: "null", headers });
+    const headers = { "Idempotency-Key": "x".repeat(128) };
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const first = await submit(headers);
+    assert.equal(first.status, 200);
+    const receipt = await first.json();
+    assert.deepEqual(receipt.markIds, [id]);
+    assert.deepEqual(await (await submit(headers)).json(), receipt);
+    assert.equal((await submit()).status, 200);
+  });
+
+  it("rejects invalid feedback retry keys before committing a review", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    for (const idempotencyKey of ["", 42, ["key"], "x".repeat(129)]) {
+      const body = JSON.stringify({ message: "First pass", idempotencyKey });
+      const res = await h.req("/v1/feedback/submit", { method: "POST", body });
+      assert.equal(res.status, 400);
+      assert.deepEqual((await res.json()).error, { code: "bad_request", message: "invalid idempotency key" });
+    }
+    assert.deepEqual(h.broadcasts, []);
   });
 
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
@@ -1080,6 +1239,7 @@ describe("Cloudflare access rules", () => {
     assert.equal((await writer("PUT", "/v1/cards/new", card)).status, 200);
     await failure(writer("PUT", "/v1/cards/one", { ...card, baseVersion: undefined }), 403, "forbidden", "missing edit scope");
     await failure(editor("POST", "/v1/cards/one/fork", { id: "fork" }), 403, "forbidden", "missing required scope: write");
+    await failure(reader("POST", "/v1/feedback/submit", {}), 403, "forbidden", "missing required scope: write");
     const path = `/v1/marks/${mark.id}/reply`;
     await failure(editor("POST", path, { reply: "Done" }), 403, "forbidden", "missing required scope: write");
     for (const stray of [`/x${path}`, `${path}/x`]) await failure(writer("POST", stray, {}), 404, "not_found", `route not found: POST ${stray}`);

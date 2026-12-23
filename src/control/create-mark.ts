@@ -23,7 +23,6 @@ const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, Bad
       );
 
 type CreateRequest = typeof CreateMarkRequest.Type;
-type TargetInput = NonNullable<CreateRequest["target"]>;
 
 const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<void, ForbiddenError> =>
   caller.kind === "agent" && (req.strokes ?? []).length + (req.shapes ?? []).length > 0
@@ -34,9 +33,7 @@ const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<vo
       )
     : Effect.void;
 
-const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
-  const store = yield* BoardStore;
-  const board = yield* readBoardMeta(store);
+const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"], board: BoardSummary) {
   const box = refBounds(board, ref);
   if (box === null) return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   const target: MarkTarget = {
@@ -45,14 +42,15 @@ const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarge
     ...(element === undefined ? {} : { element }),
     ref,
   };
-  return { target, board };
+  return target;
 });
 
-const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anchor: Point | undefined) {
+const resolveTarget = Effect.fn(function* ({ target, anchor }: CreateRequest, board: BoardSummary) {
   if (target !== undefined && "cardId" in target) {
-    return { target, board: yield* requireTargetRef(target) };
+    yield* requireTargetRef(target, board);
+    return target;
   }
-  if (target !== undefined) return yield* pinnedTarget(target.ref, target.element);
+  if (target !== undefined) return yield* pinnedTarget(target.ref, target.element, board);
   if (anchor === undefined) {
     return yield* new BadRequestError({
       message: "pass target (a {ref} pin or a full box) or anchor (a floor position)",
@@ -60,29 +58,29 @@ const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anch
     });
   }
   const floor: MarkTarget = { cardId: null, ...anchor, w: 0, h: 0 };
-  return { target: floor, board: undefined };
+  return floor;
 });
 
-const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest, board: BoardSummary | undefined) {
+const resolveAnchor = (target: MarkTarget, req: CreateRequest, board: BoardSummary): Point => {
   if (req.anchor !== undefined) return req.anchor;
-  const store = yield* BoardStore;
-  const { box } = placeBeside(
-    target,
-    req.noteSize ?? NOTE_BOX,
-    placementObstacles(board ?? (yield* readBoardMeta(store))),
-  );
-  const anchor: Point = { x: box.x, y: box.y };
-  return anchor;
-});
+  const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(board));
+  return { x: box.x, y: box.y };
+};
 
 export const createMark = Effect.fn(function* (req: CreateRequest, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireNoAgentInk(req, caller);
   yield* requireMarkText(req.text);
   yield* requireLineRange(req.lineRange);
-  const { target, board } = yield* resolveTarget(req.target, req.anchor);
-  const anchor = yield* resolveAnchor(target, req, board);
   const store = yield* BoardStore;
+  const board = yield* readBoardMeta(store);
+  // why: a retry can arrive after its target was deleted and the saved mark detached.
+  if (req.idempotencyKey !== undefined) {
+    const prior = board.marks.find((m) => m.author === caller.instance && m.idempotencyKey === req.idempotencyKey);
+    if (prior) return markSummaryView(prior);
+  }
+  const target = yield* resolveTarget(req, board);
+  const anchor = resolveAnchor(target, req, board);
   const createdAt = yield* nowIso;
   const state = yield* cardStateOf(target, board, req.view);
   const saved = yield* commitAndPublish(

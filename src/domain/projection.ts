@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { MarkId } from "./board-ids.ts";
 import type { TraceStep } from "./trace.ts";
 import type { BoardListView, CardDetailView } from "./views.ts";
 import type { MarkSummaryView } from "./mark-views.ts";
@@ -158,9 +160,26 @@ const NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/;
 
 export const encodeIndexCursor = (index: number): string => encodeB64(String(index));
 
-export const decodeIndexCursor = (raw: string): number | null => {
-  const decoded = decodeB64(raw);
+const parseIndex = (decoded: string | null): number | null => {
   if (decoded === null || !NON_NEG_INT_RE.test(decoded)) return null;
   const n = Number(decoded);
   return Number.isSafeInteger(n) ? n : null;
+};
+
+export const decodeIndexCursor = (raw: string): number | null => parseIndex(decodeB64(raw));
+
+export interface MarkCursor {
+  readonly seq: number;
+  readonly id: MarkId | null;
+}
+
+export const encodeMarkCursor = (mark: Pick<MarkSummaryView, "seq" | "id">): string =>
+  encodeB64(`${mark.seq}\0${mark.id}`);
+
+export const decodeMarkCursor = (raw: string): MarkCursor | null => {
+  const [value, id, extra] = decodeB64(raw)?.split("\0") ?? [];
+  const seq = parseIndex(value ?? null);
+  if (seq === null || extra !== undefined) return null;
+  if (id === undefined) return { seq, id: null };
+  return Schema.is(MarkId)(id) ? { seq, id } : null;
 };

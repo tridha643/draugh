@@ -48,6 +48,7 @@ export interface ImageContent {
 
 export interface Card {
   readonly id: string;
+  readonly transient?: true;
   readonly kind: CardKind;
   readonly title: string;
   readonly rev: number;

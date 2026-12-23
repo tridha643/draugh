@@ -20,6 +20,7 @@ import {
   runWorkspace,
 } from "../../../test/fakes.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
+import { encodeMarkCursor } from "../../domain/projection.ts";
 import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
@@ -56,7 +57,7 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
     makeEventBus({
       bufferSize,
       fetchImpl: recorder.fetchImpl,
-      ...(log ? { eventLog: { ...log, cursors: Effect.succeed([]) } } : {}),
+      ...(log ? { eventLog: log } : {}),
     }).pipe(Scope.provide(scope)),
   );
   const layer = Layer.mergeAll(
@@ -226,6 +227,18 @@ describe("adapters/mcp/events events/poll", () => {
       expect(await poll("0")).toMatchObject({ events: [], cursor: "1", hasMore: true });
       expect(await poll("1")).toMatchObject({ events: [{ eventId: "main:3" }], cursor: "3", hasMore: false });
     }));
+
+  it("filters legacy edits of agent notes beyond a page of tied marks", async () => {
+    const marks = Array.from({ length: 50 }, (_, i) => makeMark(`m${i + 1}`));
+    const note = makeMark("m51", { authorKind: "agent", author: agentCaller.instance });
+    const h = harness(100, [...marks, note]);
+    await h.publish([humanMark(1, { type: "mark.updated" }), humanMark(2, { type: "mark.updated", markId: note.id })]);
+    const poll = await rpc(h, "events/poll", { name: "draugh.mark.updated", cursor: "0" });
+    expect(poll?.result).toMatchObject({
+      events: [{ eventId: "main:1", data: { mark: { text: marks[0]!.text } } }],
+      cursor: "2",
+    });
+  });
 
   it("omits current agent notes when enriching a legacy review", async () => {
     const note = makeMark("m2", { authorKind: "agent", author: agentCaller.instance });
@@ -413,7 +426,10 @@ describe("adapters/mcp/events events/poll", () => {
       ],
     });
     expect(list).toHaveBeenCalledTimes(2);
-    expect(list).toHaveBeenLastCalledWith({ status: "all", since: 50 }, agentCaller);
+    expect(list).toHaveBeenLastCalledWith(
+      { status: "all", cursor: encodeMarkCursor({ seq: 50, id: mid("m50") }) },
+      agentCaller,
+    );
   });
 
   it("replays submitted reviews across the retained window and advances past filtered pages", () =>

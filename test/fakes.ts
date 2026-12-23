@@ -18,6 +18,7 @@ import { replaceIncomingEdges, toggledEdges, validateTreeEdgeAdditions, type Edg
 import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../src/domain/canvas-shapes.ts";
 import type { MarkRecord } from "../src/domain/mark-record.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
+import { revisedBaseVersion } from "../src/adapters/kyber/card-version.ts";
 import { directGrant } from "../src/adapters/auth/grant.ts";
 import { grantScopes } from "../src/domain/permissions.ts";
 import { isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "../src/adapters/auth/enrollment.ts";
@@ -266,7 +267,7 @@ const commitCardIn = (
   if (broken) return Effect.fail(broken);
   state.seq += 1;
   replaceEdgesInto(state, input.id, input.edges);
-  const card: CardRecord = {
+  const card = {
     id: input.id,
     kind: input.kind,
     title: resolveCardTitle(input.id, input.title, current?.title),
@@ -281,6 +282,7 @@ const commitCardIn = (
     ...cardMetaField(input, current),
     ...cardComponentField(input),
   };
+  if (current) card.baseVersion = revisedBaseVersion(current, card, current.content === card.content);
   return Effect.succeed(commitRevision(state, card, input.message));
 };
 
@@ -971,7 +973,9 @@ export const makeFakeEventBus = (): FakeEventBus => {
     feedbackCursor: (instance) => Effect.sync(() => cursors.get(instance) ?? 0),
     advanceFeedbackCursor: (instance, seq) =>
       Effect.sync(() => {
-        cursors.set(instance, Math.max(cursors.get(instance) ?? 0, seq));
+        const previous = cursors.get(instance) ?? 0;
+        cursors.set(instance, Math.max(previous, seq));
+        return previous;
       }),
     registerWebhook: (req, instance) =>
       Effect.suspend(() => {

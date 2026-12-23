@@ -124,7 +124,7 @@ export interface BoardStoreShape {
   readonly createMark: (
     mark: Omit<MarkRecord, "id" | "seq">,
     eventOf?: MutationEvent<{ readonly mark: MarkRecord; readonly replayed: boolean }>,
-  ) => Effect.Effect<{ readonly mark: MarkRecord; readonly replayed: boolean }, InternalError>;
+  ) => Effect.Effect<{ readonly mark: MarkRecord; readonly replayed: boolean }, InternalError | NotFoundError>;
   readonly seedMark: (
     mark: Omit<MarkRecord, "seq">,
     eventOf?: MutationEvent<MarkRecord>,
@@ -133,7 +133,7 @@ export interface BoardStoreShape {
     id: MarkId,
     change: (latest: MarkRecord) => MarkRecord,
     eventOf?: MutationEvent<MarkUpdate | null>,
-  ) => Effect.Effect<MarkUpdate | null, InternalError>;
+  ) => Effect.Effect<MarkUpdate | null, InternalError | NotFoundError>;
   readonly submitMarks: (
     ids: ReadonlyArray<MarkId>,
     submittedAt: string,

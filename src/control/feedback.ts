@@ -61,25 +61,26 @@ export const commitAndPublish = <Args extends unknown[], A, E>(
     return result;
   });
 
-const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolean =>
+const isFeedback = (mark: MarkRecord, caller: Caller): boolean =>
   markAuthorKind(mark) === "human" &&
   mark.status === "open" &&
-  markFeedbackSeq(mark) > cursor &&
   mark.author !== caller.instance &&
   !mark.replies.some((reply) => reply.instance === caller.instance);
 
 export const undeliveredMarks = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
   const cursor = yield* (yield* EventBus).feedbackCursor(caller.instance);
-  return board.marks
-    .filter((mark) => isUndelivered(mark, caller, cursor))
-    .toSorted((a, b) => markFeedbackSeq(a) - markFeedbackSeq(b));
+  return board.marks.filter((mark) => markFeedbackSeq(mark) > cursor && isFeedback(mark, caller));
 });
 
 export const takeUserFeedback = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
-  const fresh = yield* undeliveredMarks(board, caller);
-  const last = fresh.at(-1);
-  if (last !== undefined) yield* (yield* EventBus).advanceFeedbackCursor(caller.instance, markFeedbackSeq(last));
-  return fresh.map(markSummaryView);
+  const candidates = board.marks.filter((mark) => isFeedback(mark, caller));
+  if (candidates.length === 0) return [];
+  const through = candidates.reduce((seq, mark) => Math.max(seq, markFeedbackSeq(mark)), 0);
+  const previous = yield* (yield* EventBus).advanceFeedbackCursor(caller.instance, through);
+  return candidates
+    .filter((mark) => markFeedbackSeq(mark) > previous)
+    .toSorted((a, b) => markFeedbackSeq(a) - markFeedbackSeq(b))
+    .map(markSummaryView);
 });
 
 export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
