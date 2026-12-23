@@ -16,7 +16,6 @@ import {
   DESIGN_GUIDE_MARKDOWN,
   DeskEvent,
   EnrollRequest,
-  IngestXRequest,
   LIST_MARK_STATUSES,
   LLMS_TXT_CONTENT,
   withOrigin,
@@ -61,7 +60,6 @@ const HANDLER_NAMES = [
   "cardContentAt",
   "revertCard",
   "deleteCard",
-  "ingestX",
   "listMarks",
   "getCanvasShot",
   "getMarkCropPng",
@@ -183,7 +181,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(42);
+    expect(new Set(HANDLER_NAMES).size).toBe(41);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -229,6 +227,7 @@ describe("domain/api", () => {
       baseVersionOf("x"),
     );
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, kind: "pdf" })).toThrow();
+    expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, kind: "x-post" })).toThrow();
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, idempotencyKey: "" })).toThrow();
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, idempotencyKey: "k".repeat(129) })).toThrow();
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, title: "t".repeat(501) })).toThrow();
@@ -260,19 +259,7 @@ describe("domain/api", () => {
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "abc1234z" })).toThrow();
   });
 
-  it("validates ingest, mark, palette, webhook, and auth requests", () => {
-    expect(Schema.decodeUnknownSync(IngestXRequest)({ refs: ["1"], idempotencyKey: "i" })).toEqual({
-      refs: ["1"],
-      idempotencyKey: "i",
-    });
-    expect(() => Schema.decodeUnknownSync(IngestXRequest)({ refs: [], idempotencyKey: "i" })).toThrow();
-    expect(() =>
-      Schema.decodeUnknownSync(IngestXRequest)({ refs: Array.from({ length: 21 }, String), idempotencyKey: "i" }),
-    ).toThrow();
-    expect(
-      Schema.decodeUnknownSync(IngestXRequest)({ refs: Array.from({ length: 20 }, String), idempotencyKey: "i" }).refs,
-    ).toHaveLength(20);
-
+  it("validates mark, palette, webhook, and auth requests", () => {
     expect(Schema.decodeUnknownSync(ListMarksQuery)({ status: "all", cardId: "hero", since: 3, limit: 1 })).toEqual({
       status: "all",
       cardId: "hero",
@@ -492,7 +479,6 @@ describe("domain/api", () => {
       "DELETE /v1/edges edit",
       "POST /v1/canvas/primitives edit",
       "POST /v1/viewport/focus read",
-      "POST /v1/ingest/x ingest",
       "GET /v1/marks read",
       "POST /v1/marks write",
       "PATCH /v1/marks/{id} edit",

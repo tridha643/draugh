@@ -12,7 +12,7 @@ export const KEYFRAME_INTERVAL = 64;
 
 const StoredCard = Schema.Struct({
   id: CardId,
-  kind: CardKind,
+  kind: Schema.Union([CardKind, Schema.Literal("x-post").transform("json")]),
   title: Schema.String,
   frame: Frame,
   // why: older readers and Git imports use the stored baseVersion as the body key.
@@ -28,7 +28,7 @@ const StoredCard = Schema.Struct({
 });
 export type StoredCard = typeof StoredCard.Type;
 
-const BoardFile = Schema.Struct({
+export const BoardFile = Schema.Struct({
   seq: Seq,
   palette: Palette,
   markCounter: Schema.Int,

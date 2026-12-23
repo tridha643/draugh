@@ -74,22 +74,6 @@ const cards: Card[] = [
   { id: "brief", kind: "md", title: "brief.md", rev: 1, order: 0, frame: { x: 0, y: 64, w: 300, h: 336 }, srcdoc: BRIEF_DOC },
   { id: "hero", kind: "html", title: "hero.html", rev: 3, order: 1, frame: { x: 400, y: 0, w: 640, h: 400 }, srcdoc: HERO_DOC },
   { id: "hero-mobile", kind: "html", title: "hero-mobile.html", rev: 1, order: 2, frame: { x: 1136, y: 0, w: 260, h: 480 }, srcdoc: MOBILE_DOC },
-  {
-    id: "x-1874402211",
-    kind: "x-post",
-    title: "x.com/studio_ink",
-    rev: 1,
-    order: 3,
-    frame: { x: 400, y: 496, w: 400, h: 248 },
-    x: {
-      url: "https://x.com/studio_ink/status/1874402211",
-      author: { name: "Studio Ink", handle: "studio_ink" },
-      text: "Best review tool we ever used was a printout and a red pen. The trick is keeping the artifact live and the pen dumb.",
-      createdAt: "2026-11-28T16:20:00Z",
-      quote: { author: { name: "Margin Notes", handle: "marginnotes" }, text: "Annotation is a conversation with the thing itself, not a ticket about it." },
-      mediaUrls: [],
-    },
-  },
 ];
 
 const ink: InkShape[] = [
@@ -106,7 +90,6 @@ export const FALLBACK_BOARD: Board = {
   edges: [
     { id: "e-brief-hero", from: "brief", to: "hero" },
     { id: "e-hero-mobile", from: "hero", to: "hero-mobile" },
-    { id: "e-x-hero", from: "x-1874402211", to: "hero" },
   ],
   marks: [
     { id: "m1", label: "#m1", cardId: "hero", status: "open", note: { text: "headline is shouting — keep it 400 and tighten the measure", dx: -96, dy: -120 } },

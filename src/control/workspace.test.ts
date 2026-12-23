@@ -12,7 +12,6 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
   pid,
@@ -34,7 +33,6 @@ const harness = (store: FakeWorkspaceStore = makeFakeWorkspaceStore(), override:
     makeFakeBoardStore().layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
-    makeFakeHydrator([]).layer,
     makeFakeAuthStore().layer,
     Layer.succeed(WorkspaceStore, { ...store.shape, ...override }),
   );
@@ -411,7 +409,6 @@ describe("control/workspace", () => {
         mainGit.layer,
         makeFakeCapture().layer,
         makeFakeEventBus().layer,
-        makeFakeHydrator([]).layer,
         makeFakeAuthStore().layer,
         Layer.succeed(WorkspaceStore, store.shape),
       );
@@ -444,7 +441,6 @@ describe("control/workspace", () => {
       mainGit.layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       Layer.succeed(WorkspaceStore, store.shape),
     );
@@ -479,7 +475,6 @@ describe("control/workspace", () => {
       makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
@@ -512,7 +507,6 @@ describe("control/workspace assets", () => {
       makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
@@ -538,7 +532,6 @@ describe("control/workspace assets", () => {
       makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
@@ -569,7 +562,6 @@ describe("control/workspace assets", () => {
       makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
@@ -626,7 +618,6 @@ describe("control/workspace assets", () => {
       Layer.succeed(BoardStore, countedMain),
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       Layer.succeed(WorkspaceStore, probedWorkspace),
     );

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { makeXPostSnapshot } from "../../test/fakes.ts";
 import { HTML_SUMMARY_CHARS, cardMarkdown, type MarkdownCard } from "./markdown-export.ts";
 
 const LIVE = { liveUrl: "http://127.0.0.1:4243/s/hero" };
@@ -68,44 +67,7 @@ describe("domain/markdown-export cardMarkdown", () => {
     expect(cardMarkdown(card("image", image({})), LIVE)).toContain("![Hero](/a/shot.png)");
   });
 
-  it("falls back to fenced JSON when image or x-post content does not decode", () => {
+  it("falls back to fenced JSON when image content does not decode", () => {
     expect(cardMarkdown(card("image", '{"alt":"no url"}'), LIVE)).toBe('## Hero\n\n```json\n{"alt":"no url"}\n```\n');
-    expect(cardMarkdown(card("x-post", "not json"), LIVE)).toBe("## Hero\n\n```json\nnot json\n```\n");
-  });
-
-  it("flattens an x-post into byline, text, quote, article, thread, and media", () => {
-    const post = makeXPostSnapshot("111", {
-      text: "Shipping today",
-      quoteText: "line one\nline two",
-      articleMarkdown: "# Article\n\nBody",
-      thread: [
-        { id: makeXPostSnapshot("112").id, authorHandle: "bob", text: "First reply" },
-        { id: makeXPostSnapshot("113").id, authorHandle: null, text: "Second reply" },
-      ],
-      mediaUrls: ["https://pbs.twimg.com/a.jpg", "https://pbs.twimg.com/b.jpg"],
-    });
-    expect(cardMarkdown(card("x-post", JSON.stringify(post), "@alice · 111"), LIVE)).toBe(
-      [
-        "## @alice · 111",
-        "**Alice** (@alice) · [View on X](https://x.com/alice/status/111)",
-        "Shipping today",
-        "> line one\n> line two",
-        "# Article\n\nBody",
-        "**@bob**: First reply",
-        "**@unknown**: Second reply",
-        "![media](https://pbs.twimg.com/a.jpg)",
-        "![media](https://pbs.twimg.com/b.jpg)",
-        "",
-      ]
-        .join("\n\n")
-        .replace(/\n\n$/, "\n"),
-    );
-  });
-
-  it("omits the absent parts of a bare x-post and names an unknown author", () => {
-    const post = makeXPostSnapshot("111", { authorHandle: null, authorName: null, text: null });
-    expect(cardMarkdown(card("x-post", JSON.stringify(post), "post"), LIVE)).toBe(
-      "## post\n\n**Unknown** (@unknown) · [View on X](https://x.com/alice/status/111)\n",
-    );
   });
 });

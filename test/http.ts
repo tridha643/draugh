@@ -11,7 +11,6 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
 } from "./fakes.ts";
@@ -28,7 +27,6 @@ export const startDraugh = async (opts: DraughOptions = {}) => {
     makeFakeBoardStore({ cards: opts.cards ?? [], marks: opts.marks ?? [] }).layer,
     makeFakeCapture().layer,
     bus.layer,
-    makeFakeHydrator([]).layer,
     makeFakeAuthStore(new Map([["127.0.0.1", iid("tri@mac")]])).layer,
     workspaceStore.layer,
   );

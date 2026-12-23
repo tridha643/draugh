@@ -26,7 +26,6 @@ const RawEnvSchema = Schema.Struct({
   DESK_BOARD_DIR: Schema.optional(Schema.String),
   DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
-  DESK_X_PROFILE_DIR: Schema.optional(Schema.String),
   DESK_WEBHOOK_ALLOWED_HOSTS: Schema.optional(Schema.String),
   DESK_PUBLIC_READ: Schema.optional(Schema.Literals(["off", "board", "full"])),
   DESK_BASE_PATH: Schema.optional(Schema.String),
@@ -38,8 +37,6 @@ const RawEnvSchema = Schema.Struct({
 });
 
 export type PublicReadMode = "off" | "board" | "full";
-
-export const DEFAULT_X_PROFILE_DIR = "/Users/composio/x-bookmarks/data/browser-profile";
 
 const Identities = Schema.fromJsonString(
   Schema.Array(
@@ -121,7 +118,6 @@ export interface DeskEnv {
   readonly boardDir: string;
   readonly tailnetOnly: boolean;
   readonly webDistDir: string;
-  readonly xProfileDir: string | null;
   readonly webhookAllowedHosts: ReadonlySet<string>;
   readonly publicRead: PublicReadMode;
   readonly basePath: string;
@@ -159,11 +155,6 @@ export const normalizeBasePath = (raw: string | undefined): string => {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 };
 
-const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (path: string) => boolean) => {
-  if (raw === undefined) return exists(DEFAULT_X_PROFILE_DIR) ? DEFAULT_X_PROFILE_DIR : null;
-  return raw.trim() === "" ? null : resolve(projectRoot, raw);
-};
-
 const boolFlag = (raw: string | undefined, fallback: boolean): boolean =>
   raw === undefined ? fallback : raw === "true" || raw === "1";
 
@@ -183,11 +174,7 @@ const proxySettings = (parsed: typeof RawEnvSchema.Type) => {
   };
 };
 
-export const decodeDeskEnv = (
-  raw: Record<string, string | undefined>,
-  projectRoot: string,
-  exists: (path: string) => boolean = () => false,
-): DeskEnv => {
+export const decodeDeskEnv = (raw: Record<string, string | undefined>, projectRoot: string): DeskEnv => {
   const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
   return {
     ...proxySettings(parsed),
@@ -198,7 +185,6 @@ export const decodeDeskEnv = (
     boardDir: resolve(projectRoot, parsed.DESK_BOARD_DIR ?? ".board"),
     tailnetOnly: boolFlag(parsed.DESK_TAILNET_ONLY, true),
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
-    xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
     webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),

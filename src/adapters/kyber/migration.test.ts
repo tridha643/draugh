@@ -118,6 +118,37 @@ it("imports a Git board once, keeps historical links, replays old requests and c
     expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8")).seq).toBe(3);
   }));
 
+it("imports saved posts as JSON without changing their bodies or breaking other cards", () =>
+  withTempBoard(async (dir) => {
+    const { git, last } = legacy(dir);
+    const content = '{"text":"saved"}';
+    const post = { ...last.card, id: "saved", kind: "x-post", baseVersion: baseVersionOf(content) };
+    writeFileSync(join(dir, "board.json"), JSON.stringify({ ...last.board, cards: [last.card, post] }));
+    writeFileSync(join(dir, "cards/saved.x.json"), content);
+    git("add", "board.json", "cards");
+    git("commit", "-qm", "saved", `--author=${agent} <${agent}>`);
+    const store = await open(dir);
+    expect((await run(store.snapshot())).cards).toMatchObject([
+      { id: "welcome", kind: "html" },
+      { id: "saved", kind: "json", content },
+    ]);
+    expect(await run(store.contentAt(cid("saved"), git("rev-parse", "HEAD")))).toBe(content);
+  }));
+
+it("keeps saved JSON bodies and their revision history readable after retiring a card kind", () =>
+  withTempBoard(async (dir) => {
+    const key = boardKey(dir);
+    const content = '{"text":"saved"}';
+    const { id } = await run((await open(dir)).commitCard(input({ kind: "json", content })));
+    await sql`update draugh_cards set data=jsonb_set(data::jsonb, '{kind}', '"x-post"')::text where board=${key}`;
+    await sql`update draugh_history set kind='x-post', state=jsonb_set(state::jsonb, '{cards,0,kind}', '"x-post"')::text where board=${key}`;
+    const store = await open(dir);
+    expect(await run(store.getCard(id))).toMatchObject({ kind: "json", content });
+    const history = await run(store.history(id, 10));
+    expect(history).toHaveLength(1);
+    expect(await run(store.contentAt(id, history![0]!.sha))).toBe(content);
+  }));
+
 it("accepts just one competing rename of an imported card and replays its version", () =>
   withTempBoard(async (dir) => {
     const { last } = legacy(dir);

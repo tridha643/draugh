@@ -1,4 +1,4 @@
-// why: the store picks the spot in the transaction that saves the card, so a create is one step. Not checked: drawings, frames and X ingest.
+// why: the store picks the spot in the transaction that saves the card, so a create is one step. Not checked: drawings and frames.
 import { autoCardOrigin } from "../src/domain/placement.ts";
 
 type Agent = "claude" | "codex";

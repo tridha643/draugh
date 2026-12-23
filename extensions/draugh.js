@@ -204,7 +204,7 @@ const TOOLS = [
       id: string("Card id: a short lowercase slug such as retry-plan."),
       kind: {
         type: "string",
-        enum: ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json", "trace"],
+        enum: ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"],
         description: "Card kind; one primary artifact per card.",
       },
       content: string(
@@ -540,24 +540,6 @@ const TOOLS = [
       path: `/v1/boards/${encodeURIComponent(board)}`,
       method: "PATCH",
       json: { settled },
-    }),
-  },
-  {
-    name: "ingest_x_posts",
-    label: "Draugh Ingest X",
-    description:
-      "Fetch X posts, X Articles, or threads by URL or id and place each on the board as an x-post card. Needs a token with the ingest scope.",
-    promptSnippet: "Place X posts on a Draugh board as cards.",
-    properties: {
-      refs: list("1-20 x.com status URLs or numeric tweet ids.", { type: "string" }),
-      includeThreads: boolean("Also fetch the author's self-reply thread for each post."),
-      idempotencyKey,
-    },
-    required: ["refs"],
-    request: ({ idempotencyKey: key, ...rest }) => ({
-      path: "/v1/ingest/x",
-      method: "POST",
-      json: { ...rest, idempotencyKey: key ?? randomUUID() },
     }),
   },
 ];

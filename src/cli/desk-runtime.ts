@@ -4,7 +4,6 @@ import { AuthStoreLayer } from "../adapters/auth/store.ts";
 import { AssetStoreLayer } from "../adapters/fs/assets.ts";
 import { CaptureServiceLayer } from "../adapters/chromium/capture.ts";
 import { EventBusLayer } from "../adapters/events/bus.ts";
-import { XHydratorLayer } from "../adapters/fxtwitter/client.ts";
 import { connectDatabase, connectWatchDatabase } from "../adapters/kyber/database.ts";
 import { eventLog } from "../adapters/kyber/events.ts";
 import { BoardStoreLayer } from "../adapters/kyber/store.ts";
@@ -32,7 +31,6 @@ const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeo
       persistPath: join(env.boardDir, "auth.json"),
       approveBaseUrl: (env.approvalOrigin ?? originOf(env.host, env.port)) + env.basePath,
     }),
-    XHydratorLayer({ fetchImpl }),
     EventBusLayer({
       eventLog: eventLog(sql, env.boardDir, watchSql),
       boardDir: env.boardDir,
@@ -42,7 +40,6 @@ const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeo
     }),
     CaptureServiceLayer({
       allowedOrigins: new Set([originOf(env.host, env.port), originOf(env.host, env.sandboxPort)]),
-      xProfileDir: env.xProfileDir,
       assetsDir,
     }),
     WorkspaceStoreLayer({

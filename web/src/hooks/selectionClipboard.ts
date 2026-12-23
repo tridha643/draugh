@@ -33,7 +33,7 @@ export function captureSelection(
   const frame = frames.find((f) => f.id === selectedFrame);
   const contents = frame && itemsInFrame(board, frame, frameIds);
   const cardIds = contents ? new Set(contents.cards) : selection;
-  const cards = board.cards.filter((card) => cardIds.has(card.id) && !card.x?.pending);
+  const cards = board.cards.filter((card) => cardIds.has(card.id));
   const ids = contents ? new Set(contents.ink) : editableInk(board, inkSelection);
   const ink = visibleInk(board).filter((s) => ids.has(s.id));
   const bounds = frame ?? selectionBounds(cards, ink);

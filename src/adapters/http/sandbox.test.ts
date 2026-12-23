@@ -290,7 +290,7 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
   });
 
   it("renders other non-HTML kinds as escaped text", async () => {
-    const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "x-post"), "light", MAIN);
+    const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "image"), "light", MAIN);
     expect(doc).toContain(
       '<pre class="desk-text">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;</pre>',
     );

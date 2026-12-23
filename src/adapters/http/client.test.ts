@@ -13,7 +13,6 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   makeMark,
   mid,
@@ -46,7 +45,6 @@ const serve = async () => {
     makeFakeBoardStore({ cards: [makeCard("hero", { content: "x".repeat(9000) })], marks: [makeMark("m1")] }).layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
-    makeFakeHydrator([]).layer,
     makeFakeAuthStore(new Map([["127.0.0.1", iid("tri@mac")]])).layer,
     makeFakeWorkspaceStore().layer,
   );

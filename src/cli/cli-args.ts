@@ -13,7 +13,6 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "open",
   "raw",
   "tern",
-  "threads",
   "hook",
   "user",
   "shared",

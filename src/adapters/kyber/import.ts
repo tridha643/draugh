@@ -8,21 +8,14 @@ import { existsSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
+import { Schema } from "effect";
 import type { Sql } from "postgres";
 import { baseVersionOf, parseInstanceId } from "../../domain/board-ids.ts";
 import { cardExtensionForKind } from "../../domain/card-meta.ts";
 import type { Palette } from "../../domain/board.ts";
 import { parseTraceContent } from "../../domain/trace.ts";
 import { parseBacklog } from "../events/event-log-file.ts";
-import {
-  decodeBoardFile,
-  decodeRetries,
-  EMPTY_BOARD,
-  KEYFRAME_INTERVAL,
-  saveBody,
-  type BoardFile,
-  type StoredCard,
-} from "./records.ts";
+import { BoardFile, decodeRetries, EMPTY_BOARD, KEYFRAME_INTERVAL, saveBody, type StoredCard } from "./records.ts";
 import { saveRevision, writeBoardRecords } from "./tables.ts";
 import { writeIdempotencyEntries } from "./idempotency-rows.ts";
 
@@ -68,8 +61,15 @@ const readGitBlobsBatch = async (boardDir: string, specs: ReadonlyArray<string>)
   return parsed;
 };
 
-const cardPath = (card: Pick<StoredCard, "id" | "kind">): string =>
-  `cards/${card.id}.${cardExtensionForKind(card.kind)}`;
+const decodeSource = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.toEncoded(BoardFile)));
+const importBoard = (source: string) => {
+  const raw = decodeSource(source);
+  const board = Schema.decodeSync(BoardFile)(raw);
+  const oldPosts = new Set(raw.cards.filter((c) => c.kind === "x-post").map((c) => c.id));
+  const cardPath = (card: StoredCard) =>
+    `cards/${card.id}.${oldPosts.has(card.id) ? "x.json" : cardExtensionForKind(card.kind)}`;
+  return { board, cardPath };
+};
 
 export const readContainedText = async (boardDir: string, path: string): Promise<string> => {
   if ((await lstat(path)).isSymbolicLink()) throw new Error("Invalid board symlink");
@@ -115,7 +115,7 @@ const importHistory = async (tx: Sql, key: string, dir: string) => {
   const seen = new Set<string>();
   for (const line of log.trimEnd().split("\n").filter(Boolean)) {
     const { sha, name, at, message, id, rev } = parseEntry(line);
-    const board = decodeBoardFile(await git("show", `${sha}:board.json`));
+    const { board, cardPath } = importBoard(await git("show", `${sha}:board.json`));
     const missing = board.cards.filter((c) => !seen.has(c.baseVersion));
     if (missing.length) {
       await importBodies(
@@ -145,7 +145,7 @@ export const initializeBoard = async (sql: Sql, key: string, dir: string, palett
     const read = async (name: string, fallback: string) =>
       existsSync(join(dir, name)) ? readContainedText(dir, join(dir, name)) : fallback;
     const head = existsSync(join(dir, ".git")) ? await importHistory(tx, key, dir) : null;
-    const board: BoardFile = decodeBoardFile(
+    const { board, cardPath } = importBoard(
       head
         ? await readContainedText(dir, join(dir, "board.json"))
         : await read("board.json", JSON.stringify({ ...EMPTY_BOARD, palette })),

@@ -7,37 +7,6 @@ export interface Frame extends Bounds {
   readonly heightMode?: HeightMode;
 }
 
-export interface XAuthor {
-  readonly name: string;
-  readonly handle: string;
-  readonly avatarUrl?: string;
-}
-
-export interface XSnapshot {
-  readonly url: string;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface XMedia {
-  readonly type: "photo" | "video";
-  readonly url: string;
-  readonly poster?: string;
-}
-
-export interface XPost {
-  readonly url: string;
-  readonly author: XAuthor;
-  readonly text: string;
-  readonly createdAt?: string;
-  readonly quote?: { readonly author: XAuthor; readonly text: string };
-  readonly article?: { readonly title: string; readonly excerpt: string; readonly markdown?: string };
-  readonly mediaUrls: readonly string[];
-  readonly media?: readonly XMedia[];
-  readonly snapshot?: XSnapshot;
-  readonly pending?: boolean;
-}
-
 export interface ImageContent {
   readonly url: string;
   readonly alt: string;
@@ -48,7 +17,6 @@ export interface ImageContent {
 
 export interface Card {
   readonly id: string;
-  readonly transient?: true;
   readonly kind: CardKind;
   readonly title: string;
   readonly rev: number;
@@ -56,7 +24,6 @@ export interface Card {
   readonly order: number;
   readonly url?: string;
   readonly pngUrl?: string;
-  readonly x?: XPost;
   readonly image?: ImageContent;
   readonly srcdoc?: string;
   readonly component?: string;

@@ -16,7 +16,7 @@ export function useBoardEdits(session: BoardSession) {
 
   const syncFrames = useCallback((prev: Board, next: Board) => {
     for (const { card, zIndex, geomChanged } of changedFrames(prev, next)) {
-      if (!card.transient) void client.patchFrame(card, zIndex, geomChanged);
+      void client.patchFrame(card, zIndex, geomChanged);
     }
     if (prev.ink !== next.ink || prev.frames !== next.frames) scheduleCanvas(next);
     syncChangedNotes(prev, next);

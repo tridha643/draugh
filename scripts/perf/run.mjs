@@ -93,7 +93,6 @@ const serverEnv = (dbUrl, boardDir) => ({
   DESK_PUBLIC_READ: "off",
   DESK_TAILSCALE_SERVE: "1",
   DESK_TAILSCALE_LOGINS: "owner@example.com",
-  DESK_X_PROFILE_DIR: "",
 });
 
 const startServer = async ({ dbUrl, boardDir }) => {

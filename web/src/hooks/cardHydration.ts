@@ -11,7 +11,7 @@ const HYDRATE_WARM_MAX = 60;
 const MAX_IDLE_LIVE_PAGES = 4;
 const HYDRATE_OVERSCAN_RATIO = 0.3;
 
-const hydratesOnSight = (card: Card): boolean => !["x-post", "image", "trace"].includes(card.kind);
+const hydratesOnSight = (card: Card): boolean => !["image", "trace"].includes(card.kind);
 
 // why: Safari runs out of memory, and other browsers redo every live page's layers on each frame of an animation.
 export const showsPictures = (cards: readonly Card[]): boolean => isSafari() || cards.filter(hydratesOnSight).length > LIVE_BOARD_MAX;

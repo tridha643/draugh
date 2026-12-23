@@ -74,7 +74,6 @@ const CARD_EXTENSIONS = {
   md: "md",
   diff: "diff",
   shader: "glsl",
-  "x-post": "x.json",
   image: "image.json",
   code: "code.txt",
   terminal: "term.txt",

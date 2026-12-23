@@ -144,7 +144,6 @@
             "md",
             "diff",
             "shader",
-            "x-post",
             "image",
             "code",
             "terminal",
@@ -176,7 +175,7 @@
               "additionalProperties": false
             }
           ],
-          "description": "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?})."
+          "description": "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for image ({url, alt, caption?}) and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?})."
         },
         "baseVersion": {
           "anyOf": [
@@ -619,84 +618,6 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
-    }
-  },
-  {
-    "name": "ingest_x_posts",
-    "title": "Ingest X posts",
-    "description": "Fetch X posts, X Articles, or threads by URL or id and place each on the board as an x-post card. Returns the created card write views, any skipped refs, and userFeedback[].",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "boardId": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
-          "examples": [
-            "main"
-          ]
-        },
-        "refs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minItems": 1
-                },
-                {
-                  "maxItems": 20
-                }
-              ],
-              "description": "1-20 x.com / twitter.com status URLs or numeric tweet ids.",
-              "examples": [
-                [
-                  "https://x.com/alice/status/1880000000000000000"
-                ]
-              ]
-            }
-          ]
-        },
-        "includeThreads": {
-          "type": "boolean",
-          "description": "Also fetch the author's self-reply thread for each post.",
-          "default": false
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
-              "examples": [
-                "write-hero-2026-01-15T10:00"
-              ]
-            }
-          ]
-        }
-      },
-      "required": [
-        "refs",
-        "idempotencyKey"
-      ],
-      "additionalProperties": false
-    },
-    "annotations": {
-      "title": "Ingest X posts",
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": true
     }
   },
   {

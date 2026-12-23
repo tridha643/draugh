@@ -76,7 +76,7 @@ function handleSelectCard(
   // why: a touch double tap opens the card on release instead, so a quick second press can still drag it.
   if (event.pointerType !== "touch" && ctx.isDoubleTap(cardId)) {
     const kind = ctx.board.cards.find((card) => card.id === cardId)?.kind;
-    if (kind !== "x-post" && kind !== "image" && kind !== "trace") sel.setEngaged(cardId);
+    if (kind !== "image" && kind !== "trace") sel.setEngaged(cardId);
     return;
   }
   if (sel.selectedEdge !== null) sel.setSelectedEdge(null);

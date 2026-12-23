@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { pastedDocKind, pastedMermaid } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
 import { isTldrCopy } from "../engine/tldrCopyCheck";
-import { parseXUrl } from "../engine/xUrl";
 import { isEditableTarget } from "./editableTarget";
 import { imageFiles, videoFiles } from "./mediaFiles";
 import { findSelection } from "./selectionClipboard";
@@ -19,7 +18,6 @@ const tldrPasteError = (error: unknown): string =>
   error instanceof Error && !(error instanceof SyntaxError) ? error.message : "Invalid tldraw selection";
 
 interface ClipboardPastes extends MediaCards, TextCards, DiagramCards {
-  readonly ingestXUrl: (url: string) => void;
   readonly pasteSelection: ReturnType<typeof useSelectionClipboard>;
 }
 
@@ -28,7 +26,6 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
   const { viewCenter } = cameraController;
   const { restoreSelectionSnapshot, setEngaged } = selectionState;
   const {
-    ingestXUrl,
     insertImage,
     insertVideo,
     pasteSelection,
@@ -58,8 +55,6 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
           return graph ? placeDiagram(graph) : placeMermaidCard(source);
         }).catch(() => showToast("Couldn’t paste the diagram"));
       }
-      const xUrl = parseXUrl(text);
-      if (xUrl) return () => ingestXUrl(xUrl);
       if (looksLikeHtmlSnippet(text)) {
         const html = text.trim();
         return () => void placeTextCard({ id: snippetId(), kind: "html", title: snippetTitle(html), content: html });
@@ -99,5 +94,5 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
       active = false;
       window.removeEventListener("paste", onPaste);
     };
-  }, [ingestXUrl, insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, restoreSelectionSnapshot, setEngaged, showToast, stateRef, viewCenter]);
+  }, [insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, restoreSelectionSnapshot, setEngaged, showToast, stateRef, viewCenter]);
 }

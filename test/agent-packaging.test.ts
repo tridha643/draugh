@@ -44,7 +44,6 @@ describe("agent packaging", () => {
       "focus_viewport",
       "create_board",
       "settle_board",
-      "ingest_x_posts",
     ]) {
       expect(mentioned, `${path} mentions ${tool}`).toContain(tool);
     }

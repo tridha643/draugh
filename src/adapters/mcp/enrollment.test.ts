@@ -95,7 +95,7 @@ describe("adapters/mcp/enrollment", () => {
       { name: "not valid" },
       { requestedScopes: ["write"] },
       { requestedScopes: ["read", "read"] },
-      { requestedScopes: ["read", "ingest"] },
+      { requestedScopes: ["read", "webhooks"] },
     ])
       expect(await callTool("request_access", { ...args, ...change }, host)).toEqual(invalid);
     expect(host.enrolled).toEqual([

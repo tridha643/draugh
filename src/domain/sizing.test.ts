@@ -93,7 +93,6 @@ describe("domain/sizing resolveFrame", () => {
       zIndex: 0,
       heightMode: "fixed",
     });
-    expect(resolveFrame("x-post", "{}", undefined)).toMatchObject({ w: 440, h: 300, heightMode: "fixed" });
     expect(resolveFrame("trace", "{}", undefined)).toMatchObject({ w: 520, h: 120, heightMode: "auto" });
     expect(resolveFrame("trace", "{}", { x: 0, y: 0, h: 400 })).toMatchObject({ h: 400, heightMode: "fixed" });
   });

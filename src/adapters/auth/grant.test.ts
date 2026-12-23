@@ -20,12 +20,12 @@ describe("adapters/auth/grant", () => {
   });
 
   it("lets a review narrow a request but never widen it", () => {
-    const grant = (scopes: ReadonlyArray<"read" | "write" | "edit" | "ingest">) =>
-      reviewedGrant(bot, ["read", "write", "ingest"], scopes, owner);
+    const grant = (scopes: ReadonlyArray<"read" | "write" | "edit" | "webhooks">) =>
+      reviewedGrant(bot, ["read", "write", "webhooks"], scopes, owner);
     expect(grant(["read"])).toStrictEqual({ instance: bot, scopes: ["read"], approvedBy: owner });
     expect(grant(["read", "write"])?.scopes).toEqual(["read", "write"]);
     expect(reviewedGrant(bot, ["read", "edit"], ["read", "edit"], owner)?.scopes).toEqual(["read", "edit"]);
-    for (const scopes of [[], ["write"], ["read", "edit"], ["read", "ingest"]] as const)
+    for (const scopes of [[], ["write"], ["read", "edit"], ["read", "webhooks"]] as const)
       expect(grant(scopes)).toBeNull();
     expect(reviewedGrant(bot, ["read"], "read" as never, owner)).toBeNull();
   });

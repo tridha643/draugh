@@ -9,7 +9,6 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeHydrator,
   mid,
 } from "../../../test/fakes.ts";
 import { errorOf, input, markDraft, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
@@ -425,7 +424,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
           Layer.succeed(BoardStore, mainStore),
           makeFakeCapture().layer,
           makeFakeEventBus().layer,
-          makeFakeHydrator([]).layer,
           makeFakeAuthStore().layer,
           Layer.succeed(WorkspaceStore, wsStore),
           assets.layer,

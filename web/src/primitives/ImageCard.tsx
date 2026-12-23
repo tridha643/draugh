@@ -73,7 +73,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
       </div>
       <div className="card-body card-body--image">
         <div className="image-card__frame">
-          {!image && <span className="x-pending">Loading image…</span>}
+          {!image && <span className="image-pending">Loading image…</span>}
           {image && broken && <span className="image-card__missing">Image unavailable — the asset may have been removed.</span>}
           {image && !broken && isOpenableImage(image.url) && (
             <img className="image-card__img" src={image.url} alt={image.alt || image.caption || card.title} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(image.url)} />

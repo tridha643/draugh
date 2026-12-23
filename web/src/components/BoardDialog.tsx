@@ -19,7 +19,7 @@ export function BoardDialog({
     if (dialog !== "moodboard" && dialog !== "ask") return [];
     const frame = board.frames.find((f) => f.id === sel.selectedFrame);
     const ids = frame ? new Set(itemsInFrame(board, frame).cards) : sel.selection;
-    return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
+    return board.cards.filter((card) => ids.has(card.id));
   }, [board, dialog, sel.selectedFrame, sel.selection]);
   if (!dialog || readonlyBoard) return null;
   return (

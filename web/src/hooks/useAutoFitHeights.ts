@@ -19,7 +19,7 @@ export function useAutoFitHeights(session: BoardSession, shown: Board) {
     autoFitOwedRef.current.delete(id);
     if (h === undefined || !client.online) return;
     const card = historyRef.current.present.cards.find((c) => c.id === id);
-    if (card && !card.transient && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
+    if (card && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
   }, [client]);
 
   const applyAutoFitHeight = useCallback((id: string, measuredH: number) => {

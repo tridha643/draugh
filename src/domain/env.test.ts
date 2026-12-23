@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_X_PROFILE_DIR, decodeDeskEnv, isTailnetOrLoopbackIp, normalizeBasePath } from "./env.ts";
+import { decodeDeskEnv, isTailnetOrLoopbackIp, normalizeBasePath } from "./env.ts";
 
 const login = (tailscale: string) => JSON.stringify([{ instance: "tri@desk", tailscale, exeDev: "tri@example.org" }]);
 
@@ -12,7 +12,6 @@ describe("domain/env", () => {
       boardDir: "/srv/desk/.board",
       tailnetOnly: true,
       webDistDir: "/srv/desk/web/dist",
-      xProfileDir: null,
       webhookAllowedHosts: new Set(),
       publicRead: "off",
       basePath: "",
@@ -60,14 +59,6 @@ describe("domain/env", () => {
       listen: "/run/mcp.sock",
       url: "https://m.test/mcp",
     });
-  });
-
-  it("uses the x-bookmarks profile only when it exists, an explicit dir, or none when DESK_X_PROFILE_DIR is empty", () => {
-    const has = (path: string) => path === DEFAULT_X_PROFILE_DIR;
-    expect(decodeDeskEnv({}, "/srv/desk", has).xProfileDir).toBe(DEFAULT_X_PROFILE_DIR);
-    expect(decodeDeskEnv({}, "/srv/desk", () => false).xProfileDir).toBeNull();
-    expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: "data/x" }, "/srv/desk", has).xProfileDir).toBe("/srv/desk/data/x");
-    expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: " " }, "/srv/desk", has).xProfileDir).toBeNull();
   });
 
   it("only accepts explicit Serve flags", () => {
@@ -143,7 +134,6 @@ describe("domain/env", () => {
         DESK_BOARD_DIR: "data/board",
         DESK_TAILNET_ONLY: "0",
         DESK_WEB_DIST_DIR: "/opt/web",
-        DESK_X_PROFILE_DIR: "/opt/x",
         DESK_WEBHOOK_ALLOWED_HOSTS: " Hooks.Grok.example , ,api.cursor.example",
         DESK_PUBLIC_READ: "board",
         DESK_BASE_PATH: "draugh/",
@@ -162,7 +152,6 @@ describe("domain/env", () => {
       boardDir: "/srv/desk/data/board",
       tailnetOnly: false,
       webDistDir: "/opt/web",
-      xProfileDir: "/opt/x",
       webhookAllowedHosts: new Set(["hooks.grok.example", "api.cursor.example"]),
       publicRead: "board",
       basePath: "/draugh",

@@ -11,7 +11,6 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   makeMark,
   mid,
@@ -64,7 +63,6 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
     makeFakeBoardStore({ cards: [hero], marks }).layer,
     makeFakeCapture().layer,
     Layer.succeed(EventBus, bus),
-    makeFakeHydrator([]).layer,
     makeFakeAuthStore().layer,
     workspaceStore.layer,
   );

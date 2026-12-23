@@ -15,9 +15,7 @@ import { normalizeBoard } from "./boardDecode";
 import { toInkShape, toPrimitive } from "./inkDecode";
 import { toCard, toImage } from "./cardDecode";
 import { toMark } from "./markDecode";
-import { toXPost } from "./xPostDecode";
 import { stackRanks } from "../cardMoves";
-import { parseXUrl, xUrlHandle } from "../xUrl";
 
 const wire = {
   seq: 4,
@@ -31,24 +29,7 @@ const wire = {
 };
 
 describe("board reads, events and merges", () => {
-  it("reads typed X media (https only) and picked elements from marks", () => {
-    const post = toXPost({
-      url: "https://x.com/a/status/1",
-      text: "t",
-      media: [
-        { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
-        { type: "video", url: "https://video.twimg.com/w.mp4", poster: "data:image/png;base64,x" },
-        { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
-        { type: "photo", url: "javascript:alert(1)" },
-        { type: "gif", url: "https://video.twimg.com/g.mp4" },
-      ],
-    });
-    expect(post?.media).toEqual([
-      { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
-      { type: "video", url: "https://video.twimg.com/w.mp4" },
-      { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
-    ]);
-    expect(toXPost({ url: "u", text: "t" })).not.toHaveProperty("media");
+  it("reads picked elements from marks", () => {
     const element = { selector: "main > p", tag: "p", textSnippet: "x", outerHtmlSnippet: "<p>x</p>" };
     expect(toMark({ id: "m1", text: "", target: { cardId: "hero", x: 0, y: 0, w: 1, h: 1, element } })?.element).toEqual(element);
     expect(toMark({ id: "m1", text: "", target: { cardId: "hero", element: { selector: "" } } })).not.toHaveProperty("element");
@@ -204,12 +185,6 @@ describe("board reads, events and merges", () => {
     expect(taken.frames).toEqual(server.frames);
   });
 
-  it("takes the server Card when only its transient status differs", () => {
-    const server = normalizeBoard({ cards: [{ id: "x-pending-plan", kind: "x-post" }] }).board;
-    const local = { ...server, cards: [{ ...server.cards[0]!, transient: true as const }] };
-    expect(mergeServerBoard(local, server, new Set()).cards).toEqual(server.cards);
-  });
-
   it("drops removed cards, keeps surviving iframes in place and appends new cards in server order", () => {
     const local = normalizeBoard({ cards: [{ id: "a" }, { id: "gone" }, { id: "b" }] }).board;
     const server = normalizeBoard({ cards: [{ id: "new2" }, { id: "b" }, { id: "new1" }, { id: "a" }] }).board;
@@ -338,15 +313,6 @@ describe("board reads, events and merges", () => {
     expect(parseStreamMessage("message", "nope", "")).toBeNull();
   });
 
-  it("recognizes pasted X links", () => {
-    expect(xUrlHandle("https://x.com/i/web/status/12345")).toBe("x");
-    expect(xUrlHandle("https://x.com/jack/article/12345")).toBe("jack");
-    expect(parseXUrl("https://twitter.com/jack/status/20")).toBeNull();
-    expect(parseXUrl(" https://twitter.com/someone/status/1874402211?s=20 ")).toBe("https://x.com/someone/status/1874402211");
-    expect(parseXUrl("https://x.com/i/article/1874402211")).toBe("https://x.com/i/article/1874402211");
-    expect(parseXUrl("https://example.com/status/123456")).toBeNull();
-  });
-
   it("orders newest-first history oldest → newest so the last revision is the latest", () => {
     const revs = [
       { label: "v3", sha: "c" },
@@ -364,29 +330,6 @@ describe("board reads, events and merges", () => {
     expect(next.edges).toEqual([]);
     expect(removeCards(next, new Set(["ghost"]))).toBe(next);
   });
-
-  it("reads X media, the full article body, and only same-origin /a/ snapshots", () => {
-    const post = toXPost({
-      url: "https://x.com/a/status/1",
-      authorHandle: "a",
-      text: "hi",
-      articleTitle: "Essay",
-      articleMarkdown: "# Essay\n\nBody",
-      mediaUrls: ["https://pbs.twimg.com/1.jpg", "javascript:alert(1)", 4],
-      snapshotUrl: "/a/x-1.png",
-      snapshotWidth: 598,
-      snapshotHeight: 860,
-    });
-    expect(post).toMatchObject({
-      article: { title: "Essay", markdown: "# Essay\n\nBody" },
-      mediaUrls: ["https://pbs.twimg.com/1.jpg"],
-      snapshot: { url: "/a/x-1.png", width: 598, height: 860 },
-    });
-    expect(toXPost({ snapshotUrl: "https://evil.example/x.png", snapshotWidth: 1, snapshotHeight: 1 })?.snapshot).toBeUndefined();
-    const article = toXPost({ text: "https://x.com/i/article/123", articleTitle: "T", articleMarkdown: "Intro **bold**\n\n# Head\n\n- [link](https://a.b) item" });
-    expect(article?.text).toBe("");
-    expect(article?.article?.excerpt).toBe("Intro bold Head link item");
-  });
 });
 
 describe("image content and new card kinds over the wire", () => {
@@ -401,8 +344,6 @@ describe("image content and new card kinds over the wire", () => {
     expect(toImage({ url: "file:///etc/passwd" })).toBeUndefined();
     expect(toImage({ url: "//evil.example/x.png" })).toBeUndefined();
     expect(toImage({ url: "https://cdn.example/pic.png" })).toEqual({ url: "https://cdn.example/pic.png", alt: "" });
-    expect(toXPost({ author: { handle: "a", avatarUrl: "javascript:alert(1)" } })?.author.avatarUrl).toBeUndefined();
-    expect(toXPost({ author: { handle: "a", avatarUrl: "https://pbs.twimg.com/a.jpg" } })?.author.avatarUrl).toBe("https://pbs.twimg.com/a.jpg");
   });
 
   it("preserves signed ?rt= render tokens in sandboxUrl across remote-origin rewrites", () => {

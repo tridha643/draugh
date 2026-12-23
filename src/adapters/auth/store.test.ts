@@ -128,6 +128,20 @@ describe("adapters/auth/store", () => {
     }
   });
 
+  it("drops the retired scope from stored grants and requests without discarding active permissions", async () => {
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ persistPath });
+    const { token } = await run(store.issue({ instance: iid("codex@mac") }, human));
+    await run(store.enroll(request));
+    const saved = readFileSync(persistPath, "utf8");
+    writeFileSync(persistPath, saved.replaceAll('"read"', '"read", "ingest"'));
+    const restored = makeAuthStore({ persistPath });
+    expect((await run(restored.verifyBearer(token)))?.scopes).toEqual(new Set(["read"]));
+    expect((await run(restored.pending()))[0]?.requestedScopes).toEqual(request.requestedScopes);
+    writeFileSync(persistPath, saved.replaceAll('"read"', '"read", "unknown"'));
+    expect(() => makeAuthStore({ persistPath })).toThrow();
+  });
+
   it("explains refused reviews and acts only on the code given", async () => {
     const { state, now } = clock();
     const store = makeAuthStore({ now });
@@ -353,14 +367,14 @@ describe("adapters/auth/store", () => {
     expect(local).toEqual({
       kind: "human",
       instance: "local@loopback",
-      scopes: new Set(["read", "write", "edit", "ingest", "webhooks"]),
+      scopes: new Set(["read", "write", "edit", "webhooks"]),
     });
     expect(await run(store.whois("::1"))).toEqual(local);
 
     expect(await run(store.whois("100.101.102.103"))).toEqual({
       kind: "human",
       instance: "tri.v@macbook-pro",
-      scopes: new Set(["read", "write", "edit", "ingest", "webhooks"]),
+      scopes: new Set(["read", "write", "edit", "webhooks"]),
     });
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(calls).toEqual([["tailscale", "whois", "--json", "100.101.102.103"]]);

@@ -3,16 +3,15 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { text } from "node:stream/consumers";
 import { Schema } from "effect";
-import { IngestXRequest, PutCardRequest } from "../domain/api.ts";
+import { PutCardRequest } from "../domain/api.ts";
 import { parseCardId, type CardId } from "../domain/board-ids.ts";
 import type { CardKind } from "../domain/card-meta.ts";
 import type { BoardClient, CliBoard } from "../ports/client.ts";
 import { NotFoundError } from "../ports/errors.ts";
 import { markLine } from "./mark-commands.ts";
-import { type BoardCtx, printJson, type CliIo, type RuntimeCtx, CLI_CALLER, type CliCommands } from "./cli-context.ts";
+import { type BoardCtx, printJson, type CliIo, type CliCommands } from "./cli-context.ts";
 import { usageError, optionalField } from "./cli-args.ts";
 import { withBoard } from "./board-target.ts";
-import { withRuntime } from "./desk-runtime.ts";
 
 const boardSummary = (view: typeof CliBoard.Type): ReadonlyArray<string> => [
   `head ${view.head ?? "(none)"} · seq ${view.seq} · palette ${view.palette}`,
@@ -77,19 +76,9 @@ const put = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   return printJson(io, await client.putCard(id, req));
 };
 
-const ingest = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
-  const req = Schema.decodeUnknownSync(IngestXRequest)({
-    refs: cli.pos,
-    includeThreads: cli.booleans.has("threads"),
-    idempotencyKey: cli.values.get("key") ?? randomUUID(),
-  });
-  return printJson(io, await handlers.ingestX(req, CLI_CALLER));
-};
-
 export const CARD_COMMANDS: CliCommands = [
   ["board", withBoard(board)],
   ["ls", withBoard(board)],
   ["read", withBoard(read)],
   ["put", withBoard(put)],
-  ["ingest", withRuntime(ingest)],
 ];

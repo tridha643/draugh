@@ -12,7 +12,6 @@ import {
 } from "../src/domain/api.ts";
 import { CardId, InstanceId, MarkId, baseVersionOf } from "../src/domain/board-ids.ts";
 import { SCOPES, type CardRecord, type Frame, type Palette, type Scope } from "../src/domain/board.ts";
-import { TweetId } from "../src/domain/tweet-ref.ts";
 import { resolveCardKits, resolveCardMeta, resolveCardTitle, resolveComponent } from "../src/domain/card-meta.ts";
 import { replaceIncomingEdges, toggledEdges, validateTreeEdgeAdditions, type Edge } from "../src/domain/card-edges.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../src/domain/canvas-shapes.ts";
@@ -54,7 +53,6 @@ import {
   type MutationEvent,
   type Submission,
 } from "../src/ports/board-store.ts";
-import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
   BoardId,
@@ -72,7 +70,6 @@ export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
 export const cid = (raw: string): CardId => Schema.decodeSync(CardId)(raw);
 export const mid = (raw: string): MarkId => Schema.decodeSync(MarkId)(raw);
 export const iid = (raw: string): InstanceId => Schema.decodeSync(InstanceId)(raw);
-export const tid = (raw: string): TweetId => Schema.decodeSync(TweetId)(raw);
 export const bid = (raw: string): BoardId => Schema.decodeSync(BoardId)(raw);
 export const pid = (raw: string): ProjectId => Schema.decodeSync(ProjectId)(raw);
 
@@ -637,16 +634,11 @@ interface FakeCapture {
   readonly layer: Layer.Layer<CaptureService>;
   readonly shape: CaptureServiceShape;
   readonly renders: string[];
-  readonly xShots: string[];
   status: CaptureStatus;
 }
 
-export const makeFakeCapture = (
-  initial: CaptureStatus = "ready",
-  xShot: { readonly width: number; readonly height: number } | null = null,
-): FakeCapture => {
+export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture => {
   const renders: string[] = [];
-  const xShots: string[] = [];
   const cardSizes: string[] = [];
   const state = { status: initial };
   const render = (label: string): Effect.Effect<Uint8Array, UnavailableError> =>
@@ -671,18 +663,12 @@ export const makeFakeCapture = (
       const card = board.cards.find((item) => item.id === mark.target.cardId);
       return render(`mark:${mark.id}:${card?.id ?? "floor"}:${board.palette}`);
     },
-    captureXPost: (id) =>
-      Effect.sync(() => {
-        xShots.push(id);
-        return xShot === null ? null : { url: `/a/x-${id}.png`, ...xShot };
-      }),
   };
   return {
     layer: Layer.succeed(CaptureService, shape),
     shape,
     renders,
     cardSizes,
-    xShots,
     get status() {
       return state.status;
     },
@@ -690,44 +676,6 @@ export const makeFakeCapture = (
       state.status = next;
     },
   };
-};
-
-export const makeXPostSnapshot = (id: string, overrides: Partial<Omit<XPostSnapshot, "id">> = {}): XPostSnapshot => ({
-  id: tid(id),
-  url: `https://x.com/alice/status/${id}`,
-  authorHandle: "alice",
-  authorName: "Alice",
-  createdAt: FIXED_NOW,
-  text: `Post ${id}`,
-  articleTitle: null,
-  articleMarkdown: null,
-  quoteText: null,
-  mediaUrls: [],
-  thread: [],
-  source: "fxtwitter",
-  ...overrides,
-});
-
-interface FakeHydrator {
-  readonly layer: Layer.Layer<XHydrator>;
-  readonly shape: XHydratorShape;
-  readonly calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }>;
-}
-
-export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeHydrator => {
-  const byId = new Map(snapshots.map((s) => [s.id, s]));
-  const calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }> = [];
-  const shape: XHydratorShape = {
-    hydrate: (ref, opts) =>
-      Effect.suspend(() => {
-        calls.push({ id: ref.id, includeThread: opts.includeThread });
-        const snapshot = byId.get(ref.id);
-        return snapshot === undefined
-          ? Effect.fail(new NotFoundError({ message: `X post ${ref.id} not found` }))
-          : Effect.succeed(snapshot);
-      }),
-  };
-  return { layer: Layer.succeed(XHydrator, shape), shape, calls };
 };
 
 interface Enrollment {

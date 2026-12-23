@@ -131,7 +131,7 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 41 tools share one handler contract with the HTTP API.
+The 40 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
@@ -143,7 +143,6 @@ The 41 tools share one handler contract with the HTTP API.
 | Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `settle_board` |
 | History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |
 | Webhooks | `register_webhook`, `delete_webhook` |
-| X ingest | `ingest_x_posts` |
 
 Every write returns a response. Check `userFeedback[]` for unseen human Marks, including drafts. A submitted review names its Board and Mark IDs.
 

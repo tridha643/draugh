@@ -12,7 +12,6 @@ export const CARD_SIZE_POLICY = {
   md: { w: 560, seedH: 320, minH: 140, maxH: 880, mode: "auto" },
   diff: { w: 680, seedH: 320, minH: 140, maxH: 760, mode: "auto" },
   html: { w: 640, seedH: 400, minH: 160, maxH: 1400, mode: "auto" },
-  "x-post": { w: 440, seedH: 300, minH: 180, maxH: 680, mode: "fixed" },
   image: { w: 560, seedH: 420, minH: 48, maxH: 560, mode: "fixed" },
   trace: { w: 520, seedH: 320, minH: 120, maxH: 720, mode: "auto" },
   shader: { w: 520, seedH: 360, minH: 360, maxH: 360, mode: "fixed" },

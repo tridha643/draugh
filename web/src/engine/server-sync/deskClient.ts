@@ -10,7 +10,7 @@ import type { CardProps, PropValues } from "../../../../src/domain/card-props";
 import type { PropView } from "../propView";
 import { isObj } from "../loose";
 import type { TraceStep } from "../trace";
-import { readNumber, toArray } from "./wireFields";
+import { readNumber } from "./wireFields";
 import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
 import { normalizeBoard } from "./boardDecode";
@@ -186,15 +186,6 @@ export class DeskClient {
 
   submitFeedback(request: SubmitFeedbackRequest = {}, revision?: string) {
     return this.#reviews.submitFeedback(request, revision);
-  }
-
-  async ingestX(url: string): Promise<string[] | null> {
-    const output = await this.#outbox.send("/v1/ingest/x", "POST", {
-      refs: [url],
-      idempotencyKey: createIdempotencyKey(),
-    });
-    if (!isObj(output)) return null;
-    return toArray(output.cards).map(savedId).filter((id) => id !== null);
   }
 
   async deleteCard(id: string): Promise<boolean> {

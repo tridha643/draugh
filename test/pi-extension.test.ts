@@ -25,9 +25,7 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
-  makeXPostSnapshot,
   runWorkspace,
 } from "./fakes.ts";
 
@@ -53,7 +51,6 @@ const startDraugh = async () => {
     makeFakeBoardStore({ cards: [], marks: [] }).layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
-    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeAuthStore(new Map([["127.0.0.1", iid("tri@mac")]])).layer,
     makeFakeWorkspaceStore().layer,
   );
@@ -112,7 +109,7 @@ const postJson = (url: string, json: unknown): Promise<Response> =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(json) });
 
 const enrollAgent = async (auth: Awaited<ReturnType<typeof startDraugh>>["auth"]) => {
-  const scopes = ["read", "write", "edit", "ingest"] as const;
+  const scopes = ["read", "write", "edit"] as const;
   const ticket = await auth.enroll({ name: "pi", label: "test", host: "test", requestedScopes: scopes });
   await auth.approve({ userCode: ticket.userCode, scopes }, humanCaller);
   const claimed = await auth.pollEnrollment(ticket.enrollmentId);
@@ -278,7 +275,6 @@ describe("extensions/draugh registration", () => {
       "draugh_list_projects",
       "draugh_create_board",
       "draugh_settle_board",
-      "draugh_ingest_x_posts",
     ]);
     for (const tool of tools.values()) {
       expect(tool.label).toMatch(/^Draugh /);
@@ -675,14 +671,6 @@ describe("extensions/draugh HTTP wiring", () => {
     );
   });
 
-  it("ingests X posts with a retry key of its own", async () => {
-    const { run } = await connect();
-    const ingested = jsonOf<{ cards: ReadonlyArray<CardView> }>(await run("ingest_x_posts", { refs: ["111"] }));
-    expect(ingested.cards).toEqual([expect.objectContaining({ kind: "x-post" })]);
-    const keyed = { refs: ["111"], includeThreads: false, idempotencyKey: "ingest-1" };
-    expect(jsonOf(await run("ingest_x_posts", keyed))).toEqual(jsonOf(await run("ingest_x_posts", keyed)));
-  });
-
   it("sends the bearer token only when one is configured, and says how to fix an unreachable server", async () => {
     const draugh = await startDraugh();
     const { ctx } = makeContext(tempDir());
@@ -813,13 +801,6 @@ describe("extensions/draugh request shape", () => {
       'POST /v1/marks/m%201/reply {"status":"seen","body":"on it"}',
     );
     expect(await route("focus_viewport", { cardId: "a" })).toBe('POST /v1/viewport/focus {"cardId":"a"}');
-    expect(await route("ingest_x_posts", { refs: ["111"], includeThreads: true, idempotencyKey: "i1" })).toBe(
-      'POST /v1/ingest/x {"refs":["111"],"includeThreads":true,"idempotencyKey":"i1"}',
-    );
-    expect((await sent({}, "ingest_x_posts", { refs: ["111"] })).json()).toEqual({
-      refs: ["111"],
-      idempotencyKey: expect.stringMatching(UUID),
-    });
   });
 
   it("keeps workspace tools off the active board, so a stale DRAUGH_BOARD cannot break them", async () => {

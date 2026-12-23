@@ -1,4 +1,4 @@
-import { sameCard, sameFrame, sameImage, sameXPost } from "./cardEquality";
+import { sameCard, sameFrame, sameImage } from "./cardEquality";
 import type { Board, Card } from "../../types";
 
 export function reuseBoard(previous: Board, next: Board): Board {
@@ -37,8 +37,7 @@ export function reuseCard(previous: Card | undefined, next: Card): Card {
   if (!previous) return next;
   if (sameCard(previous, next)) return previous;
   const frame = sameFrame(previous.frame, next.frame) ? previous.frame : next.frame;
-  const x = sameXPost(previous.x, next.x) ? previous.x : next.x;
   const image = sameImage(previous.image, next.image) ? previous.image : next.image;
-  if (frame === next.frame && x === next.x && image === next.image) return next;
-  return { ...next, frame, x, image };
+  if (frame === next.frame && image === next.image) return next;
+  return { ...next, frame, image };
 }

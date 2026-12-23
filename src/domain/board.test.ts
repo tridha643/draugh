@@ -13,7 +13,6 @@ import {
   parseMarkId,
 } from "./board-ids.ts";
 import { BoardState, CardRecord, SCOPES } from "./board.ts";
-import { TweetId, isAllowedXUrl, parseTweetRef } from "./tweet-ref.ts";
 import {
   CardMeta,
   DIFF_LAYOUTS,
@@ -28,22 +27,11 @@ import { AGENT_COLOR, CARD_KINDS, LINE_ROUTINGS, MARK_TARGET_KINDS, MARK_TONES, 
 
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
-    expect(CARD_KINDS).toEqual([
-      "html",
-      "md",
-      "diff",
-      "shader",
-      "x-post",
-      "image",
-      "code",
-      "terminal",
-      "json",
-      "trace",
-    ]);
+    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"]);
     expect(DIFF_LAYOUTS).toEqual(["unified", "split"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
-    expect(SCOPES).toEqual(["read", "write", "edit", "ingest", "webhooks"]);
+    expect(SCOPES).toEqual(["read", "write", "edit", "webhooks"]);
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
     expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);
     expect(MARK_TONES).toEqual(["default", "butter", "rose", "mist", "sage"]);
@@ -102,70 +90,13 @@ describe("domain/board", () => {
     expect(parseInstanceId("tri bot@mac")).toBeNull();
   });
 
-  it("parses allowlisted https X/Twitter status URLs and bare snowflakes, rejecting arbitrary hosts and schemes", () => {
-    expect(parseTweetRef("https://x.com/alice/status/123?s=20")).toEqual({
-      id: "123",
-      url: "https://x.com/alice/status/123",
-      authorHandle: "alice",
-    });
-    expect(parseTweetRef("https://twitter.com/Bob/status/456")).toEqual({
-      id: "456",
-      url: "https://x.com/Bob/status/456",
-      authorHandle: "Bob",
-    });
-    for (const host of [
-      "mobile.twitter.com",
-      "mobile.x.com",
-      "fxtwitter.com",
-      "api.fxtwitter.com",
-      "publish.twitter.com",
-    ]) {
-      expect(isAllowedXUrl(`https://${host}/alice/status/123`), host).toBe(true);
-      expect(parseTweetRef(`https://${host}/alice/status/123/photo/1`), host).toEqual({
-        id: "123",
-        url: "https://x.com/alice/status/123",
-        authorHandle: "alice",
-      });
-    }
-    expect(parseTweetRef(" 789 ")).toEqual({ id: "789", url: "https://x.com/i/status/789", authorHandle: null });
-    for (const bad of [
-      `https://x.com/a/status/${"1".repeat(26)}`,
-      "https://example.com/post/1",
-      "https://evil.com/x.com/alice/status/123",
-      "https://evil-x.com/alice/status/123",
-      "https://x.com.evil.com/alice/status/123",
-      "http://x.com/alice/status/123",
-      "http://twitter.com/alice/status/123",
-      "file:///x.com/alice/status/123",
-      "javascript:x.com/alice/status/123",
-      "https://user@x.com/alice/status/123",
-      "https://user:pass@x.com/alice/status/123",
-      "https://x.com:8443/alice/status/123",
-      "twitter.com/alice/status/123",
-      "https://x.com/alice/likes/123",
-      "https://x.com/prefix/alice/status/123",
-      "https://x.com/alice/status/123abc",
-      "https://x.com/bad-handle!/status/123",
-      "12a",
-      "",
-    ]) {
-      expect(parseTweetRef(bad), bad).toBeNull();
-    }
-    expect(isAllowedXUrl("http://x.com/a/status/1")).toBe(false);
-    expect(isAllowedXUrl("https://127.0.0.1:4242/auth/approve")).toBe(false);
-    expect(isAllowedXUrl("https://user@x.com/a")).toBe(false);
-    expect(isAllowedXUrl("https://:pass@x.com/a")).toBe(false);
-    expect(isAllowedXUrl("https://x.com:8443/a")).toBe(false);
-  });
-
   it("brands every identifier schema", () => {
     const brandsOf = (schema: Schema.Top) =>
       (schema.ast.checks?.at(-1)?.annotations as { readonly brands?: ReadonlyArray<string> } | undefined)?.brands;
-    expect([CardId, MarkId, InstanceId, TweetId, BaseVersion].map(brandsOf)).toEqual([
+    expect([CardId, MarkId, InstanceId, BaseVersion].map(brandsOf)).toEqual([
       ["CardId"],
       ["MarkId"],
       ["InstanceId"],
-      ["TweetId"],
       ["BaseVersion"],
     ]);
   });
@@ -265,7 +196,6 @@ describe("domain/board", () => {
       "md",
       "diff",
       "glsl",
-      "x.json",
       "image.json",
       "code.txt",
       "term.txt",

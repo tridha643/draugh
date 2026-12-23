@@ -5,7 +5,6 @@ import type { Point } from "../../../src/domain/geo";
 export const SNIPPET_W_PX = 520;
 export const SNIPPET_H_PX = 360;
 export const SNIPPET_GAP_PX = 40;
-export const SERVER_X_CARD_SLOT = { w: 440, h: 300, gap: 32 } as const;
 export const EMBED_PX = { w: 640, h: 400 } as const;
 export function findFreeCardFrame(
   cards: readonly Card[],

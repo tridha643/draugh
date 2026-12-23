@@ -11,12 +11,10 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeBoardStore,
-  makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
   makeMark,
   cid,
-  makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
@@ -36,7 +34,6 @@ const harness = (
     makeFakeBoardStore(seed).layer,
     makeFakeCapture(capture).layer,
     bus,
-    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeAuthStore().layer,
     makeFakeWorkspaceStore().layer,
   );
@@ -52,7 +49,7 @@ const harness = (
 const writer: Caller = {
   kind: "agent",
   instance: iid("codex@vps-1"),
-  scopes: new Set(["read", "write", "edit", "ingest"]),
+  scopes: new Set(["read", "write", "edit"]),
 };
 
 describe("adapters/mcp/tools TOOLS", () => {
@@ -83,7 +80,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 40 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -93,7 +90,6 @@ describe("adapters/mcp/tools TOOLS", () => {
       "place_card",
       "card_history",
       "revert_card",
-      "ingest_x_posts",
       "list_marks",
       "wait_for_feedback",
       "get_mark_crop",
@@ -134,7 +130,6 @@ describe("adapters/mcp/tools TOOLS", () => {
     const hints = Object.fromEntries(TOOLS.map((t) => [t.name, t.annotations]));
     expect(hints["board_snapshot"]).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     expect(hints["write_card"]).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
-    expect(hints["ingest_x_posts"]).toMatchObject({ readOnlyHint: false, openWorldHint: true });
     expect(hints["create_board"]).toMatchObject({ readOnlyHint: false, idempotentHint: false });
     const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
     expect(hints["delete_card"]).toMatchObject(destructive);
@@ -317,18 +312,6 @@ describe("adapters/mcp/tools TOOLS", () => {
     const revert = call("revert_card", { cardId: "hero", targetSha: "abcdef1", idempotencyKey: "r1" });
     await expect(revert).rejects.toThrow(/^not_found: .*Call card_history first/);
     await expect(call("card_history", { id: "ghost" })).rejects.toThrow("Card ghost not found");
-  });
-
-  it("ingest_x_posts validates refs before fetching and needs the ingest scope", async () => {
-    const call = harness();
-    await expect(call("ingest_x_posts", { refs: ["not a tweet"], idempotencyKey: "i1" }, writer)).rejects.toThrow(
-      'Not a valid x.com URL or numeric tweet id: "not a tweet".',
-    );
-    await expect(call("ingest_x_posts", { refs: ["111"], idempotencyKey: "i1" })).rejects.toThrow(
-      "ingest_x_posts needs the 'ingest' scope",
-    );
-    const out = await call("ingest_x_posts", { refs: ["https://x.com/a/status/111"], idempotencyKey: "i1" }, writer);
-    expect(out.structured).toMatchObject({ cards: [{ kind: "x-post" }] });
   });
 
   it("get_canvas_shot is a scoped, read-only PNG with world coordinates", async () => {
@@ -1128,7 +1111,6 @@ describe("adapters/mcp/tools assets and feedback waits", () => {
           return bus.shape.subscribe(since, exclude);
         },
       }),
-      makeFakeHydrator([]).layer,
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );

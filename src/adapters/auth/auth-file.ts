@@ -73,6 +73,12 @@ export const hashMatches = (stored: Buffer, presented: Buffer): boolean =>
 
 export const loadFile = (path: string | undefined): AuthFile => {
   if (path === undefined || !existsSync(path)) return { enrollments: [], grants: [] };
-  const file = Schema.decodeUnknownSync(Schema.fromJsonString(StoredFile))(readFileSync(path, "utf8"));
+  const schema = Schema.fromJsonString(StoredFile, {
+    reviver: (key, value: unknown) =>
+      (key === "scopes" || key === "requestedScopes") && Array.isArray(value)
+        ? value.filter((scope) => scope !== "ingest")
+        : value,
+  });
+  const file = Schema.decodeUnknownSync(schema)(readFileSync(path, "utf8"));
   return { grants: file.grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
 };

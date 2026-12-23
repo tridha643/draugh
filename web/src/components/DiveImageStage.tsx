@@ -17,7 +17,7 @@ export function DiveImageStage({
   readonly onLayout: () => void;
 }): ReactElement {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (!image) return <p className="x-pending">Loading {card.title}…</p>;
+  if (!image) return <p className="image-pending">Loading {card.title}…</p>;
   const broken = failedUrl === image.url;
   const openable = !broken && isOpenableImage(image.url);
   return (

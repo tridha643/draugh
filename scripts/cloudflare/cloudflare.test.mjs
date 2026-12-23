@@ -739,6 +739,25 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual((await (await edit({ target: floor })).json()).target, floor);
   });
 
+  it("opens, forks, and restores retired cards as JSON but rejects new ones", async () => {
+    const { store, sqlStorage } = makeHarness();
+    onTestFinished(() => sqlStorage.close());
+    const owner = { instance: "owner@cloudflare", kind: "human" };
+    const content = '{"text":"saved"}';
+    await assert.rejects(store.putCard("main", "saved", { kind: "x-post", content }, owner), /invalid card kind/);
+    await store.putCard("main", "saved", { kind: "json", content }, owner);
+    sqlStorage.sql.exec("UPDATE boards SET state = json_set(state, '$.cards[0].kind', 'x-post')");
+    sqlStorage.sql.exec("UPDATE board_snapshots SET state = json_set(state, '$.cards[0].kind', 'x-post')");
+    sqlStorage.sql.exec("UPDATE card_revisions SET kind = 'x-post'");
+    const [{ sha }] = store.boardHistory("main");
+    const [revision] = store.cardHistory("main", "saved");
+    assert.equal(store.getCard("main", "saved").kind, "json");
+    assert.equal((await store.forkCard("main", "saved", {}, owner)).card.kind, "json");
+    assert.equal((await store.revertCard("main", { cardId: "saved", targetSha: revision.sha }, owner)).card.kind, "json");
+    assert.equal(store.restoreBoard("main", sha, owner).state.cards[0].kind, "json");
+    assert.equal(store.getCard("main", "saved").content, content);
+  });
+
   it("preserves older marks and non-card pins when deleting a card with the same id", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());

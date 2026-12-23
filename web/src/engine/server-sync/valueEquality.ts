@@ -14,8 +14,6 @@ export function sameList<T>(
   return true;
 }
 
-export const sameValue = (left: string, right: string): boolean => left === right;
-
 export function sameOptionalPoint(left: Point | undefined, right: Point | undefined): boolean {
   if (left === right) return true;
   return left !== undefined && right !== undefined && samePoint(left, right);

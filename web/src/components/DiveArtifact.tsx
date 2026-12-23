@@ -1,19 +1,12 @@
 import type { ReactElement, RefObject } from "react";
 import type { Card, ImageContent } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
-import { useXPost } from "../primitives/useXPost";
-import { XReader } from "../primitives/XReader";
 import { PenSurface, type PenState } from "./DeepDivePen";
 import { CompareLayers, type CompareSplit, type RevisionView } from "./DeepDiveRevisions";
 import { type AnchoredInk, AnchoredInkLayers } from "./DiveAnchoredInk";
 import { DiveFrameStage } from "./DiveFrameStage";
 import { type DiveImageLayout, DiveImageStage } from "./DiveImageStage";
 import type { DiveKind } from "./diveKind";
-
-function DivePostStage({ card }: { readonly card: Card }): ReactElement {
-  const post = useXPost(card);
-  return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">{post === null ? "Couldn’t load this post." : `Loading ${card.title}…`}</p>}</div>;
-}
 
 export function DiveArtifact({
   artifactRef,
@@ -47,7 +40,6 @@ export function DiveArtifact({
   const { compare } = view;
   return (
     <div ref={artifactRef} className="dive-artifact" data-compare={compare !== null || undefined} data-kind={kind}>
-      {kind === "x-post" && <DivePostStage card={card} />}
       {kind === "image" && <DiveImageStage card={card} image={image} imgRef={imgRef} onLayout={onImageLayout} />}
       {kind === "frame" && (
         <DiveFrameStage

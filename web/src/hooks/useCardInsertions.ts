@@ -13,7 +13,6 @@ import { useFileDrops, type FileDrops } from "./useFileDrops";
 import { useMediaCards } from "./useMediaCards";
 import { useSelectionClipboard } from "./useSelectionClipboard";
 import { useTextCards } from "./useTextCards";
-import { useXPostCards } from "./useXPostCards";
 
 export interface CardInsertionsController extends AgentRequests, FileDrops {
   readonly connectCards: (from: string, to: string) => void;
@@ -38,7 +37,6 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
     [stateRef],
   );
 
-  const ingestXUrl = useXPostCards(options, addLocalCard);
   const mediaCards = useMediaCards(options, addLocalCard);
   const textCards = useTextCards(options, addLocalCard);
   const pasteSelection = useSelectionClipboard(options);
@@ -47,7 +45,6 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
     ...mediaCards,
     ...textCards,
     ...diagramCards,
-    ingestXUrl,
     pasteSelection,
   });
 
@@ -72,7 +69,7 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
     [arrowPrefsRef, showToast, stateRef],
   );
 
-  const onDialogEmbed = useEmbedCards(options, addLocalCard, ingestXUrl);
+  const onDialogEmbed = useEmbedCards(options, addLocalCard);
   const agentRequests = useAgentRequests(options);
 
   const onFork = useCallback(

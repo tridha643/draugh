@@ -34,15 +34,12 @@ export function mergeServerCards(
     const card = remaining.get(previous.id);
     remaining.delete(previous.id);
     if (card) nextCards.push(mergeServerCard(previous, card, dragging));
-    else if (isStillFetching(previous)) nextCards.push(previous);
   }
   for (const card of remaining.values()) nextCards.push(card);
   return nextCards.length === localCards.length && nextCards.every((card, i) => card === localCards[i])
     ? localCards
     : nextCards;
 }
-
-const isStillFetching = (card: Card): boolean => card.transient === true && card.x?.pending === true;
 
 function mergeServerCard(previous: Card, card: Card, dragging: ReadonlySet<string>): Card {
   const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };
