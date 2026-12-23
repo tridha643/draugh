@@ -5,6 +5,7 @@
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
+import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
@@ -1001,12 +1002,14 @@ export function createWorkspaceStorage(storage) {
       );
     },
 
-    listMarks(boardId, { status = "open", cardId = null, limit = 100 } = {}) {
+    listMarks(boardId, query = {}, asItems = false) {
       const state = getBoardState(boardId);
-      const cap = Math.max(1, Math.min(500, Number(limit) || 100));
-      const filtered = state.marks.filter((m) => (status === "all" || m.status === status) && (!cardId || m.target?.cardId === cardId));
-      const sliced = filtered.slice(0, cap);
-      return { marks: sliced.map(markSummary), seq: state.seq, truncated: filtered.length > sliced.length };
+      const page = workerMarkPage(state, query);
+      if (typeof page === "string") throw new StorageError(400, "bad_request", page);
+      const marks = page.marks.map(markSummary);
+      if (asItems) return { items: marks, ...page.continuation };
+      const legacy = { marks, seq: state.seq, truncated: page.truncated };
+      return query.cursor === undefined ? legacy : { ...legacy, ...page.continuation };
     },
 
     createMark(boardId, rawBody, caller) {
