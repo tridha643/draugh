@@ -3,6 +3,7 @@ import { removeCards } from "./server-sync/applyDeskEvent";
 
 export interface CardStash {
   readonly ids: ReadonlySet<string>;
+  readonly without: (id: string) => CardStash | null;
   readonly cards: readonly Card[];
   readonly edges: readonly Edge[];
   readonly bindings: ReadonlyMap<string, { readonly start?: ArrowBinding; readonly end?: ArrowBinding }>;
@@ -24,7 +25,8 @@ export function stashCards(board: Board, ids: ReadonlySet<string>): CardStash | 
     const end = onGone(s.endBinding);
     if (start || end) bindings.set(s.id, { ...(start ? { start } : {}), ...(end ? { end } : {}) });
   }
-  return { ids: gone, cards, edges: board.edges.filter((e) => gone.has(e.from) || gone.has(e.to)), bindings };
+  const without = (id: string) => stashCards(removeCards(board, new Set([id])), gone);
+  return { ids: gone, without, cards, edges: board.edges.filter((e) => gone.has(e.from) || gone.has(e.to)), bindings };
 }
 
 export const hideStash = (board: Board, stash: CardStash | null): Board => (stash ? removeCards(board, stash.ids) : board);

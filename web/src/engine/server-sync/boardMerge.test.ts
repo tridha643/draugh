@@ -17,7 +17,7 @@ import { toCard, toImage } from "./cardDecode";
 import { toMark } from "./markDecode";
 import { toXPost } from "./xPostDecode";
 import { stackRanks } from "../cardMoves";
-import { parseXUrl } from "../xUrl";
+import { parseXUrl, xUrlHandle } from "../xUrl";
 
 const wire = {
   seq: 4,
@@ -339,6 +339,8 @@ describe("board reads, events and merges", () => {
   });
 
   it("recognizes pasted X links", () => {
+    expect(xUrlHandle("https://x.com/i/web/status/12345")).toBe("x");
+    expect(xUrlHandle("https://x.com/jack/article/12345")).toBe("jack");
     expect(parseXUrl("https://twitter.com/jack/status/20")).toBeNull();
     expect(parseXUrl(" https://twitter.com/someone/status/1874402211?s=20 ")).toBe("https://x.com/someone/status/1874402211");
     expect(parseXUrl("https://x.com/i/article/1874402211")).toBe("https://x.com/i/article/1874402211");

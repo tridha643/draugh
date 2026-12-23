@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { xUrlParts } from "../engine/xUrl";
+import { xUrlHandle } from "../engine/xUrl";
 import type { Card } from "../types";
 import { SERVER_X_CARD_SLOT } from "./newCardFrames";
 import { newId } from "./newIds";
@@ -16,7 +16,6 @@ export function useXPostCards(
   return useCallback(
     (url: string) => {
       const boardState = stateRef.current;
-      const parts = xUrlParts(url);
       const existingCards = boardState.present().cards.filter((card) => !card.transient);
       const rightmostX =
         existingCards.length === 0
@@ -25,7 +24,7 @@ export function useXPostCards(
       const { w, h, gap } = SERVER_X_CARD_SLOT;
       const frame = rightmostX === null ? { x: 60, y: 60, w, h } : { x: rightmostX + gap, y: 40, w, h };
       const pendingId = newId("x-pending");
-      const handle = parts?.handle ?? "x";
+      const handle = xUrlHandle(url);
       const placeholder: Card = {
         id: pendingId,
         transient: true,
@@ -44,9 +43,7 @@ export function useXPostCards(
       boardState.addTransientCard(placeholder);
       void client.ingestX(url).then(async (ids) => {
         if (ids) await boardState.refresh();
-        if (boardState.present().cards.some((card) => card.id === pendingId && card.transient)) {
-          boardState.deleteCards(new Set([pendingId]));
-        }
+        boardState.finishTransientCard(pendingId);
         if (!ids) showToast("Couldn't fetch that x.com post");
         else if (ids[0]) setSelection(new Set([ids[0]]));
       });

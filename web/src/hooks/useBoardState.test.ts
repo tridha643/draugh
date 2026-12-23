@@ -253,34 +253,84 @@ const post: Card = {
 
 const placeholder: Card = { ...post, id: "fetching", transient: true };
 
-it.each(["offline", "online", "same ID"])("places a post after saved Cards and only cleans up its own placeholder (%s)", async (mode) => {
-  const cards: Card[] = [{ ...post, frame: { ...post.frame, x: 0 } }, placeholder];
-  const deleteCards = vi.fn();
-  const setSelection = vi.fn();
-  const add = (card: Card) => cards.push(card);
+function startPost(state: BoardState, online = true) {
+  const done = vi.fn();
+  let finish!: (ids: string[] | null) => void;
   const options = {
-    stateRef: { current: {
-      present: () => ({ cards }), addTransientCard: add, deleteCards,
-      refresh: () => {
-        if (mode === "same ID") cards[2] = { ...post, id: cards[2]!.id };
-      },
-    } },
-    client: { online: mode !== "offline", ingestX: async () => ["saved"] },
+    stateRef: { current: state },
+    client: { online, ingestX: () => new Promise((resolve) => { finish = resolve; }) },
     cameraController: { revealFrame: vi.fn() },
-    selectionState: { setSelection },
+    selectionState: { setSelection: done },
+    showToast: done,
   } as unknown as CardInsertionOptions;
   let ingest!: (url: string) => void;
   function Editor() {
-    ingest = useXPostCards(options, add);
+    ingest = useXPostCards(options, (card) => state.commitBoard({ ...state.present(), cards: [...state.present().cards, card] }));
     return null;
   }
-  root = createRoot(document.createElement("div"));
-  flushSync(() => root?.render(createElement(Editor)));
-  ingest("https://x.com/a/status/12345");
-  expect(cards[2]).toMatchObject({ transient: true, frame: { x: 432 }, x: { pending: mode !== "offline" } });
-  if (mode !== "offline") await vi.waitFor(() => expect(setSelection).toHaveBeenCalled());
-  if (mode === "online") expect(deleteCards).toHaveBeenCalledWith(new Set([cards[2]!.id]));
-  else expect(deleteCards).not.toHaveBeenCalled();
+  const editor = createRoot(document.createElement("div"));
+  flushSync(() => editor.render(createElement(Editor)));
+  flushSync(() => ingest("https://x.com/a/status/12345"));
+  editor.unmount();
+  const pending = state.present().cards.at(-1)!;
+  return { pending, done, finish };
+}
+
+it.each(["offline", "online", "same ID"])("places a post after saved Cards and only cleans up its own placeholder (%s)", async (mode) => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const deleted = vi.spyOn(now().client, "deleteCard");
+  flushSync(() => now().addTransientCard(placeholder));
+  const { pending, done, finish } = startPost(now(), mode !== "offline");
+  expect(pending).toMatchObject({ transient: true, title: "x.com/a", frame: { x: 512 }, x: { pending: mode !== "offline" } });
+  if (mode === "offline") {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id])));
+    flushSync(() => now().restoreCards());
+    await settle();
+    expect(now().present().cards).toContain(pending);
+  } else {
+    const id = mode === "same ID" ? pending.id : "saved";
+    server.addsCard(id);
+    finish([id]);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledWith(new Set([id])));
+    expect(now().present().cards.map((c) => c.id)).toEqual([post.id, placeholder.id, id]);
+    expect(now().present().cards.at(-1)?.transient).toBeUndefined();
+  }
+  expect(deleted).not.toHaveBeenCalled();
+});
+
+it("releases a stashed placeholder when ingest saves a Card under the same ID", async () => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const { pending, finish } = startPost(now());
+  flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id])));
+  server.addsCard(pending.id);
+  finish([pending.id]);
+  await vi.waitFor(() => expect(now().present().cards.map((c) => c.id)).toEqual([post.id, pending.id]));
+  expect(now().present().cards.at(-1)?.transient).toBeUndefined();
+  expect(now().restoreCards()).toBe(false);
+});
+
+it.each(["success", "failure"])("Undo after X ingest %s restores the other Card and its binding without reviving the placeholder", async (result) => {
+  const server = liveServer(post.id);
+  const { now } = await mountBoard();
+  const { pending, done, finish } = startPost(now());
+  const startBinding = { targetKind: "card", targetId: post.id, anchor: "e" } as const;
+  const arrow: InkShape = { ...SHAPE, kind: "arrow", startBinding, endBinding: { ...startBinding, targetId: pending.id } };
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [arrow] }));
+  flushSync(() => now().deleteCardsLater(now().present(), new Set([pending.id, post.id])));
+  if (result === "success") server.addsCard("saved");
+  finish(result === "success" ? ["saved"] : null);
+  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  flushSync(() => now().restoreCards());
+  expect(now().present().cards.map((c) => c.id)).toContain(post.id);
+  expect(now().present().cards.map((c) => c.id)).not.toContain(pending.id);
+  expect(now().present().ink[0]).toMatchObject({ startBinding });
+  expect(now().present().ink[0]).not.toHaveProperty("endBinding");
+  await now().refresh();
+  expect(now().present().cards.map((c) => c.id).sort()).toEqual(result === "success" ? ["saved", post.id] : [post.id]);
+  await vi.waitFor(() => expect(server.ink()[0]).toMatchObject({ startBinding }));
 });
 
 it("keeps only a transient post being fetched through a Board refresh", async () => {
