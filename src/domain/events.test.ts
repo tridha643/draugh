@@ -79,6 +79,8 @@ describe("domain/events", () => {
       publicEventOf({ type, authorKind: "agent" }),
     );
     expect(agentMarkEvents).toEqual([null, null, null, null]);
+    expect(publicEventOf({ type: "mark.updated", authorKind: "agent", markAuthorKind: "human" })).toBe("mark.updated");
+    expect(publicEventOf({ type: "mark.resolved", authorKind: "human", markAuthorKind: "agent" })).toBeNull();
     expect(publicEventOf({ type: "mark.updated", authorKind: "human" })).toBe("mark.updated");
     expect(publicEventOf({ type: "mark.resolved" })).toBe("mark.resolved");
     expect(publicEventOf({ type: "card.written", authorKind: "agent" })).toBe("card.written");

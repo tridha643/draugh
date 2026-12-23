@@ -118,7 +118,7 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   const batch = window.matched.slice(0, limit);
   const hasMore = window.matched.length > limit;
   const found = await eventLookups(handlers, batch, caller);
-  const events = batch.map((event) => {
+  const events = found.visible.map((event) => {
     const single = event.marks === undefined ? found.marks.get(event.markId) : event.marks[0];
     return occurrenceOf(event, name, {
       ...eventData(event, boardId),
