@@ -389,7 +389,8 @@ describe("one finger on the Board", () => {
   });
 });
 
-it("pans over an overflowing card until the card is selected", () => {
+it("pans over an overflowing card until the card is selected", async () => {
+  await vi.waitFor(() => expect(scrollStates.has("a")).toBe(true));
   scrollStates.set("a", { top: 0, max: 400 });
   const wheel = (timeStamp: number) => {
     const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 40, clientX: 150, clientY: 150 });
@@ -424,13 +425,19 @@ it.each([
     says({ type: "desk:layers", needed: true });
     expect(live()).toBe(false);
   });
+  click("b", 550);
+  expect(live()).toBe(false);
   click("a", 150);
   expect(find('.card[data-card-id="a"]').hasAttribute("data-selected")).toBe(true);
   expect(live()).toBe(!touch);
   if (touch) return;
   await vi.waitFor(() => expect(scrollStates.get("a")?.max).toBeGreaterThan(0));
   find('.card[data-card-id="a"]').dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 200, clientX: 150, clientY: 150 }));
-  await vi.waitFor(() => expect(source.postMessage).toHaveBeenCalledWith({ type: "desk:scroll", dy: 200 }, "*"));
+  await vi.waitFor(() => expect(scrollStates.get("a")?.top).toBe(200));
+  const scrolls = () => source.postMessage.mock.calls.map(([message]) => message).filter(({ type }) => type === "desk:scroll");
+  expect(scrolls()).toEqual([]);
+  says({ type: "desk:height", height: 2_000 });
+  expect(scrolls()).toEqual([{ type: "desk:scroll", dy: 200 }]);
   click("b", 550, true);
   expect(host.querySelectorAll(".card[data-selected]")).toHaveLength(2);
   expect(live()).toBe(false);

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 import { ArtifactCard } from "./ArtifactCard";
-import { cardScrollState, noteView, propsDrafts, resolveCardAnchor, watchCardAnchors } from "./liveCardFrames";
+import { cardScrollState, noteView, propsDrafts, resolveCardAnchor, scrollCard, watchCardAnchors } from "./liveCardFrames";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -374,6 +374,68 @@ describe("Card pictures in Safari", () => {
     expect(page()).not.toBeNull();
     show();
     expect([shown(), page(), cardScrollState("snap")]).toEqual([true, null, undefined]);
+  });
+
+  const reopen = (extra: Partial<ComponentProps<typeof ArtifactCard>> = {}) => {
+    show();
+    answer({ type: "desk:height", height: 900 });
+    answer({ type: "desk:layers", needed: true });
+    expect(page()).toBeNull();
+    show({ selected: true, takesWheel: true, ...extra });
+    return posted();
+  };
+  const load = () => flushSync(() => page()!.dispatchEvent(new Event("load")));
+
+  it.each(["before", "after"])("scrolls a reopened page once, when it first answers %s it has loaded", (order) => {
+    const sent = reopen();
+    scrollCard("snap", 400);
+    scrollCard("snap", 300);
+    scrollCard("snap", -100);
+    if (order === "after") load();
+    expect([sent("desk:scroll"), cardScrollState("snap")]).toEqual([[], { top: 500, max: 600 }]);
+    answer({ type: "desk:height", height: 900 });
+    expect(sent("desk:scroll")).toEqual([{ type: "desk:scroll", dy: 500 }]);
+    if (order === "before") load();
+    answer({ type: "desk:height", height: 900 });
+    scrollCard("snap", 40);
+    expect(sent("desk:scroll").map(({ dy }) => dy)).toEqual([500, 40]);
+  });
+
+  it("sends nothing to a reopened page that was scrolled back to its top", () => {
+    const sent = reopen();
+    scrollCard("snap", 80);
+    scrollCard("snap", -80);
+    answer({ type: "desk:height", height: 900 });
+    expect(sent("desk:scroll")).toEqual([]);
+  });
+
+  it("waits for the new revision when one replaces a page that never answered", () => {
+    reopen();
+    scrollCard("snap", 200);
+    show({ selected: true, takesWheel: true, card: { ...base, rev: 2 } });
+    const sent = posted();
+    answer({ type: "desk:height", height: 900 });
+    expect(sent("desk:scroll")).toEqual([]);
+    scrollCard("snap", 50);
+    load();
+    expect(sent("desk:scroll")).toEqual([{ type: "desk:scroll", dy: 250 }]);
+  });
+
+  it("closes the page of a selected Card while its 2× snapshot is chosen, so the wheel moves the Board", () => {
+    reopen();
+    answer({ type: "desk:height", height: 900 });
+    flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Show 2× snapshot"]')!.click());
+    pictureEvent("load");
+    expect([shown(), page(), cardScrollState("snap")]).toEqual([true, null, undefined]);
+    flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Show live artifact"]')!.click());
+    expect([page() !== null, cardScrollState("snap")]).toEqual([true, { top: 0, max: 600 }]);
+  });
+
+  it("keeps the page of a Card someone opened behind its chosen 2× snapshot", () => {
+    reopen({ engaged: true });
+    show({ selected: true, takesWheel: true });
+    flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Show 2× snapshot"]')!.click());
+    expect(page()).not.toBeNull();
   });
 
   it("keeps the picture of a selected Card that has nothing to scroll", () => {
