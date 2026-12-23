@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { Effect, Layer, Result, Schema } from "effect";
 import type { Sql } from "postgres";
 import type { CardRevision } from "../../domain/api.ts";
-import { MarkRecord } from "../../domain/mark-record.ts";
+import { markTargetRef, sceneHasTarget } from "../../domain/mark-targets.ts";
+import { MarkRecord, type MarkTarget } from "../../domain/mark-record.ts";
 import type { Palette } from "../../domain/board.ts";
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
-import { type BadRequestError, ConflictError, type InternalError, type NotFoundError } from "../../ports/errors.ts";
+import { type BadRequestError, ConflictError, type InternalError, NotFoundError } from "../../ports/errors.ts";
 import { BoardStore, type BoardStoreShape, type Submission } from "../../ports/board-store.ts";
 import { resolveSubmittedMarks } from "../../ports/review.ts";
 import { cardWrites } from "./cards.ts";
@@ -23,11 +24,19 @@ import {
   upsertMarkRow,
 } from "./mark-rows.ts";
 import { readScene } from "./tables.ts";
-import { readCardChecked } from "./card-rows.ts";
+import { readCardChecked, readCardRow } from "./card-rows.ts";
 import { makeSnapshotReader } from "./snapshot-reader.ts";
 
 const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
 const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
+
+const missingTarget = async (tx: Sql, key: string, target: MarkTarget) => {
+  const ref = markTargetRef(target);
+  if (!ref) return;
+  const present =
+    target.cardId !== null ? await readCardRow(tx, key, target.cardId) : sceneHasTarget(await readScene(tx, key), ref);
+  if (!present) return new Refusal(new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` }));
+};
 
 const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
   // why: call with the row locked, or a write that outlives its Board lands in a new Board with the same ID.
@@ -100,6 +109,8 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       mutate(async ({ markCounter, seq, tx, commit }) => {
         const prior = await findMarkRetry(tx, key, mark.author, mark.idempotencyKey);
         if (prior) return { mark: prior, replayed: true };
+        const missing = await missingTarget(tx, key, mark.target);
+        if (missing) return missing;
         const nextCounter = markCounter + 1;
         const saved = { ...mark, id: decodeMarkId(`m${nextCounter}`), seq };
         await upsertMarkRow(tx, key, saved);
@@ -119,6 +130,10 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         if (!latest) return null;
         const next = change(latest);
         if (next === latest) return { mark: latest, changed: false };
+        if (next.target !== latest.target) {
+          const missing = await missingTarget(tx, key, next.target);
+          if (missing) return missing;
+        }
         const mark = { ...next, seq };
         await upsertMarkRow(tx, key, mark);
         await commit({ upsertMarks: [mark] }, `mark ${id}`, mark.author);

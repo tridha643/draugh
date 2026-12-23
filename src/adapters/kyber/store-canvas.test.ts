@@ -11,6 +11,7 @@ import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf } from "../../domain/board-ids.ts";
 import { validateTreeEdgeAdditions } from "../../domain/card-edges.ts";
 import { NotFoundError } from "../../ports/errors.ts";
+import { createMark } from "../../control/create-mark.ts";
 import { ackMark, resolveMark, updateMark } from "../../control/marks.ts";
 import { submitFeedback } from "../../control/submit-feedback.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
@@ -82,6 +83,41 @@ describe("adapters/kyber/store marks and canvas", () => {
         ["m4", cardFreed],
       ]);
     }));
+  it("rejects stale pins queued behind deletion and replays a detached mark without writing again", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["welcome"]);
+      const bus = makeFakeEventBus();
+      const { target, anchor, text } = markDraft("m1");
+      const request = { target, anchor, text, idempotencyKey: "saved" };
+      const create = createMark(request, humanCaller).pipe(
+        Effect.provideService(BoardStore, store),
+        Effect.provide(bus.layer),
+      );
+      const first = await run(create);
+      const pin = { ...target, ref: { kind: "card", id: "welcome" } as const };
+      const results = await race<unknown, unknown>(
+        dir,
+        [
+          deleteCard(cid("welcome"), humanCaller),
+          Effect.flip(createMark({ target, anchor, text }, humanCaller)),
+          Effect.flip(updateMark(first.id, { target: pin, text: "lost" }, humanCaller)),
+          store.createMark({ ...markDraft("m1"), ...request }),
+        ],
+        bus,
+      );
+      const missing = Exit.succeed(new NotFoundError({ message: "card welcome not found on the board." }));
+      const detached = { id: first.id, seq: 3, text, target: { cardId: null, ...anchor, w: 0, h: 0 } };
+      expect(results.slice(1)).toEqual([
+        missing,
+        missing,
+        Exit.succeed({ mark: expect.objectContaining(detached), replayed: true }),
+      ]);
+      expect(await run(create)).toMatchObject(detached);
+      expect(await run((await open(dir)).snapshot())).toMatchObject({ seq: 3, marks: [detached] });
+      expect(bus.log.map((event) => event.type)).toEqual(["mark.created", "card.deleted"]);
+      expect(await run(store.nextMarkId())).toBe("m2");
+    }));
+
   it("keeps a sticky note's manual size across a reopen", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
