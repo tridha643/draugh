@@ -20,7 +20,7 @@ import type { CanvasStageProps } from "./canvasStageProps";
 import { isSafari } from "../engine/device";
 import { useBranchHighlight } from "./useBranchHighlight";
 import { useCardHydration } from "./useCardHydration";
-import { useSafariSnapshots } from "./useSafariSnapshots";
+import { useBoardSnapshots } from "./useBoardSnapshots";
 
 export const loadRiggingBox = () =>
   import("./RiggingBox").then((mod) => ({ default: mod.RiggingBox }));
@@ -85,8 +85,8 @@ export function CanvasStage({
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
-  const hydratedIds = useCardHydration(board.cards, cam, sel, diveId, interacting);
-  const snapshots = useSafariSnapshots(palette, cam);
+  const snapshots = useBoardSnapshots(board.cards, palette, cam);
+  const hydratedIds = useCardHydration(board.cards, snapshots !== undefined, cam, sel, diveId, interacting);
 
   const liveSnap =
     tool === "arrow" ||

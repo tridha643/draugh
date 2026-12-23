@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentProps } from "react";
+import { isSafari } from "../engine/device";
 import { cardPngUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
 import { markSnapshot } from "./missingSnapshots";
 import type { Card } from "../types";
@@ -129,6 +130,6 @@ export function useCardSnapshot(card: Card, use: CardUse) {
     hidesLive: shown && loaded,
     toggle: () => setForced((on) => !on),
     onLiveLoaded: () => setLiveLoaded(true),
-    onLayers: (needed: boolean) => setLayeredVersion(needed ? version : null),
+    onLayers: (needed: boolean) => setLayeredVersion(needed && isSafari() ? version : null),
   };
 }
