@@ -654,9 +654,19 @@ describe("control/marks waitForFeedback", () => {
     expect(page.items.map((mark) => mark.id)).toEqual(["m1"]);
   });
 
-  it("times out with no items", async () => {
-    const { run } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
+  it("keeps waiting when open marks are at or below the shared cursor", async () => {
+    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })] });
+    await run(bus.shape.advanceFeedbackCursor(agentCaller.instance, 2));
+    const subscribe = vi.spyOn(bus.shape, "subscribe");
+    expect(await run(waitForFeedback(0, agentCaller))).toEqual({ items: [], nextSeq: 2 });
+    expect(subscribe).toHaveBeenCalledWith(2, null);
+  });
+
+  it("times out with no items and makes no claim when all marks are resolved", async () => {
+    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
+    const claim = vi.spyOn(bus.shape, "advanceFeedbackCursor");
     expect(await run(waitForFeedback(0.05, agentCaller))).toEqual({ items: [], nextSeq: 4 });
+    expect(claim).not.toHaveBeenCalled();
   });
 });
 
