@@ -196,6 +196,14 @@ function findRetriedMark(state, { idempotencyKey }, caller) {
   return idempotencyKey && state.marks.find((m) => m.idempotencyKey === idempotencyKey && m.author === caller.instance);
 }
 
+function feedbackKey(header, body) {
+  const key = header ?? body?.idempotencyKey;
+  if (key !== undefined && (typeof key !== "string" || !key.length || key.length > 128)) {
+    throw new StorageError(400, "bad_request", "invalid idempotency key");
+  }
+  return key;
+}
+
 function markSummary(mark) {
   const replies = Array.isArray(mark.replies) ? mark.replies : [];
   const textReplies = replies.filter((r) => typeof r.body === "string" && r.body.trim() !== "");
@@ -550,12 +558,15 @@ export function createWorkspaceStorage(storage) {
       "INSERT INTO card_revisions (board_id, card_id, rev, sha, at, author, message, title, kind, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       boardId, cardId, record.rev, revSha, now, author, message, record.title, record.kind, record.content,
     );
-    if (idem) {
-      sql.exec(
-        "INSERT OR REPLACE INTO idempotency_keys (board_id, author, idem_key, fingerprint, result) VALUES (?, ?, ?, ?, ?)",
-        boardId, author, idem, fingerprint, JSON.stringify(record),
-      );
-    }
+    recordIdempotency(boardId, author, idem, fingerprint, record);
+  }
+
+  function recordIdempotency(boardId, author, idem, fingerprint, result) {
+    if (!idem) return;
+    sql.exec(
+      "INSERT OR REPLACE INTO idempotency_keys (board_id, author, idem_key, fingerprint, result) VALUES (?, ?, ?, ?, ?)",
+      boardId, author, idem, fingerprint, JSON.stringify(result),
+    );
   }
 
   function resolvePutFrame(state, existing, requestedFrame) {
@@ -1063,16 +1074,22 @@ export function createWorkspaceStorage(storage) {
       );
     },
 
-    submitFeedback(boardId, body, caller) {
+    async submitFeedback(boardId, body, caller, idempotencyKey) {
       requireHuman(caller);
+      const idem = feedbackKey(idempotencyKey, body);
+      const fingerprint = idem && await sha256Hex(JSON.stringify([body?.markIds, body?.message]));
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
+          const replayed = checkIdempotency(boardId, caller.instance, idem, fingerprint);
+          if (replayed) return { __noop: true, value: replayed };
           const requested = Array.isArray(body?.markIds) ? new Set(body.markIds) : null;
           const matched = state.marks.filter((m) => m.status === "open" && m.authorKind !== "agent" && (requested ? requested.has(m.id) : !m.submittedAt));
           for (const m of matched) m.submittedAt = now;
           const markIds = matched.map((m) => m.id);
-          return { seq: nextSeq, submittedAt: now, markIds, count: markIds.length };
+          const receipt = { seq: nextSeq, submittedAt: now, markIds, count: markIds.length };
+          recordIdempotency(boardId, caller.instance, idem, fingerprint, receipt);
+          return receipt;
         },
         {
           author: caller.instance,

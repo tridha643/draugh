@@ -626,6 +626,72 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("replays the original feedback receipt after resolution and refuses changes under the same key", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = (fields) => h.req("/v1/feedback/submit", {
+      method: "POST", headers: { "Idempotency-Key": "review-1" }, body: JSON.stringify(fields),
+    });
+    const review = { markIds: [id], message: "First pass" };
+    const receipt = await (await submit(review)).json();
+    assert.deepEqual(receipt.markIds, [id]);
+    assert.equal(receipt.count, 1);
+    const resolved = await (await h.req(`/v1/marks/${id}/resolve`, { method: "POST" })).json();
+    assert.deepEqual(await (await submit(review)).json(), receipt);
+    assert.deepEqual(await (await submit({ ...review, idempotencyKey: "ignored" })).json(), receipt);
+    assert.equal((await submit({ ...review, message: "Second pass" })).status, 409);
+    assert.equal((await submit({ ...review, markIds: ["m99"] })).status, 409);
+    assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
+    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "feedback.submitted", "mark.resolved"]);
+    assert.equal(h.broadcasts[1].event.message, review.message);
+  });
+
+  it("keeps a retried batch intact and lets a fresh key explicitly resend an open mark", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const mark = async () => (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const submit = async (fields) => (await h.req("/v1/feedback/submit", { method: "POST", body: JSON.stringify(fields) })).json();
+    const first = await mark();
+    const batch = await submit({ idempotencyKey: "batch" });
+    assert.deepEqual(batch.markIds, [first.id]);
+    const second = await mark();
+    assert.deepEqual(await submit({ idempotencyKey: "batch" }), batch);
+    const resend = await submit({ idempotencyKey: "resend", markIds: [first.id] });
+    assert.deepEqual(resend.markIds, [first.id]);
+    assert.equal(resend.seq, second.seq + 1);
+    const again = await submit({ idempotencyKey: "again", markIds: [first.id] });
+    assert.deepEqual(again.markIds, [first.id]);
+    assert.equal(again.seq, resend.seq + 1);
+    assert.deepEqual((await submit({})).markIds, [second.id]);
+  });
+
+  it("accepts a 128-character feedback key and treats a null body as an implicit batch", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const submit = (headers) => h.req("/v1/feedback/submit", { method: "POST", body: "null", headers });
+    const headers = { "Idempotency-Key": "x".repeat(128) };
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    const first = await submit(headers);
+    assert.equal(first.status, 200);
+    const receipt = await first.json();
+    assert.deepEqual(receipt.markIds, [id]);
+    assert.deepEqual(await (await submit(headers)).json(), receipt);
+    assert.equal((await submit()).status, 200);
+  });
+
+  it("rejects invalid feedback retry keys before committing a review", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    for (const idempotencyKey of ["", 42, ["key"], "x".repeat(129)]) {
+      const body = JSON.stringify({ message: "First pass", idempotencyKey });
+      const res = await h.req("/v1/feedback/submit", { method: "POST", body });
+      assert.equal(res.status, 400);
+      assert.deepEqual((await res.json()).error, { code: "bad_request", message: "invalid idempotency key" });
+    }
+    assert.deepEqual(h.broadcasts, []);
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
@@ -1080,6 +1146,7 @@ describe("Cloudflare access rules", () => {
     assert.equal((await writer("PUT", "/v1/cards/new", card)).status, 200);
     await failure(writer("PUT", "/v1/cards/one", { ...card, baseVersion: undefined }), 403, "forbidden", "missing edit scope");
     await failure(editor("POST", "/v1/cards/one/fork", { id: "fork" }), 403, "forbidden", "missing required scope: write");
+    await failure(reader("POST", "/v1/feedback/submit", {}), 403, "forbidden", "missing required scope: write");
     const path = `/v1/marks/${mark.id}/reply`;
     await failure(editor("POST", path, { reply: "Done" }), 403, "forbidden", "missing required scope: write");
     for (const stray of [`/x${path}`, `${path}/x`]) await failure(writer("POST", stray, {}), 404, "not_found", `route not found: POST ${stray}`);
