@@ -20,8 +20,8 @@ import {
   type StoredCard,
 } from "./records.ts";
 import { runDatabaseCall } from "./database.ts";
-import { readBoardAtomic, saveRevision, writeBoardRecords } from "./tables.ts";
-import { readCardsByIds } from "./card-rows.ts";
+import { readBoardAtomic, saveRestoredCards, saveRevision, writeBoardRecords } from "./tables.ts";
+import { readRevisionNumbers, readCardsByIds } from "./card-rows.ts";
 import { saveIdempotencyEntry } from "./idempotency-rows.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
@@ -203,14 +203,16 @@ export const makeMutate =
 export type Mutate = ReturnType<typeof makeMutate>;
 
 const restoredCards = async (tx: Sql, key: string, board: BoardFile, seq: number, cards: ReadonlyArray<StoredCard>) => {
-  const rows = await tx<{ card: string; rev: number }[]>`
-    select card,max(rev) rev from draugh_history where board=${key} and card is not null group by card`;
-  const newest = new Map(rows.map((row) => [row.card, row.rev]));
+  const nextRev = await readRevisionNumbers(
+    tx,
+    key,
+    cards.map((card) => card.id),
+  );
   const byId = new Map(board.cards.map((card) => [card.id, card]));
   return cards.map((card) => {
     const current = byId.get(card.id);
     if (current?.seq === card.seq) return card;
-    return { ...card, seq, rev: Math.max(card.rev, current?.rev ?? 0, newest.get(card.id) ?? 0) + 1 };
+    return { ...card, seq, rev: nextRev(card.id, current, card.rev) };
   });
 };
 
@@ -243,6 +245,7 @@ export const restoreBoard = async ({ tx, key, seq, markCounter }: Mutation, targ
     },
     { state: next },
   );
+  await saveRestoredCards(tx, key, sha, next);
   await updateBoardHeader(tx, key, {
     sha,
     seq,

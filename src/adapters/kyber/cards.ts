@@ -1,4 +1,4 @@
-import { baseVersionOf, type InstanceId } from "../../domain/board-ids.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
 import { resolveCardKits, resolveCardMeta, resolveCardTitle, resolveComponent } from "../../domain/card-meta.ts";
 import { toggledEdges } from "../../domain/card-edges.ts";
 import type { CardRecord } from "../../domain/board.ts";
@@ -18,7 +18,7 @@ import {
   type Replay,
 } from "./history.ts";
 import { loadCard, loadCards, saveBody, type ReplayedCards, type StoredCard } from "./records.ts";
-import { deleteCardRow, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
+import { deleteCardRow, readRevisionNumbers, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
 import { deleteEdgeRow, deleteTouchingEdgeRows, readEdgeRows, upsertEdgeRow } from "./edge-rows.ts";
 import { detachMarkTargets } from "./mark-rows.ts";
 import { withReplay, withReplayedCards } from "./replay.ts";
@@ -37,6 +37,7 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
   const component = resolveComponent(kind, content);
+  const nextRev = await readRevisionNumbers(m.tx, m.key, [id]);
   return {
     id,
     kind,
@@ -44,7 +45,7 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
     seq: m.seq,
     author,
     baseVersion: baseVersionOf(content),
-    rev: (current?.rev ?? 0) + 1,
+    rev: nextRev(id, current),
     updatedAt: new Date().toISOString(),
     frame: await revisionFrame(m, input, current),
     ...(kits === undefined ? {} : { kits }),
