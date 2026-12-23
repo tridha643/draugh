@@ -45,12 +45,11 @@ interface RevertCardInput {
 
 export type MutationEvent<A> = (value: A, nextSeq: number) => DeskEvent | null;
 
-interface Submission {
+export type Submission = {
   readonly seq: number;
   readonly submittedAt: string;
   readonly markIds: readonly MarkId[];
-  readonly replayed: boolean;
-}
+} & ({ readonly replayed: true } | { readonly replayed: false; readonly marks: ReadonlyArray<MarkRecord> });
 
 export interface MarkUpdate {
   readonly mark: MarkRecord;
@@ -141,7 +140,7 @@ export interface BoardStoreShape {
     author: InstanceId,
     request: SubmitFeedbackRequest,
     eventOf?: MutationEvent<Submission>,
-  ) => Effect.Effect<Submission, InternalError | ConflictError>;
+  ) => Effect.Effect<Submission, InternalError | ConflictError | BadRequestError | NotFoundError>;
   readonly readMarks: () => Effect.Effect<ReadonlyArray<MarkRecord>, InternalError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
