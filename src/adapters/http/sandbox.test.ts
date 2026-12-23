@@ -1009,6 +1009,11 @@ describe("adapters/http/sandbox bridge", () => {
       ["a swipe after the shortest gap", "16,1 80,-1 16,-4,3", "board board card"],
       ["a sideways swipe", "16,1 100,0,1 16,0,9", "board board card"],
       ["a steady new swipe after momentum", "16,1 100,-20 16,-20", "board card card"],
+      [
+        "a slowing pan and a paused reversal",
+        "16,9 16,6 16,3 16,2 200,-1 16,-3 16,-9 16,-14",
+        "board board board board board board board board",
+      ],
       ["a pause and accelerating reversal", "16,10 200,-1 16,-3 16,-9 16,-14", "board board board board board"],
       ["momentum after a busy page", "112,-70 16,-10 0,-9 33,-18", "board board board board"],
       ["a gesture that speeds up without a gap", "79,-1 16,-30", "board board"],

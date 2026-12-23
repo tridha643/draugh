@@ -91,10 +91,13 @@ describe("createCardWheel", () => {
     expect(reader.scrollTop).toBe(steps.reduce<number>((sum, dy) => sum + dy, 0));
   });
 
-  it("keeps a steady Board pan on the Board when fingers pause and reverse over a selected Card", () => {
+  it.each([
+    { pan: [10, 10, 10] },
+    { pan: [12, 9, 6, 3, 2] },
+  ])("keeps a Board pan $pan on the Board when fingers pause and reverse over a selected Card", ({ pan }) => {
     const { reader, wheel } = mountTraceCard(1);
     reader.scrollTop = 150;
-    for (const dy of [10, 10, 10]) wheel(document.body, dy);
+    for (const dy of pan) wheel(document.body, dy);
     expect(wheel(reader, -1, 200)).toBe(false);
     for (const dy of [-3, -9, -14]) expect(wheel(reader, dy)).toBe(false);
     expect(reader.scrollTop).toBe(150);

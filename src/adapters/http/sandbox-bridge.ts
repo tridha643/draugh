@@ -364,7 +364,8 @@ export const BRIDGE_TEMPLATE = `(() => {
   const startsSwipe = (event, wait) => {
     const distance = Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY));
     if (wait >= ${SWIPE_GAP_MS}) {
-      swipeAbove = wait <= ${WHEEL_LOCK_MS} && lastStep <= ${FADING_STEP_PX} ? Math.max(${FADING_STEP_PX}, lastStep * 2) : Infinity;
+      const mayRestart = wait <= ${WHEEL_LOCK_MS} && lastStep <= ${FADING_STEP_PX} && distance >= lastStep;
+      swipeAbove = mayRestart ? Math.max(${FADING_STEP_PX}, lastStep * 2) : Infinity;
     }
     lastStep = distance;
     if (distance <= swipeAbove) return false;
