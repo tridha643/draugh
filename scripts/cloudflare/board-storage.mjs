@@ -6,10 +6,10 @@ import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
+import { PALETTES } from "../../src/domain/board-values.ts";
 
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
-const PALETTES = ["light", "peach", "black", "night", "claude"];
 const CARD_KINDS = ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"];
 const storedKind = (kind) => kind === "x-post" ? "json" : kind;
 function readStoredBoard(json) {

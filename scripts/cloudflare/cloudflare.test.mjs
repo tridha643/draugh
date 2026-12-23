@@ -1620,6 +1620,27 @@ describe("Cloudflare access rules", () => {
     assert.equal(h.store.getCard("main", "one").baseVersion, `${digest}0`);
   });
 
+  it("saves and draws the Claude palette, and names every palette to agents", async () => {
+    const h = setup();
+    const set = (palette) => h.req("/v1/palette", { method: "PUT", body: JSON.stringify({ palette }) });
+    assert.equal((await set("claude")).status, 200);
+    assert.equal(h.store.workspaceView().palette, "claude");
+    await failure(set("neon"), 400, "bad_request", "invalid palette: neon");
+
+    const draw = (palette) => renderSandboxHtml({ id: "one", kind: "md", content: "# One" }, palette, ORIGIN);
+    assert.match(draw("claude"), /<html data-palette="claude">.*--desk-ground:var\(--ground-claude\)/);
+    assert.equal(draw("neon"), draw("night"));
+
+    const list = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const { result } = await list.json();
+    assert.deepEqual(result.tools.find((tool) => tool.name === "set_palette"), {
+      name: "set_palette",
+      description: "Switch board palette (light | peach | black | night | claude).",
+      inputSchema: { type: "object", required: ["palette"], properties: { palette: { type: "string" }, board: { type: "string" } } },
+    });
+    assert.match(await (await h.req("/guide")).text(), /Light, Cream Peach, Black, Night, and Claude/);
+  });
+
   it("serves agent guides from the backend and the sign-in page elsewhere", async () => {
     const h = setup();
     const owner = { authorization: `Bearer ${h.ownerToken}` };

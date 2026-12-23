@@ -1,6 +1,7 @@
 import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
+import { PALETTES } from "../../src/domain/board-values.ts";
 import { StorageError } from "./board-storage.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 
@@ -62,7 +63,7 @@ const TOOLS = [
   toolSpec("board_feed", "Read recent cross-board activity events.", { limit: { type: "integer" } }),
   toolSpec("read_trace", "Read board Timeline trace steps.", { limit: { type: "integer" }, board: { type: "string" } }),
   toolSpec("sync_trace", "Sync trace steps into the board Timeline.", { source: { type: "string" }, steps: { type: "array" }, board: { type: "string" } }, ["steps"]),
-  toolSpec("set_palette", "Switch board palette (light | peach | black | night | claude).", { palette: { type: "string" }, board: { type: "string" } }, ["palette"]),
+  toolSpec("set_palette", `Switch board palette (${PALETTES.join(" | ")}).`, { palette: { type: "string" }, board: { type: "string" } }, ["palette"]),
   toolSpec("upload_asset", "Upload a base64-encoded asset to R2 under /a/<id>.<ext>.", { mimeType: { type: "string" }, dataBase64: { type: "string" } }, ["mimeType", "dataBase64"]),
 ];
 

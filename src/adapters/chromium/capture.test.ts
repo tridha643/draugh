@@ -201,6 +201,7 @@ describe("adapters/chromium/capture", () => {
     expect(peach).toContain("Previous slide");
     expect(markOverlaySvg(mark, "peach", cropBoxOf(mark.target))).toContain('stroke="#d62839"');
     expect(markOverlaySvg(mark, "black", cropBoxOf(mark.target))).toContain('stroke="#f43f5e"');
+    expect(markOverlaySvg(mark, "claude", cropBoxOf(mark.target))).toContain('stroke="#f43f5e"');
     expect(
       await cardMarkup(card({ content: '<html><head></head><body class="x"><main>hi</main></body></html>' }), "night"),
     ).toContain('<body class="x"><svg');
