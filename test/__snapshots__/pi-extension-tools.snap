@@ -480,7 +480,7 @@
     {
       "name": "draugh_list_marks",
       "label": "Draugh Marks",
-      "description": "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Pass nextSeq as since with the same filters to continue.",
+      "description": "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Start with cursor='' and pass nextCursor as cursor with the same board and filters until null. Use the final nextSeq as since for later changes.",
       "promptSnippet": "List open marks and sticky notes on a Draugh board.",
       "promptGuidelines": [
         "Use draugh_list_marks to inspect current marks and check submittedAt. For a submitted batch, address only the named marks."
@@ -503,11 +503,15 @@
           },
           "since": {
             "type": "number",
-            "description": "Only marks with seq after this cursor."
+            "description": "Only marks changed after this board sequence."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Empty string for page one, then nextCursor."
           },
           "limit": {
             "type": "number",
-            "description": "Page size from 1 to 50. Defaults to 50."
+            "description": "1 to 50, default 50. Without cursor, pages include all ties at the limit."
           },
           "authorKind": {
             "type": "string",

@@ -4050,6 +4050,25 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
     expect((await call(base, "/v1/board?fields=")).status).toBe(400);
   });
 
+  it("pages tied marks after a deletion even when the first mark changes between requests", async () => {
+    const card = makeCard("hero");
+    const target = { cardId: card.id, x: 0, y: 0, w: 10, h: 10 };
+    const { base } = await harness({
+      cards: [card],
+      marks: [makeMark("m10", { seq: 2, target }), makeMark("m2", { seq: 3, target })],
+    });
+    await call(base, "/v1/cards/hero", { method: "DELETE" });
+    const page = async (cursor: string) =>
+      bodyAs<{ nextCursor: string | null }>(await call(base, `/v1/marks?limit=1&fields=id,seq&cursor=${cursor}`));
+    const first = await page("");
+    expect(first).toEqual({ items: [{ id: "m2", seq: 4 }], nextSeq: 3, nextCursor: expect.any(String) });
+    expect(await page(first.nextCursor!)).toEqual({ items: [{ id: "m10", seq: 4 }], nextSeq: 4, nextCursor: null });
+    await call(base, "/v1/marks/m2", { method: "PATCH", json: { text: "new" } });
+    const second = await page(first.nextCursor!);
+    expect(second).toEqual({ items: [{ id: "m10", seq: 4 }], nextSeq: 4, nextCursor: expect.any(String) });
+    expect(await page(second.nextCursor!)).toEqual({ items: [{ id: "m2", seq: 5 }], nextSeq: 5, nextCursor: null });
+  });
+
   it("supports opt-in keyset cursors and NDJSON across feed, marks, trace, and histories", async () => {
     const { base } = await harness({
       cards: [

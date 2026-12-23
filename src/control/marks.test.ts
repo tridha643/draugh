@@ -21,6 +21,7 @@ import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../domain/canvas-
 import type { CardRecord } from "../domain/board.ts";
 import type { Edge } from "../domain/card-edges.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
+import { encodeIndexCursor } from "../domain/projection.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { EventBus } from "../ports/events.ts";
 import { ackMark, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
@@ -115,6 +116,30 @@ describe("control/marks listMarks", () => {
     const three = await run(listMarks({ status: "all", limit: 3 }, agentCaller));
     expect(three.items.map((m) => m.id)).toEqual(["m2", "m3", "m1"]);
     expect(three.nextSeq).toBe(4);
+  });
+
+  it("keeps the watermark behind a split sequence and applies filters before paging", async () => {
+    const { run } = harness({
+      marks: [
+        makeMark("m9", { seq: 1 }),
+        makeMark("m2", { seq: 2 }),
+        makeMark("m3", { seq: 2, authorKind: "agent" }),
+        makeMark("m4", { seq: 2 }),
+        makeMark("m5", { seq: 6 }),
+      ],
+    });
+    const query = { since: 1, limit: 1, authorKind: "human" } as const;
+    const first = await run(listMarks({ ...query, cursor: "" }, agentCaller));
+    expect(await run(listMarks({ cursor: encodeIndexCursor(1), limit: 1 }, agentCaller))).toEqual(first);
+    expect(first).toMatchObject({ items: [{ id: "m2" }], nextSeq: 1 });
+    const second = await run(listMarks({ ...query, cursor: first.nextCursor! }, agentCaller));
+    expect(second).toMatchObject({ items: [{ id: "m4" }], nextSeq: 5 });
+    expect(await run(listMarks({ ...query, cursor: second.nextCursor! }, agentCaller))).toMatchObject({
+      items: [{ id: "m5" }],
+      nextSeq: 6,
+      nextCursor: null,
+    });
+    expect(await run(listMarks(query, agentCaller))).toMatchObject({ items: [{ id: "m2" }, { id: "m4" }], nextSeq: 5 });
   });
 
   it("403s without read scope", async () => {

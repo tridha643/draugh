@@ -8,15 +8,19 @@ export const listMarksTool = defineBoardTool({
   name: "list_marks",
   title: "List marks",
   description:
-    "List current marks and sticky notes, including drafts. Defaults to open marks by both humans and agents. Use authorKind='human' for human feedback and status='all' to include resolved marks. Pass nextSeq as since on the same board with the same filters to continue.",
+    "List current marks and sticky notes, including drafts. Defaults to open marks by both humans and agents. Use authorKind='human' for human feedback and status='all' to include resolved marks. Start with cursor='' and pass nextCursor as cursor with the same board and filters until null. Use the final nextSeq as since for later changes.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     status: ListMarksQuery.fields.status.annotate({ description: "Which marks to return.", default: "open" }),
     cardId: ListMarksQuery.fields.cardId.annotate({ description: "Only marks targeting this card." }),
-    since: ListMarksQuery.fields.since.annotate({ description: "Only marks with seq after this cursor." }),
-    limit: ListMarksQuery.fields.limit.annotate({ description: "Marks per page, 1 to 50.", default: 50 }),
+    since: ListMarksQuery.fields.since.annotate({ description: "Only marks changed after this board sequence." }),
+    cursor: ListMarksQuery.fields.cursor.annotate({ description: "Empty string for page one, then nextCursor." }),
+    limit: ListMarksQuery.fields.limit.annotate({
+      description: "1 to 50. Without cursor, pages include all ties at the limit.",
+      default: 50,
+    }),
     authorKind: ListMarksQuery.fields.authorKind.annotate({
       description: "'human' for the human's red-pen marks only, 'agent' for agent sticky notes only; omit for both.",
     }),
