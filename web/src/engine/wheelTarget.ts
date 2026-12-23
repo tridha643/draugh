@@ -16,6 +16,7 @@ export interface WheelHitInfo {
   readonly vertical: boolean;
 }
 
+const WHEEL_GESTURE_GAP_MS = 150;
 const SWIPE_GAP_MS = 80;
 const FADING_STEP_PX = 3;
 
@@ -33,6 +34,14 @@ function swipeStart(last: WheelStep, step: WheelStep, ramp: WheelStep | undefine
   return distance(last) <= FADING_STEP_PX && distance(step) >= distance(last) ? last : undefined;
 }
 
+// why: a busy page can combine several 60 Hz ticks into one. A slower step in the same direction needs a second sample.
+function couldBeMerged(last: WheelStep, step: WheelStep): boolean {
+  const wait = step.timeStamp - last.timeStamp;
+  if (wait >= WHEEL_GESTURE_GAP_MS || pointerMoved(last, step)) return false;
+  const sameWay = last.deltaX * step.deltaX + last.deltaY * step.deltaY > 0;
+  return sameWay && distance(step) < distance(last) * (wait * 60 / 1000);
+}
+
 export function createSwipeDetector(): (event: WheelStep) => boolean {
   let previous: WheelStep | undefined;
   let ramp: WheelStep | undefined;
@@ -43,6 +52,7 @@ export function createSwipeDetector(): (event: WheelStep) => boolean {
     if (!last) return false;
     ramp = swipeStart(last, step, ramp);
     if (!ramp || distance(step) <= Math.max(FADING_STEP_PX, distance(ramp) * 2)) return false;
+    if (ramp === last && couldBeMerged(last, step)) return false;
     const reversing = ramp.deltaX * deltaX + ramp.deltaY * deltaY < 0;
     const fresh = ramp === last || !reversing || pointerMoved(ramp, step);
     ramp = undefined;

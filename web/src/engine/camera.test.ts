@@ -215,6 +215,8 @@ describe("createSwipeDetector", () => {
 
   it.each([
     ["momentum fading out", [[0, 40], [16, 20], [16, 8], [33, 2], [60, 1], [90, 1], [60, 1]]],
+    ["a busy page combining the last few ticks", [[0, 8], [16, 4], [16, 3], [120, 15], [16, 2], [16, 1]]],
+    ["a busy page combining a slow tail", [[0, 4], [16, 2], [120, 9], [16, 1], [16, 1]]],
     ["momentum after a busy page", [[0, 12], [16, 11], [112, 70], [16, 10], [0, 9], [33, 18]]],
     ["a gesture after a full pause", [[0, 40], [WHEEL_LOCK_MS + 1, 1], [16, 30]]],
     ["a gesture that speeds up without a gap", [[0, 1], [79, 1], [16, 30]]],
