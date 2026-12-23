@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
-import { connectCards, drawCanvas, mutateCanvas, setHumanCanvas } from "../../control/canvas.ts";
+import { connectCards, drawCanvas, mutateCanvas, readAnnotations, setHumanCanvas } from "../../control/canvas.ts";
 import { deleteCard, placeCard, sendTestCard, writeCard } from "../../control/cards.ts";
 import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf } from "../../domain/board-ids.ts";
@@ -215,6 +215,24 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(ids).toEqual(expect.arrayContaining(["left", "right"]));
       expect(ids.filter((id) => id.startsWith("an-"))).toHaveLength(2);
       expect(board.agentPrimitives.map((p) => p.id).toSorted()).toEqual(["bottom", "top"]);
+    }));
+  it("retains annotation membership across reopens and replaces the parts in one commit", () =>
+    withTempBoard(async (dir) => {
+      const bus = makeFakeEventBus();
+      const on = <A, E>(store: BoardStoreShape, effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+        run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
+      const first = await openWithCards(dir, ["a"]);
+      const targets = [{ kind: "card", id: "a" }] as const;
+      const id = "scope";
+      await on(first, annotateBoard({ kind: "highlight", id, targets, title: "Title" }, agentCaller));
+      const reopened = await open(dir);
+      const around = await on(reopened, readAnnotations({ cardId: cid("a") }, agentCaller));
+      expect(around.shapes.map((s) => s.id)).toEqual(["scope", "scope-label"]);
+      await on(reopened, annotateBoard({ kind: "highlight", id, targets, shape: "frame" }, agentCaller));
+      const board = await run((await open(dir)).snapshot());
+      expect(board.seq).toBe(3);
+      expect(board.canvasShapes).toEqual([]);
+      expect(board.canvasFrames).toMatchObject([{ id, annotation: { id, kind: "highlight" } }]);
     }));
   it("saves nothing when a canvas edit fails", () =>
     withTempBoard(async (dir) => {

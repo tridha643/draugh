@@ -1,5 +1,5 @@
 import { ARROWHEADS, GEO_KINDS, STROKE_STYLES, FILL_STYLES } from "./geo.ts";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import {
   AckStatus,
   AuthorKind,
@@ -18,6 +18,7 @@ import {
 import { MAX_CONTROLS } from "./card-props.ts";
 import {
   AgentPrimitive,
+  AnnotationId,
   ArrowBinding,
   CanvasFrame,
   CanvasRough,
@@ -306,9 +307,9 @@ const ServerFilled = {
 };
 
 const CanvasShapeInput = Schema.Union([
-  Schema.Struct({ ...CanvasStroke.fields, ...ServerFilled }),
-  Schema.Struct({ ...CanvasRough.fields, ...ServerFilled }),
-  Schema.Struct({ ...CanvasText.fields, ...ServerFilled }),
+  Schema.Struct({ ...Struct.omit(CanvasStroke.fields, ["annotation"]), ...ServerFilled }),
+  Schema.Struct({ ...Struct.omit(CanvasRough.fields, ["annotation"]), ...ServerFilled }),
+  Schema.Struct({ ...Struct.omit(CanvasText.fields, ["annotation"]), ...ServerFilled }),
 ]);
 export type CanvasShapeInput = typeof CanvasShapeInput.Type;
 
@@ -352,7 +353,10 @@ const ShapePatch = Schema.Struct({
 });
 export type ShapePatch = typeof ShapePatch.Type;
 
-const CanvasFrameInput = Schema.Struct({ ...CanvasFrame.fields, id: Schema.optionalKey(CanvasFrame.fields.id) });
+const CanvasFrameInput = Schema.Struct({
+  ...Struct.omit(CanvasFrame.fields, ["annotation"]),
+  id: Schema.optionalKey(CanvasFrame.fields.id),
+});
 export type CanvasFrameInput = typeof CanvasFrameInput.Type;
 
 const FramePatch = Schema.Struct({
@@ -382,8 +386,6 @@ export const MutateCanvasRequest = Schema.Struct({
   deleteFrameIds: capped(ShapeId, MAX_CANVAS_FRAMES),
 });
 export type MutateCanvasRequest = typeof MutateCanvasRequest.Type;
-
-const AnnotationId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i)));
 
 const AnnotationRef = Schema.Struct({ kind: Schema.Literals(["card", "shape", "frame"]), id: ShapeId });
 
@@ -1372,8 +1374,8 @@ Lead with the answer or change and why. Use \`working\` for unfinished work. Onl
   or \`add_callout\` alone for a caption. It includes the outline.
 - \`add_callout\` points to a \`target\` by \`kind\` and \`id\` (card, frame or shape). Pick a clear
   \`side\` and \`style\` (label or box). \`add_highlight\` can enclose 1–50 objects in a rect, ellipse or frame.
-- Reuse the annotation \`id\` for follow-ups. When switching tools, remove superseded parts
-  with \`mutate_canvas\`. Check \`board_snapshot\` for duplicates.
+- Reuse the annotation \`id\` to replace its parts, even when switching tools. Find it on
+  each part as \`annotation.id\` in \`read_annotations\`.
 - \`create_note\` accepts \`pin: { kind, id }\`, optional card \`section: { selector, textSnippet? }\`
   or \`at: { x, y }\`. Agent notes skip \`userFeedback[]\`. Use \`update_note\` and \`resolve_note\` on your own notes.
 

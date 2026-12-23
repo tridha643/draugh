@@ -64,7 +64,17 @@ export const SectionAnchor = Schema.Struct({
   fitPadding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
 });
 
+export const AnnotationId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i)));
+
 const Membership = {
+  annotation: Schema.optionalKey(
+    Schema.Struct({
+      id: AnnotationId,
+      kind: Schema.Literals(["callout", "highlight"]),
+      partId: ShapeId,
+      cardIds: Schema.Array(ShapeId).pipe(Schema.check(Schema.isMaxLength(50))),
+    }),
+  ),
   groupId: Schema.optionalKey(ShapeId),
   parentId: Schema.optionalKey(ShapeId),
   locked: OptionalFlag,

@@ -59,15 +59,23 @@ const without = <T extends { readonly id: string }>(current: ReadonlyArray<T>, i
   return current.filter((item) => !drop.has(item.id));
 };
 
-export const changeItems = <T extends { readonly id: string }>(
+export const changeItems = <T extends CanvasShape | CanvasFrame>(
   current: ReadonlyArray<T>,
   upserts: ReadonlyArray<T>,
   deleteIds: ReadonlyArray<string>,
   order: ReadonlyArray<string> = [],
 ): ReadonlyArray<T> => {
   const rank = new Map(order.map((id, index) => [id, index]));
+  // why: browser edits omit server-owned annotation fields.
+  const previous = new Map(current.map((item) => [item.id, item]));
+  const edits = upserts.map((item) => {
+    const old = previous.get(item.id);
+    if (!old?.annotation) return item;
+    if ("kind" in old && (!("kind" in item) || old.kind !== item.kind || old.seed !== item.seed)) return item;
+    return { ...item, annotation: old.annotation };
+  });
   let last = -1;
-  return without(upsertById(current, upserts), deleteIds)
+  return without(upsertById(current, edits), deleteIds)
     .map((item) => ({ item, rank: (last = rank.get(item.id) ?? last) }))
     .toSorted((a, b) => a.rank - b.rank)
     .map(({ item }) => item);

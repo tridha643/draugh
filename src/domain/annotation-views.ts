@@ -5,6 +5,7 @@ import type { BoardSummary } from "./board.ts";
 import type { Edge } from "./card-edges.ts";
 import type { Bounds } from "./geo.ts";
 import { enclosingFrames, frameContents } from "./frame-contents.ts";
+import { annotationOf, withLegacyCallouts } from "./annotation-parts.ts";
 import { shapeBounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import type { Side } from "./placement.ts";
@@ -44,6 +45,7 @@ interface AnnotationsFilter {
 }
 
 const touchesCard = (shape: CanvasShape, cardId: CardId): boolean =>
+  annotationOf(shape)?.cardIds.includes(cardId) === true ||
   shape.cardId === cardId ||
   ("x1" in shape &&
     [shape.startBinding, shape.endBinding].some((b) => b?.targetKind === "card" && b.targetId === cardId));
@@ -80,16 +82,19 @@ const resolvedAnnotationsCache = new WeakMap<BoardSummary, Map<CardId | undefine
 
 const framesAroundCard = (board: BoardSummary, cardId: CardId) => {
   const target = board.cards.find((c) => c.id === cardId);
-  return target ? enclosingFrames(board.canvasFrames, target.frame) : [];
+  if (!target) return [];
+  const enclosing = new Set(enclosingFrames(board.canvasFrames, target.frame));
+  return board.canvasFrames.filter((f) => enclosing.has(f) || annotationOf(f)?.cardIds.includes(cardId));
 };
 
 const annotatedCanvas = (board: BoardSummary, cardId: CardId | undefined) => {
   const frames = cardId === undefined ? board.canvasFrames : framesAroundCard(board, cardId);
+  const ink = withLegacyCallouts(board.canvasShapes);
   const withBounds = (shape: CanvasShape) => ({ ...shape, bounds: shapeBounds(shape) });
   if (frames.length === 0 && cardId !== undefined) {
-    return { shapes: board.canvasShapes.filter((s) => touchesCard(s, cardId)).map(withBounds), frames: [] };
+    return { shapes: ink.filter((s) => touchesCard(s, cardId)).map(withBounds), frames: [] };
   }
-  const bounded = board.canvasShapes.map(withBounds);
+  const bounded = ink.map(withBounds);
   const shapes = cardId === undefined ? bounded : bounded.filter((s) => touchesCard(s, cardId));
   return { shapes, frames: frameContents(frames, board.cards, bounded) };
 };
