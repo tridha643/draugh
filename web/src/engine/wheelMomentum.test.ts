@@ -84,6 +84,12 @@ describe("createWheelMomentum", () => {
       expect([tick(6, 100), ...each(4, () => tick(6))]).toEqual(Array(5).fill(fresh));
     });
 
+    it.each([0, 1])("lets a new swipe interrupt a coast after a pair %d ms apart", (gap) => {
+      const tick = pan([13, 12, 6]);
+      expect([tick(3, 52), tick(4, 0), tick(2, 50), tick(4, gap)]).toEqual(Array(4).fill(held));
+      expect([tick(10, 40), tick(10, 0), tick(10, 33)]).toEqual([fresh, fresh, fresh]);
+    });
+
     it.each([
       [[30, 12, 3, 1], 1, 100, held],
       [[13, 12, 6], 10, 1, held],
