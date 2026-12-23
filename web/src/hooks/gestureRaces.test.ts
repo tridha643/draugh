@@ -404,6 +404,72 @@ it("pans over an overflowing card until the card is selected", () => {
   expect(scrollStates.get("a")?.top).toBe(40);
 });
 
+describe("trackpad momentum", () => {
+  let now: number;
+  const coast = (deltas: readonly number[], metaKey = false, target = ".canvas") => {
+    for (const deltaY of deltas) {
+      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, clientX: 150, clientY: 150 });
+      // why: happy-dom drops the modifier keys from a WheelEvent.
+      Object.defineProperties(event, { timeStamp: { value: (now += 16) }, metaKey: { value: metaKey } });
+      flushSync(() => find(target).dispatchEvent(event));
+    }
+  };
+  const view = () => (find(".world") as HTMLElement).style.transform;
+  const frame = () => new Promise((painted) => requestAnimationFrame(painted));
+  const settled = async () => {
+    for (let last = ""; last !== view(); ) {
+      last = view();
+      for (let i = 0; i < 5; i++) await frame();
+    }
+    return view();
+  };
+  const fit = () => press("!", { code: "Digit1", shiftKey: true });
+
+  beforeEach(() => {
+    now = 1000;
+    vi.spyOn(find(".canvas"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 800));
+    window.dispatchEvent(new Event("resize"));
+  });
+
+  it.each([false, true])("finishes Fit while a scroll coasts (reduced motion: %s)", async (reduced) => {
+    const matchMedia = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query.includes("reduced-motion") ? ({ ...matchMedia(query), matches: reduced }) : matchMedia(query));
+    const start = view();
+    fit();
+    const fitted = await settled();
+    expect(fitted).not.toBe(start);
+    coast([4, 30, 80, 76, 72]);
+    fit();
+    coast([68, 64, 60]);
+    await frame();
+    coast([50, 40, 20, 8, 2, 1]);
+    expect(await settled()).toBe(fitted);
+    coast([6]);
+    expect(await settled()).not.toBe(fitted);
+  });
+
+  it("keeps panning when ⌘ goes down during a coast", async () => {
+    coast([4, 30, 80]);
+    coast([76, 60, 30], true);
+    expect(await settled()).toBe("translate(0px, -280px) scale(1)");
+    coast([45], true);
+    expect(await settled()).not.toContain("scale(1)");
+  });
+
+  it("keeps scrolling the selected card when ⌘ goes down during a coast", async () => {
+    scrollStates.set("a", { top: 0, max: 400 });
+    const cardA = '.card[data-card-id="a"]';
+    point(cardA, "pointerdown", 150, 150);
+    point(".canvas", "pointerup", 150, 150);
+    const before = await settled();
+    coast([4, 30, 80], false, cardA);
+    coast([70, 40], true, cardA);
+    expect(scrollStates.get("a")?.top).toBe(224);
+    expect(await settled()).toBe(before);
+  });
+});
+
 const mountAt = async (z: number) => {
   flushSync(() => root.unmount());
   vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ x: 0, y: 0, zoom: z }), setItem: () => undefined, removeItem: () => undefined });

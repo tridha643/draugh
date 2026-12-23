@@ -41,12 +41,12 @@ const isPicked = (cardEl: HTMLElement | null): boolean => cardEl?.matches("[data
 export function createCardWheel(
   cameraRef: React.RefObject<Camera>,
   rootRectRef: React.RefObject<RootRect>,
-): (event: WheelEvent) => boolean {
+): (event: WheelEvent, metaKey?: boolean) => boolean {
   let wheelLock: WheelLockState = { target: null, at: 0 };
 
-  return (event) => {
+  return (event, metaKey = event.metaKey) => {
     const zoom = cameraRef.current.z;
-    if (event.ctrlKey || event.metaKey || zoom < LOD_ZOOM) return false;
+    if (event.ctrlKey || metaKey || zoom < LOD_ZOOM) return false;
     const cardEl = cardUnderWheel(event);
     const cardId = cardEl?.dataset.cardId ?? null;
     const reader = readerIn(cardEl);

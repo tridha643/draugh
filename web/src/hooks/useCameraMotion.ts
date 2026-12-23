@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { prefersReducedMotion } from "../engine/device";
 import {
   applyWheel,
@@ -19,6 +19,7 @@ import {
   type PanVelocity,
   type ZoomSpring,
 } from "../engine/cameraMotion";
+import { createWheelMomentum, type WheelMomentum } from "../engine/wheelMomentum";
 import type { Gesture } from "./gestureTypes";
 import type { RootRect } from "./rootRect";
 
@@ -47,6 +48,7 @@ interface CameraMotionController {
   readonly glideCamera: (rawTarget: Camera, omega?: number) => void;
   readonly flightBase: () => Camera;
   readonly wheelCamera: (input: WheelInput, schedule: () => void) => void;
+  readonly wheelMomentum: WheelMomentum;
 }
 
 export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionController {
@@ -54,6 +56,7 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
   const motionRef = useRef<CameraMotion | null>(null);
   const motionFrameRef = useRef<number | null>(null);
   const motionLastRef = useRef<number | null>(null);
+  const [wheelMomentum] = useState(createWheelMomentum);
 
   const cancelCameraMotion = useCallback((): boolean => {
     const active = motionRef.current !== null || motionFrameRef.current !== null;
@@ -145,6 +148,7 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
 
   const glideCamera = useCallback(
     (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
+      wheelMomentum.ignoreRest();
       const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
       if (prefersReducedMotion()) {
         cancelCameraMotion();
@@ -155,7 +159,7 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
       const velocity = previous?.kind === "glide" ? previous.velocity : ZERO_GLIDE_VELOCITY;
       runCameraMotion({ kind: "glide", target, velocity, omega });
     },
-    [applyCamera, cancelCameraMotion, runCameraMotion],
+    [applyCamera, cancelCameraMotion, runCameraMotion, wheelMomentum],
   );
 
   const flightBase = useCallback((): Camera => {
@@ -184,5 +188,5 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
     [cancelCameraMotion, runCameraMotion],
   );
 
-  return { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera };
+  return { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera, wheelMomentum };
 }

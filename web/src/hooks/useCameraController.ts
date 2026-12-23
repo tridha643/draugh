@@ -60,7 +60,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
   viewportRef.current = viewport;
 
   const { camera, cameraRef, cameraRestoredRef, liveZoom, applyCamera } = useAppliedCamera(options);
-  const { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera } =
+  const { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera, wheelMomentum } =
     useCameraMotion({ ...options, cameraRef, rootRectRef, applyCamera });
   const framing = useCameraFraming({
     ...options,
@@ -107,6 +107,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     applyCamera,
     cancelCameraMotion,
     wheelCamera,
+    wheelMomentum,
   });
 
   return {

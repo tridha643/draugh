@@ -11,6 +11,7 @@ import {
 } from "../engine/camera";
 import type { ForwardedKey, ForwardedWheel } from "../engine/forwardedInput";
 import { createFrameBatch } from "../engine/frameBatch";
+import type { WheelMomentum } from "../engine/wheelMomentum";
 import type { Board } from "../types";
 import type { Gesture } from "./gestureTypes";
 import type { Point } from "../../../src/domain/geo";
@@ -35,6 +36,7 @@ interface UseViewportInputOptions {
   readonly applyCamera: (raw: Camera, immediateCommit: boolean | "hold") => void;
   readonly cancelCameraMotion: () => boolean;
   readonly wheelCamera: (input: WheelInput, schedule: () => void) => void;
+  readonly wheelMomentum: WheelMomentum;
 }
 
 function parseForwardedInput(data: unknown) {
@@ -83,6 +85,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     applyCamera,
     cancelCameraMotion,
     wheelCamera,
+    wheelMomentum,
   } = options;
 
   useEffect(() => {
@@ -111,7 +114,8 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       const zooming = event.ctrlKey || event.metaKey;
       const isSafariPinchEcho = zooming && safariPinch !== null;
       if (isSafariPinchEcho) return;
-      if (handleCardWheel(event)) return;
+      const tick = wheelMomentum.read(event, event.timeStamp);
+      if (tick === "ignored" || handleCardWheel(event, tick.metaKey)) return;
       const anchor = pointInRoot(rootRectRef.current, event.clientX, event.clientY);
       wheelCamera(
         {
@@ -119,7 +123,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
           deltaY: event.deltaY,
           deltaMode: event.deltaMode,
           ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
+          metaKey: tick.metaKey,
           ...anchor,
         },
         wheelFrame.schedule,
@@ -163,13 +167,15 @@ export function useViewportInput(options: UseViewportInputOptions): void {
 
     const onForwardedWheel = (message: ForwardedWheel, anchor: Point): void => {
       if ((message.ctrlKey || message.metaKey) && safariPinch) return;
+      const tick = wheelMomentum.read(message, performance.now());
+      if (tick === "ignored") return;
       wheelCamera(
         {
           deltaX: message.deltaX,
           deltaY: message.deltaY,
           deltaMode: message.deltaMode,
           ctrlKey: message.ctrlKey,
-          metaKey: message.metaKey,
+          metaKey: tick.metaKey,
           ...anchor,
         },
         wheelFrame.schedule,
@@ -237,5 +243,5 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       window.removeEventListener("message", onFrameMessage);
       window.removeEventListener("resize", syncRect);
     };
-  }, [applyCamera, cancelCameraMotion, gestureRef, rootRef, wheelCamera]);
+  }, [applyCamera, cancelCameraMotion, gestureRef, rootRef, wheelCamera, wheelMomentum]);
 }
