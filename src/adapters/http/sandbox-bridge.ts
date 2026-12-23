@@ -7,6 +7,8 @@ export const OSCILLATION_WINDOW_MS = 250;
 export const TRAILING_MEASURE_MS = 350;
 
 export const WHEEL_LOCK_MS = 350;
+const SWIPE_GAP_MS = 80;
+const FADING_STEP_PX = 3;
 
 // why: Safari gives scrolling, 3D, blurred, fixed and animated content its own layer, and one inside the Board makes the whole Board a full-size layer.
 const LAYER_CHECK_FIRST_MS = 400;
@@ -357,13 +359,28 @@ export const BRIDGE_TEMPLATE = `(() => {
     const max = horizontal ? root.scrollWidth - (window.innerWidth || 0) : root.scrollHeight - (window.innerHeight || 0);
     return delta < 0 ? pos > 0 : pos < max - 1;
   };
-  let wheelOwner = "", wheelAt = -Infinity;
+  let wheelOwner = "", wheelAt = -Infinity, lastStep = Infinity, swipeAbove = Infinity, scrollRest = 0;
+  // The iframe moves with the Board, so its local pointer coordinates cannot identify a new swipe.
+  const startsSwipe = (event, wait) => {
+    const distance = Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY));
+    if (wait >= ${SWIPE_GAP_MS}) {
+      const mayRestart = wait <= ${WHEEL_LOCK_MS} && lastStep <= ${FADING_STEP_PX} && distance >= lastStep;
+      swipeAbove = mayRestart ? Math.max(${FADING_STEP_PX}, lastStep * 2) : Infinity;
+    }
+    lastStep = distance;
+    if (distance <= swipeAbove) return false;
+    swipeAbove = Infinity;
+    return true;
+  };
   addEventListener("wheel", (event) => {
+    // Native scroll momentum still belongs to the Card if a modifier is pressed mid-gesture.
+    if (!event.cancelable) { wheelOwner = "native"; return; }
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom) {
-      const fresh = event.timeStamp - wheelAt <= ${WHEEL_LOCK_MS};
+      const wait = event.timeStamp - wheelAt, swiped = startsSwipe(event, wait);
       wheelAt = event.timeStamp;
-      wheelOwner = fresh ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
+      const held = wheelOwner !== "native" && wait <= ${WHEEL_LOCK_MS} && !swiped;
+      wheelOwner = held ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
       if (wheelOwner === "card") return;
     }
     event.preventDefault();
@@ -406,7 +423,11 @@ export const BRIDGE_TEMPLATE = `(() => {
     if (data.type === "desk:still") setStill(Boolean(data.on));
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
-      if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
+      // Safari drops the fraction of a pixel, so a slow scroll would stand still. Carry it into the next step.
+      const top = scrollRest + data.dy, wanted = window.scrollY + top;
+      window.scrollBy({ top, behavior: "instant" });
+      const missed = wanted - window.scrollY;
+      scrollRest = Math.abs(missed) < 1 ? missed : 0;
       reportScroll();
     }
     if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && typeof data.x === "number" && typeof data.y === "number") {

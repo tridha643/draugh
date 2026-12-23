@@ -20,7 +20,7 @@ import {
   noteWritingCamera,
 } from "./camera";
 import { cameraKey, parseSavedCamera } from "./savedCamera";
-import { hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
+import { BOARD_WHEEL, createSwipeDetector, hasScrollRoom, resolveWheelTarget, WHEEL_LOCK_MS } from "./wheelTarget";
 import {
   MIN_FLING_PX_PER_S,
   PAN_SPEED_KEPT_PER_MS,
@@ -166,13 +166,13 @@ describe("resolveWheelTarget", () => {
   const idle = { target: null, at: 0 } as const;
 
   it("pans the canvas over a selected card that cannot scroll (short card, image)", () => {
-    expect(resolveWheelTarget(idle, 1000, { cardId: "img", scrollable: false, vertical: true }).target).toBe("canvas");
+    expect(resolveWheelTarget(idle, 1000, { cardId: "img", scrollable: false, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("pans the canvas on a horizontal two-finger swipe over a vertically scrollable card", () => {
     const swipe = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: false });
-    expect(swipe.target).toBe("canvas");
-    expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+    expect(swipe.target).toBe(BOARD_WHEEL);
+    expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("scrolls a card only while it has room in the wheel direction, then lets a fresh gesture pan", () => {
@@ -181,20 +181,50 @@ describe("resolveWheelTarget", () => {
     const edge = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS, { cardId: "c1", scrollable: false, vertical: false });
     expect(edge.target).toBe("c1");
     const fresh = resolveWheelTarget(edge.next, edge.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", scrollable: false, vertical: true });
-    expect(fresh.target).toBe("canvas");
-    expect(fresh.next).toEqual({ target: "canvas", at: edge.next.at + WHEEL_LOCK_MS + 1 });
+    expect(fresh.target).toBe(BOARD_WHEEL);
+    expect(fresh.next).toEqual({ target: BOARD_WHEEL, at: edge.next.at + WHEEL_LOCK_MS + 1 });
   });
 
   it("keeps a canvas pan on the canvas when the cursor sweeps over a scrollable card", () => {
     const pan = resolveWheelTarget(idle, 1000, { cardId: null, scrollable: false, vertical: true });
-    expect(pan.target).toBe("canvas");
-    expect(resolveWheelTarget(pan.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+    expect(pan.target).toBe(BOARD_WHEEL);
+    expect(resolveWheelTarget(pan.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe(BOARD_WHEEL);
   });
 
   it("drops a card lock when the pointer moves onto another surface", () => {
     const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
     expect(resolveWheelTarget(start.next, 1050, { cardId: "c2", scrollable: true, vertical: true }).target).toBe("c2");
-    expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe("canvas");
+    expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe(BOARD_WHEEL);
+  });
+});
+
+describe("createSwipeDetector", () => {
+  const swipesIn = (steps: readonly (readonly [wait: number, deltaY: number, deltaX?: number])[]): boolean[] => {
+    const startsSwipe = createSwipeDetector();
+    let timeStamp = 1000;
+    return steps.map(([wait, deltaY, deltaX = 0]) => startsSwipe({ deltaX, deltaY, clientX: 0, clientY: 0, timeStamp: (timeStamp += wait) }));
+  };
+
+  it.each([
+    ["a swipe that ramps up", [[0, 9], [16, 1], [100, 1], [16, 3], [16, 7], [16, 15]], 4],
+    ["a swipe after the longest gap", [[0, 20], [16, 3], [WHEEL_LOCK_MS, 8], [16, 16], [16, 17], [16, 40]], 2],
+    ["a swipe back or sideways", [[0, 20], [16, 1], [80, -1], [16, 0, -4]], 3],
+  ] as const)("finds %s once", (_name, steps, at) => {
+    expect(swipesIn(steps)).toEqual(steps.map((_, i) => i === at));
+  });
+
+  it.each([
+    ["momentum fading out", [[0, 40], [16, 20], [16, 8], [33, 2], [60, 1], [90, 1], [60, 1]]],
+    ["a busy page combining the last few ticks", [[0, 8], [16, 4], [16, 3], [120, 15], [16, 2], [16, 1]]],
+    ["a busy page combining a slow tail", [[0, 4], [16, 2], [120, 9], [16, 1], [16, 1]]],
+    ["momentum after a busy page", [[0, 12], [16, 11], [112, 70], [16, 10], [0, 9], [33, 18]]],
+    ["a gesture after a full pause", [[0, 40], [WHEEL_LOCK_MS + 1, 1], [16, 30]]],
+    ["a gesture that speeds up without a gap", [[0, 1], [79, 1], [16, 30]]],
+    ["a slow drag", [[0, 1], [90, 1], [16, 3], [16, 3]]],
+    ["fingers that rest, then turn back at a steady speed", [[0, 6], [228, -6], [16, -7], [16, -6]]],
+    ["a mouse wheel that spins faster", [[0, 40], [120, 40], [60, 40], [20, 40]]],
+  ] as const)("ignores %s", (_name, steps) => {
+    expect(swipesIn(steps)).not.toContain(true);
   });
 });
 
