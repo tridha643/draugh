@@ -10,6 +10,7 @@ import { sharedNoteTone } from "../engine/noteTone";
 import { selectionBounds } from "../engine/inkShapeBounds";
 import { NO_SHAPES } from "../hooks/emptyCollections";
 import { EDGE_TOOLBAR_GAP_PX, worldToScreenBox } from "../hooks/screenScale";
+import { isTouchScreen } from "../engine/device";
 import { CARD_CHROME_PX } from "../engine/sizing";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasGesturesController } from "../hooks/useCanvasGestures";
@@ -75,7 +76,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
       cardCount={selectedCards.length}
       onOpen={input.onOpen}
       onAsk={selectedCards.length ? input.onAsk : undefined}
-      chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
+      chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * (isTouchScreen() ? Math.max(1, camera.z) : camera.z) : 0}
       shapes={selectedShapes}
       onStructure={inkOnly ? sel.onStructure : undefined}
       locked={selectedShapes.some((s) => isItemLocked(board.frames, s))}

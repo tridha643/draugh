@@ -12,7 +12,6 @@ import { useViewportInput } from "./useViewportInput";
 
 export interface UseCameraControllerOptions {
   readonly boardId: string;
-  readonly sidebarOpen: boolean;
   readonly activityOpen: boolean;
   readonly timelineOpen: boolean;
   readonly rootRef: React.RefObject<HTMLDivElement | null>;

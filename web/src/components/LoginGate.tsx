@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
 import type { Identity } from "./accountApi";
+import { loadThemePicker } from "./panelLoaders";
+import type { ThemePickerProps } from "./ThemePicker";
 import "./account.css";
 
 const AccountPanel = lazy(() => import("./Account").then((m) => ({ default: m.AccountPanel })));
 const OAuthReview = lazy(() => import("./OAuthReview").then((m) => ({ default: m.OAuthReview })));
+const ThemePicker = lazy(loadThemePicker);
 const IDENTITY_TIMEOUT_MS = 10_000;
 const UNREACHABLE = "Draugh couldn’t verify your connection. Reconnect and try again.";
 const loading = <p role="status">Loading…</p>;
@@ -35,7 +38,7 @@ async function fetchIdentity(): Promise<Identity | string> {
   }
 }
 
-function AccessRecovery({ error, onClose }: { error: string; onClose?: () => void }) {
+function AccessRecovery({ error, onClose, theme }: { error: string; onClose?: () => void; theme?: ReactNode }) {
   return (
     <section className="account-panel">
       <header>
@@ -56,17 +59,18 @@ function AccessRecovery({ error, onClose }: { error: string; onClose?: () => voi
       ) : (
         <button onClick={() => location.reload()}>Try again</button>
       )}
+      {theme}
     </section>
   );
 }
 
-function WithIdentity({ children, onClose }: { children: (user: Identity) => ReactNode; onClose?: () => void }) {
+function WithIdentity({ children, onClose, theme }: { children: (user: Identity) => ReactNode; onClose?: () => void; theme?: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | string | null>(null);
   useEffect(() => {
     void fetchIdentity().then(setIdentity);
   }, []);
   if (identity === null) return loading;
-  if (typeof identity === "string") return <AccessRecovery error={identity} onClose={onClose} />;
+  if (typeof identity === "string") return <AccessRecovery error={identity} onClose={onClose} theme={theme} />;
   return <Suspense fallback={loading}>{children(identity)}</Suspense>;
 }
 
@@ -87,11 +91,17 @@ export function LoginGate({ children }: { children: ReactNode }) {
   );
 }
 
-export function AccountButton() {
+export function AccountButton(props: ThemePickerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  if (!document.querySelector('meta[name="draugh-login"]')) return null;
+  const label = document.querySelector('meta[name="draugh-login"]') ? "Account" : "Theme";
   const close = () => dialog.current?.close();
+  const theme = (
+    <Suspense fallback={null}>
+      {label === "Account" && <h2>Theme</h2>}
+      <ThemePicker {...props} />
+    </Suspense>
+  );
   return (
     <>
       <button
@@ -102,17 +112,30 @@ export function AccountButton() {
           dialog.current?.showModal();
         }}
       >
-        Account
+        {label}
       </button>
       <dialog
-        aria-label="Account"
+        aria-label={label}
         ref={dialog}
         className="account-dialog"
         onClose={() => setOpen(false)}
         onKeyDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {open && <WithIdentity onClose={close}>{(user) => <AccountPanel user={user} onClose={close} />}</WithIdentity>}
+        {open && label === "Account" && (
+          <WithIdentity onClose={close} theme={theme}>
+            {(user) => <AccountPanel user={user} onClose={close} theme={theme} />}
+          </WithIdentity>
+        )}
+        {open && label === "Theme" && (
+          <section className="account-panel">
+            <header>
+              <h1>Theme</h1>
+              <button onClick={close}>Close</button>
+            </header>
+            {theme}
+          </section>
+        )}
       </dialog>
     </>
   );

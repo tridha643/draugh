@@ -63,7 +63,6 @@ function mountCameraController(): HarnessResult {
     const gestureRef = useRef<Gesture | null>(null);
     controller = useCameraController({
       boardId: "test-board",
-      sidebarOpen: false,
       activityOpen: false,
       timelineOpen: false,
       rootRef,

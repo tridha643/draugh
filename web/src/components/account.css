@@ -76,7 +76,7 @@
 .account-panel [role="status"] {
   color: var(--accent);
 }
-.account-panel :is(a.account-primary, button) {
+.account-panel :is(a.account-primary, button:not([role="radio"])) {
   cursor: pointer;
   border: 1px solid var(--rule);
   border-radius: var(--overlay-inner-radius);

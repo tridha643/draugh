@@ -349,15 +349,15 @@ describe("adapters/card-render/rich-card renderJsonCard", () => {
 });
 
 describe("adapters/card-render/rich-card RICH_CARD_CSS", () => {
-  it("sets Instrument Sans on prose, code, diagrams, and diff lines", () => {
+  it("sets Instrument Sans on prose, code, diagrams, and diff lines, unless the palette names a code font", () => {
     expect(CARD_FONT.startsWith('"Instrument Sans"')).toBe(true);
     expect(RICH_CARD_CSS).toContain(`--desk-font:${CARD_FONT}`);
-    expect(RICH_CARD_CSS).toContain(".desk-md code{font-family:var(--desk-font)");
+    expect(RICH_CARD_CSS).toContain(".desk-md code{font-family:var(--desk-code-font,var(--desk-font))");
     expect(RICH_CARD_CSS).toContain(
-      ".desk-md pre{margin:0;padding:14px 16px;overflow-x:auto;font:400 13.5px/1.6 var(--desk-font)",
+      ".desk-md pre{margin:0;padding:14px 16px;overflow-x:auto;font:400 13.5px/1.6 var(--desk-code-font,var(--desk-font))",
     );
     expect(RICH_CARD_CSS).toContain("--pele-font:var(--desk-font)");
-    expect(RICH_CARD_CSS).toContain("--diffs-font-family:var(--desk-font)");
+    expect(RICH_CARD_CSS).toContain("--diffs-font-family:var(--desk-code-font,var(--desk-font))");
   });
 
   it("maps Pele and diff colors onto the live palette roles", () => {
@@ -378,7 +378,9 @@ describe("adapters/card-render/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain(
       ".desk-code__num{padding-right:14px;text-align:right;color:var(--desk-soft);opacity:0.7;user-select:none",
     );
-    expect(RICH_CARD_CSS).toContain("--desk-term-bg:color-mix(in srgb,#0b0b0f 92%,var(--desk-accent))");
+    expect(RICH_CARD_CSS).toContain(
+      "--desk-term-bg:var(--desk-term-canvas,color-mix(in srgb,#0b0b0f 92%,var(--desk-accent)))",
+    );
     expect(RICH_CARD_CSS).toContain("html:has(.desk-term),html:has(.desk-term) body{background:var(--desk-term-bg)}");
     expect(RICH_CARD_CSS).toContain(";color-scheme:dark}");
     expect(RICH_CARD_CSS).toContain(

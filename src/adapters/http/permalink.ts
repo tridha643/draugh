@@ -38,7 +38,7 @@ const previewHead = (input: PermalinkInput): string => {
 };
 
 const PERMALINK_CSS =
-  "html,body{margin:0;height:100%;background:#101028;color:#e8e8f0;font:400 14px/1.5 system-ui,sans-serif}" +
+  "html,body{margin:0;height:100%;background:#1b1c1d;color:#e8e8f0;font:400 14px/1.5 system-ui,sans-serif}" +
   "main{display:flex;flex-direction:column;height:100%}" +
   "header{padding:12px 20px;font-weight:500;border-bottom:1px solid #2a2a48}" +
   "iframe{flex:1;width:100%;border:0;background:#fff}";

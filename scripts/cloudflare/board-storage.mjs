@@ -9,7 +9,7 @@ import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
-const PALETTES = ["light", "peach", "black", "night"];
+export const PALETTES = ["light", "peach", "black", "night", "claude"];
 const CARD_KINDS = ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"];
 const storedKind = (kind) => kind === "x-post" ? "json" : kind;
 function readStoredBoard(json) {

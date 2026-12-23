@@ -9,7 +9,6 @@ import type { BoardStateHandle } from "./boardStateHandle";
 
 export interface UseBoardChromeOptions {
   readonly boardId: string;
-  readonly sidebarOpen: boolean;
   readonly state: BoardStateHandle;
   readonly stateRef: React.RefObject<BoardStateHandle>;
   readonly appRef: React.RefObject<HTMLDivElement | null>;

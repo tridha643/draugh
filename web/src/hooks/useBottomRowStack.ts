@@ -1,6 +1,9 @@
 import { useLayoutEffect } from "react";
 import { bottomRowStacks, PHONE_ROW_QUERY, phoneRowStacks } from "../engine/chrome";
 
+// why: without the theme switcher, the minimap takes the corner, and it loads too late to measure here.
+const MINIMAP_PX = 166;
+
 export function useBottomRowStack(
   appRef: React.RefObject<HTMLDivElement | null>,
   readonly: boolean,
@@ -13,7 +16,7 @@ export function useBottomRowStack(
       (selector) => app.querySelector<HTMLElement>(selector),
     );
     const measure = (): void => {
-      const [dock = 0, left = 0, right = 0] = parts.map((element) => element?.offsetWidth ?? 0);
+      const [dock = 0, left = 0, right = MINIMAP_PX] = parts.map((element) => element?.offsetWidth);
       const isPhone = typeof matchMedia === "function" && matchMedia(PHONE_ROW_QUERY).matches;
       setStacked(isPhone ? phoneRowStacks(app.clientWidth, dock, left) : bottomRowStacks(app.clientWidth, dock, left, right, parts[1]?.offsetLeft));
     };

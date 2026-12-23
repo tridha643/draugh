@@ -105,9 +105,14 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps): Reac
                 onPointerMove={() => setActive(i)}
                 onClick={() => run(command)}
               >
+                <Icon name={command.icon} size={16} />
                 <span className="cmdk__title">{command.title}</span>
                 {command.current && <span className="cmdk__current">Current</span>}
-                <span className="cmdk__hint">{command.hint ?? (grouped ? "" : command.group)}</span>
+                {command.group === "Actions" && command.hint ? (
+                  <kbd className="cmdk__hint">{command.hint}</kbd>
+                ) : (
+                  <span className="cmdk__hint">{command.hint ?? (grouped ? "" : command.group)}</span>
+                )}
               </div>
             </div>
           ))}

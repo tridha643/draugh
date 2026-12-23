@@ -232,7 +232,7 @@ describe("mountViewer", () => {
     expect(shadow.querySelector(".app")?.hasAttribute("data-readonly")).toBe(true);
     expect(shadow.querySelector('[aria-label="Tools"]')).toBeNull();
     expect(shadow.querySelector(".ws-rail, .ws-toggle")).toBeNull();
-    expect(shadow.querySelector<HTMLElement>(".activity-toggle")?.hidden).toBe(true);
+    expect(shadow.querySelector(".activity-toggle")).toBeNull();
     expect(shadow.querySelector(".canvas")?.getAttribute("data-tool")).toBe("hand");
   });
 

@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BoardSnapshot } from "../engine/activity";
 import { floatCanvas } from "../engine/floatingCanvas";
-import { DRAWER_MAX_PX } from "../engine/workspace";
 import { filterCardIds } from "../engine/cardOrder";
 import { stageCramped, type ConnectionNotice } from "../engine/chrome";
 import type { CommandAction, CommandContext } from "../engine/commands";
@@ -40,7 +39,6 @@ export interface BoardChromeController extends PanelToggles, SearchActions {
 export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeController {
   const {
     boardId,
-    sidebarOpen,
     state,
     stateRef,
     appRef,
@@ -138,11 +136,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     [selection, showToast, stateRef],
   );
 
-  const cramped = stageCramped(
-    camera.viewport.w,
-    sidebarOpen && camera.viewport.w > DRAWER_MAX_PX,
-    drawer,
-  );
+  const cramped = stageCramped(camera.viewport.w, drawer);
   const drawerRef = useRef(drawer);
   useLayoutEffect(() => {
     const drawerOpened = drawer !== drawerRef.current;

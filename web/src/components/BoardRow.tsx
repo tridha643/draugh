@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { DEFAULT_BOARD_SLUG } from "../../../src/domain/identifiers";
 import type { BoardSummary } from "../engine/workspace";
+import { Icon } from "../primitives/icons";
 import { SidebarIconButton, SidebarActionMenu } from "./SidebarActionMenu";
 import { SidebarNameInput } from "./SidebarNameInput";
 
@@ -16,7 +17,10 @@ export interface BoardListProps {
 function BoardRowLabel({ board, projectLabel, unread }: Pick<BoardRowProps, "board" | "projectLabel" | "unread">): ReactElement {
   return (
     <span className="ws-board__label">
-      {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
+      <span className="ws-board__icon">
+        <Icon name={board.settled ? "check" : "board"} size={14} />
+        {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
+      </span>
       <span className="ws-board__name">{board.name}</span>
       {projectLabel && <span className="ws-board__project">{projectLabel}</span>}
     </span>
@@ -93,8 +97,7 @@ export function BoardRow({
       </button>
       <span className="ws-board__tail">
         <span className="ws-board__count" aria-label={`${board.cardCount} cards, ${board.openMarks} open marks`}>
-          {board.cardCount}
-          {board.openMarks > 0 && <span className="ws-board__marks">{board.openMarks}</span>}
+          {board.openMarks > 0 ? <span className="ws-board__marks">{board.openMarks}</span> : board.cardCount > 0 && board.cardCount}
         </span>
         <SidebarIconButton
           icon="more"

@@ -1,6 +1,8 @@
 import { apiBase } from "../host";
 import { DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import { isObj, isPalette } from "./loose";
+import { boardPath } from "./server-sync/cardUrls";
+import type { Palette } from "../../../src/domain/board-values";
 import type { ProjectRecord, BoardSummary, Workspace, FeedItem } from "./workspace";
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -72,6 +74,10 @@ export class WorkspaceClient {
 
   async feed(limit = 40): Promise<FeedItem[] | null> {
     return toFeed(await this.call(`/v1/feed?limit=${limit}`));
+  }
+
+  setPalette(palette: Palette, boardId: string): Promise<unknown> {
+    return this.call(boardPath("/v1/palette", boardId), "PUT", { palette });
   }
 
   async createProject(name: string): Promise<string | null> {

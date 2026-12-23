@@ -4,14 +4,15 @@ import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
 import { MOD_KEY } from "../hooks/shortcutLabels";
 import { CollapsibleDock } from "./CollapsibleDock";
-import { PaletteSwitcher } from "./PaletteSwitcher";
 import { ViewControls } from "./ViewControls";
 import { Presence } from "./motion";
-import { loadCommandPalette, loadSearchBar } from "./panelLoaders";
+import { loadCommandPalette, loadSearchBar, loadThemePicker } from "./panelLoaders";
 import { BoardDeepDive } from "./BoardDeepDive";
+import { BoardBar } from "./BoardBar";
 import { BoardDialog } from "./BoardDialog";
 import { BoardDrawers } from "./BoardDrawers";
 import { SendReviewButton } from "./SendReviewButton";
+import { StatusBadge } from "./StatusBadge";
 import { buildActiveToolbar } from "./activeToolbar";
 import type { BoardHudProps } from "./boardHudProps";
 import { useIsPhone } from "./useIsPhone";
@@ -27,6 +28,7 @@ const BoardWelcome = lazy(() =>
 );
 
 const SearchBar = lazy(loadSearchBar);
+const ThemePicker = lazy(loadThemePicker);
 const PhoneMap = lazy(() => import("./PhoneMap").then((mod) => ({ default: mod.PhoneMap })));
 
 const ShortcutsModal = lazy(() =>
@@ -34,6 +36,8 @@ const ShortcutsModal = lazy(() =>
 );
 
 export function BoardHud({
+  boardId,
+  nav,
   state,
   camera: cam,
   selection: sel,
@@ -105,6 +109,8 @@ export function BoardHud({
 
   return (
     <>
+      {nav && <BoardBar boardId={boardId} nav={nav} status={status} />}
+
       <div className="rig-tb-host" hidden={readonlyBoard}>
         <Suspense fallback={null}>{activeToolbar}</Suspense>
       </div>
@@ -197,7 +203,15 @@ export function BoardHud({
         />
       </Suspense>
 
-      <PaletteSwitcher palette={palette} onPalette={state.choosePalette} status={status} />
+      {!nav && (
+        <div className="palette-switcher" data-toolbar-avoid="">
+          <Suspense fallback={null}>
+            <ThemePicker palette={palette} onPalette={state.choosePalette} />
+          </Suspense>
+          <span className="dock-rule" aria-hidden="true" />
+          <StatusBadge status={status} />
+        </div>
+      )}
 
       {searchOpen && (
         <Suspense fallback={null}>

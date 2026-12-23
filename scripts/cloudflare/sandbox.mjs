@@ -8,6 +8,7 @@ import { renderShaderCard } from "../../src/adapters/card-render/shader-card.ts"
 import { TRACE_CARD_CSS, renderTraceCard } from "../../src/adapters/card-render/trace-card.ts";
 import { bridgeJs } from "../../src/adapters/http/sandbox-bridge.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";
+import { PALETTES } from "./board-storage.mjs";
 
 const CDN_ALLOWLIST = [
   "https://cdnjs.cloudflare.com",
@@ -205,7 +206,7 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
 }
 
 export function renderSandboxHtml(card, palette, mainOrigin) {
-  const pal = ["light", "peach", "black", "night"].includes(palette) ? palette : "night";
+  const pal = PALETTES.includes(palette) ? palette : "night";
   const palCss = paletteCss(pal);
   const bridge = bridgeScript(card.id, mainOrigin);
   if (card.kind === "shader") {

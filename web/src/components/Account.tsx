@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
 import { authRequest, type Identity } from "./accountApi";
 import { AgentTokens } from "./AgentTokens";
@@ -108,7 +108,7 @@ function HumanManagement({
   );
 }
 
-export function AccountPanel({ user, code, onClose }: { user: Identity; code?: string; onClose?: () => void }) {
+export function AccountPanel({ user, code, onClose, theme }: { user: Identity; code?: string; onClose?: () => void; theme?: ReactNode }) {
   const [requests, setRequests] = useState<PendingRequest[]>();
   const [grants, setGrants] = useState<AgentGrant[]>([]);
   const [message, setMessage] = useState("");
@@ -161,6 +161,7 @@ export function AccountPanel({ user, code, onClose }: { user: Identity; code?: s
       <p>
         Signed in as <strong>{user.instance}</strong> via {providers[user.provider] ?? user.provider}
       </p>
+      {theme}
       {!onClose && fullView && (
         <a className="account-primary" href={`${apiBase()}/`}>
           Open Board

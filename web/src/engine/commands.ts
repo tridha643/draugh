@@ -1,9 +1,11 @@
+import type { IconName } from "./iconPaths";
 import { keyLabel } from "./shortcuts";
 
 export type CommandGroup = "Linked cards" | "Actions" | "Cards" | "Frames" | "Boards" | "Palette";
 
 export interface Command {
   readonly id: string;
+  readonly icon: IconName;
   readonly group: CommandGroup;
   readonly title: string;
   readonly keywords?: string;
@@ -82,8 +84,9 @@ export interface CommandContext {
 }
 
 export function boardCommands(ctx: CommandContext): Command[] {
-  const action = (kind: Exclude<CommandAction["kind"], "card" | "frame" | "board" | "palette">, title: string, keywords: string, hint?: string): Command => ({
+  const action = (kind: Exclude<CommandAction["kind"], "card" | "frame" | "board" | "palette">, icon: IconName, title: string, keywords: string, hint?: string): Command => ({
     id: `action:${kind}`,
+    icon,
     group: "Actions",
     title,
     keywords,
@@ -101,6 +104,7 @@ export function boardCommands(ctx: CommandContext): Command[] {
     const hint = relation ? `${relation} · ${card.kind}` : card.kind;
     (relation ? linked : cards).push({
       id: `card:${card.id}`,
+      icon: card.kind === "image" ? "image" : "reader",
       group: relation ? "Linked cards" : "Cards",
       title: card.title || card.id,
       keywords: `${hint} ${card.id}`,
@@ -110,27 +114,27 @@ export function boardCommands(ctx: CommandContext): Command[] {
   }
   return [
     ...linked,
-    action("fit", "Zoom to fit", "fit all overview", keyLabel("⇧1", apple)),
-    action("zoom-reset", "Zoom to 100%", "reset actual size", keyLabel("⌘0", apple)),
-    action("search", "Find a card", "search filter", "/"),
-    action("shortcuts", "Keyboard shortcuts", "help keys cheatsheet", "?"),
+    action("fit", "fit", "Zoom to fit", "fit all overview", keyLabel("⇧1", apple)),
+    action("zoom-reset", "search", "Zoom to 100%", "reset actual size", keyLabel("⌘0", apple)),
+    action("search", "inspect", "Find a card", "search filter", "/"),
+    action("shortcuts", "ask", "Keyboard shortcuts", "help keys cheatsheet", "?"),
     ...(editing
       ? [
-          action("activity", "Activity", "history snapshots restore", keyLabel("⌘⇧H", apple)),
-          action("timeline", "Agent timeline", "trace runs"),
-          action("tidy", "Tidy tree", "layout arrange", keyLabel("⇧L", apple)),
+          action("activity", "history", "Activity", "history snapshots restore", keyLabel("⌘⇧H", apple)),
+          action("timeline", "timeline", "Agent timeline", "trace runs"),
+          action("tidy", "tree", "Tidy tree", "layout arrange", keyLabel("⇧L", apple)),
         ]
       : []),
-    ...(workspace ? [action("feed", "Recent across boards", "activity feed inbox unread updates"), action("sidebar", "Show or hide the sidebar", "boards projects", keyLabel("⌘B", apple))] : []),
+    ...(workspace ? [action("feed", "history", "Recent across boards", "activity feed inbox unread updates"), action("sidebar", "sidebar", "Show or hide the sidebar", "boards projects", keyLabel("⌘B", apple))] : []),
     ...cards,
     ...(ctx.frames ?? []).map(
-      (f): Command => ({ id: `frame:${f.id}`, group: "Frames", title: f.name || f.id, keywords: `frame excalidraw layer ${f.id}`, hint: "frame", run: () => ctx.run({ kind: "frame", id: f.id }) }),
+      (f): Command => ({ id: `frame:${f.id}`, icon: "frame", group: "Frames", title: f.name || f.id, keywords: `frame excalidraw layer ${f.id}`, hint: "frame", run: () => ctx.run({ kind: "frame", id: f.id }) }),
     ),
     ...(workspace ? ctx.boards : []).map(
-      (b): Command => ({ id: `board:${b.id}`, group: "Boards", title: b.name, keywords: b.project, hint: b.project, current: b.id === ctx.boardId, run: () => ctx.run({ kind: "board", id: b.id }) }),
+      (b): Command => ({ id: `board:${b.id}`, icon: "board", group: "Boards", title: b.name, keywords: b.project, hint: b.project, current: b.id === ctx.boardId, run: () => ctx.run({ kind: "board", id: b.id }) }),
     ),
     ...ctx.palettes.map(
-      (p): Command => ({ id: `palette:${p.id}`, group: "Palette", title: `${p.label} palette`, keywords: "theme color", current: p.id === ctx.palette, run: () => ctx.run({ kind: "palette", id: p.id }) }),
+      (p): Command => ({ id: `palette:${p.id}`, icon: "bucket", group: "Palette", title: `${p.label} palette`, keywords: "theme color", current: p.id === ctx.palette, run: () => ctx.run({ kind: "palette", id: p.id }) }),
     ),
   ];
 }

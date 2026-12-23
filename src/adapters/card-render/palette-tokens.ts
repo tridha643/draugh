@@ -1,30 +1,38 @@
 import type { Palette } from "../../domain/board.ts";
 
 export const PALETTE_TOKENS = {
-  "--void": "#09090b",
-  "--void-surface": "#111114",
-  "--void-rule": "#232329",
-  "--night": "#101028",
-  "--screen": "#0a0a1e",
-  "--ink": "#f2f2f2",
-  "--soft": "#adb0d0",
-  "--faint": "#7275a0",
-  "--rule": "#2a2c57",
-  "--blue": "#2f3cff",
-  "--blue-soft": "#98a0ff",
+  "--void": "#08090a",
+  "--void-surface": "#0f1011",
+  "--void-rule": "#23252a",
+  "--night": "#1b1c1d",
+  "--screen": "#141516",
+  "--ink": "#f7f8f8",
+  "--soft": "#b3b5ba",
+  "--faint": "#76787e",
+  "--rule": "#2c2d30",
+  "--blue": "#5e6ad2",
+  "--blue-soft": "#949df5",
   "--mark-human": "#f43f5e",
   "--mark-human-light": "#d62839",
   "--ground-light": "#ffffff",
-  "--surface-light": "#f6f6f7",
-  "--ink-light": "#111113",
-  "--rule-light": "#e5e5ea",
+  "--surface-light": "#f9f9f9",
+  "--ink-light": "#1b1c1f",
+  "--rule-light": "#e6e6e8",
   "--ground-peach": "#faf2e9",
   "--surface-peach": "#fff9f2",
   "--ink-peach": "#1f1915",
   "--soft-peach": "#64574d",
   "--faint-peach": "#9b8c80",
   "--rule-peach": "#e8dacb",
-  "--blue-soft-peach": "#4f5bff",
+  "--blue-soft-peach": "#5e6ad2",
+  "--ground-claude": "#20201f",
+  "--surface-claude": "#1a1a19",
+  "--ink-claude": "#f0efec",
+  "--soft-claude": "#c3c2b7",
+  "--faint-claude": "#92908a",
+  "--rule-claude": "#323230",
+  "--accent-claude": "#a8a698",
+  "--blue-claude": "#79a9eb",
 } as const;
 
 interface Accent {
@@ -50,6 +58,7 @@ interface PaletteRoles {
   readonly success: Accent;
   readonly warning: Accent;
   readonly danger: Accent;
+  readonly content?: Readonly<Record<string, string>>;
 }
 
 const PALETTE_ROLES = {
@@ -98,11 +107,11 @@ const PALETTE_ROLES = {
     rule: "--void-rule",
     accent: "--blue-soft",
     mark: "--mark-human",
-    bgTertiary: "#18181d",
+    bgTertiary: "#191a1c",
     textSecondary: "var(--soft)",
     textTertiary: "var(--faint)",
-    borderPrimary: "#363640",
-    info: { bg: "rgba(47, 60, 255, 0.18)", text: "var(--blue-soft)", border: "#6b76ff" },
+    borderPrimary: "#383b42",
+    info: { bg: "rgba(94, 106, 210, 0.2)", text: "var(--blue-soft)", border: "#6b76ff" },
     success: { bg: "rgba(63, 185, 80, 0.15)", text: "#5fc48d", border: "#4ac26b" },
     warning: { bg: "rgba(210, 153, 34, 0.15)", text: "#e3b341", border: "#d4a72c" },
     danger: { bg: "rgba(244, 63, 94, 0.16)", text: "var(--mark-human)", border: "var(--mark-human)" },
@@ -116,14 +125,49 @@ const PALETTE_ROLES = {
     rule: "--rule",
     accent: "--blue-soft",
     mark: "--mark-human",
-    bgTertiary: "#171838",
+    bgTertiary: "#242526",
     textSecondary: "var(--soft)",
     textTertiary: "var(--faint)",
-    borderPrimary: "#3b3e73",
-    info: { bg: "rgba(152, 160, 255, 0.16)", text: "var(--blue-soft)", border: "var(--blue-soft)" },
+    borderPrimary: "#3f4043",
+    info: { bg: "rgba(148, 157, 245, 0.16)", text: "var(--blue-soft)", border: "var(--blue-soft)" },
     success: { bg: "rgba(63, 185, 80, 0.15)", text: "#5fc48d", border: "#4ac26b" },
     warning: { bg: "rgba(210, 153, 34, 0.15)", text: "#e3b341", border: "#d4a72c" },
     danger: { bg: "rgba(244, 63, 94, 0.16)", text: "var(--mark-human)", border: "var(--mark-human)" },
+  },
+  claude: {
+    scheme: "dark",
+    ground: "--ground-claude",
+    surface: "--surface-claude",
+    ink: "--ink-claude",
+    soft: "--soft-claude",
+    rule: "--rule-claude",
+    accent: "--accent-claude",
+    mark: "--mark-human",
+    bgTertiary: "#292928",
+    textSecondary: "var(--soft-claude)",
+    textTertiary: "var(--faint-claude)",
+    borderPrimary: "#444443",
+    info: { bg: "rgba(121, 169, 235, 0.15)", text: "var(--blue-claude)", border: "var(--blue-claude)" },
+    success: { bg: "rgba(115, 195, 100, 0.15)", text: "#73c364", border: "#5da34f" },
+    warning: { bg: "rgba(210, 153, 34, 0.15)", text: "#e3b341", border: "#d4a72c" },
+    danger: { bg: "rgba(236, 126, 126, 0.15)", text: "#ec7e7e", border: "#d06a68" },
+    content: {
+      "--desk-link": "var(--blue-claude)",
+      "--desk-quote": "rgba(240, 239, 236, 0.35)",
+      "--desk-code-ink": "#ec7e7e",
+      "--desk-code-chip": "rgba(240, 239, 236, 0.07)",
+      "--desk-code-bg": "var(--surface-claude)",
+      "--desk-code-font": "var(--font-mono)",
+      "--desk-term-canvas": "#151515",
+      "--desk-term-head": "var(--ground-claude)",
+      "--desk-term-ink": "#e5e4df",
+      "--diffs-addition-color-override": "#69ce60",
+      "--diffs-deletion-color-override": "#f47e78",
+      "--diffs-bg-addition-override": "#314d2d",
+      "--diffs-bg-deletion-override": "#4b2c2b",
+      "--diffs-bg-context-override": "#1f1f1e",
+      "--diffs-fg-number-override": "#b1b1b1",
+    },
   },
 } satisfies Record<Palette, PaletteRoles>;
 
@@ -195,13 +239,14 @@ const deskRoleDecls = (role: PaletteRoles): ReadonlyArray<string> =>
   });
 
 export const paletteCss = (palette: Palette): string => {
-  const role = PALETTE_ROLES[palette];
+  const role: PaletteRoles = PALETTE_ROLES[palette];
   const vars = [
     ...cssDecls(PALETTE_TOKENS),
     ...deskRoleDecls(role),
     ...sideshowColorDecls(role),
     ...cssDecls(KIT_ACCENTS[role.scheme]),
     ...cssDecls(STATIC_TOKENS),
+    ...cssDecls(role.content ?? {}),
     `color-scheme:${role.scheme}`,
   ].join(";");
   return [

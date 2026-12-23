@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactElement } from "react";
-import { rowCombos, SHORTCUT_SECTIONS } from "../engine/shortcutSheet";
+import { Fragment, useEffect, useRef, type ReactElement } from "react";
+import { isGesture, rowCombos, SHORTCUT_SECTIONS } from "../engine/shortcutSheet";
 import { isApplePlatform } from "../engine/shortcuts";
 import { Icon } from "../primitives/icons";
 
@@ -46,27 +46,30 @@ export function ShortcutsModal({ onClose, leaving = false }: ShortcutsModalProps
           </button>
         </header>
         <div className="shortcuts__body">
-          {SHORTCUT_SECTIONS.map((section) => (
-            <section key={section.title} className="shortcuts__section" aria-label={section.title}>
-              <h3 className="shortcuts__heading">{section.title}</h3>
-              <dl className="shortcuts__rows">
-                {section.rows.map((row) => (
-                  <div key={row.label} className="shortcuts__row">
-                    <dt>{row.label}</dt>
-                    <dd>
-                      {rowCombos(row, apple).map((caps) => (
-                        <span key={caps.join(" ")} className="shortcuts__combo">
-                          {caps.map((cap) => (
-                            <kbd key={cap}>{cap}</kbd>
-                          ))}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
+          <div className="shortcuts__columns">
+            {SHORTCUT_SECTIONS.map((section) => (
+              <section key={section.title} className="shortcuts__section" aria-label={section.title}>
+                <h3 className="shortcuts__heading">{section.title}</h3>
+                <dl className="shortcuts__rows">
+                  {section.rows.map((row) => (
+                    <div key={row.label} className="shortcuts__row">
+                      <dt>{row.label}</dt>
+                      <dd>
+                        {rowCombos(row, apple).map((caps, i) => (
+                          <Fragment key={caps.join(" ")}>
+                            {i > 0 && <span className="shortcuts__or">{row.label.includes(" / ") ? "/" : "or"}</span>}
+                            <span className="shortcuts__combo">
+                              {caps.map((cap) => (isGesture(cap) ? <span key={cap}>{cap}</span> : <kbd key={cap}>{cap}</kbd>))}
+                            </span>
+                          </Fragment>
+                        ))}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
         </div>
       </div>
     </div>

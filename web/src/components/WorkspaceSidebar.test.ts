@@ -58,6 +58,8 @@ function mount(overrides: Partial<WorkspaceSidebarProps> = {}) {
     activeBoardId: "b-active",
     unread: new Set(),
     open: true,
+    palette: "night",
+    onPalette: vi.fn(),
     ...callbacks,
     ...overrides,
   };

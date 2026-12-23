@@ -10,7 +10,6 @@ import { findTrustedSourceFrame } from "./engine/frameTrust";
 import { parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter, portalTarget } from "./host";
-import type { Palette } from "../../src/domain/board-values";
 import {
   ACTIVE_BOARD_KEY,
   DRAWER_MAX_PX,
@@ -31,6 +30,7 @@ import { readStoredValue, writeStoredValue } from "./deskStorage";
 import { isTypingTarget } from "./typingTarget";
 import { useSidebarOpen } from "./useSidebarOpen";
 import { useWorkspaceEdits } from "./useWorkspaceEdits";
+import { useWorkspacePalette } from "./useWorkspacePalette";
 
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 
@@ -50,7 +50,6 @@ export function Desk(): ReactElement {
   );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const toasts = useMemo(() => new ToastStore(), []);
-  const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [feedOpen, setFeedOpen] = useState(false);
   const [revealCardId, setRevealCardId] = useState<string | null>(null);
@@ -63,6 +62,7 @@ export function Desk(): ReactElement {
   const groups = useMemo(() => projectGroups(workspace, hidden), [workspace, hidden]);
   const listed = groups.some((g) => g.active.some((b) => b.id === chosenBoard) || g.settled.some((b) => b.id === chosenBoard));
   const boardId = loaded && !listed ? DEFAULT_BOARD_SLUG : chosenBoard;
+  const { workspacePalette, setWorkspacePalette, themePicker } = useWorkspacePalette(client, boardId);
 
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
@@ -71,7 +71,7 @@ export function Desk(): ReactElement {
     setWorkspace(next);
     if (next.palette) setWorkspacePalette(next.palette);
     setLoaded(true);
-  }, [client]);
+  }, [client, setWorkspacePalette]);
 
   useEffect(() => {
     void refresh();
@@ -212,7 +212,6 @@ export function Desk(): ReactElement {
       <App
         key={boardId}
         boardId={boardId}
-        sidebarOpen={open}
         workspacePalette={workspacePalette}
         onPaletteChange={setWorkspacePalette}
         onWorkspaceChange={onWorkspaceChange}
@@ -239,6 +238,7 @@ export function Desk(): ReactElement {
         onSettle={settle}
         onDeleteBoard={deleteBoard}
         onOpenFeed={openFeed}
+        {...themePicker}
       />
       )}
       <Suspense fallback={null}>

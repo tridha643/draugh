@@ -33,7 +33,6 @@ import { useToolMode } from "./useToolMode";
 
 interface AppProps {
   readonly boardId: string;
-  readonly sidebarOpen?: boolean;
   readonly workspacePalette?: Palette | null;
   readonly onPaletteChange?: (palette: Palette) => void;
   readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
@@ -46,7 +45,6 @@ interface AppProps {
 
 export function App({
   boardId,
-  sidebarOpen = false,
   workspacePalette,
   onPaletteChange,
   onWorkspaceChange,
@@ -91,7 +89,6 @@ export function App({
 
   const cameraController = useCameraController({
     boardId,
-    sidebarOpen,
     activityOpen: drawer === "activity",
     timelineOpen: drawer === "timeline",
     rootRef,
@@ -181,7 +178,6 @@ export function App({
 
   const chrome = useBoardChrome({
     boardId,
-    sidebarOpen,
     state,
     stateRef,
     appRef,
@@ -331,6 +327,8 @@ export function App({
       />
 
       <BoardHud
+        boardId={boardId}
+        nav={nav}
         state={state}
         camera={cameraController}
         selection={selectionState}

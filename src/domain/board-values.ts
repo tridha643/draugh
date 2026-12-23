@@ -2,7 +2,7 @@
 export const CARD_KINDS = ["html", "md", "diff", "shader", "image", "code", "terminal", "json", "trace"] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
-export const PALETTES = ["light", "peach", "black", "night"] as const;
+export const PALETTES = ["light", "peach", "black", "night", "claude"] as const;
 /** @public Imported by web/src, which Fallow does not scan. */
 export type Palette = (typeof PALETTES)[number];
 

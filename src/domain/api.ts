@@ -796,7 +796,7 @@ export const API_ROUTES = [
   route("POST", "/v1/boards", "write", "Create a board in a project"),
   route("PATCH", "/v1/boards/:id", "edit", "Rename, move, settle, or reopen a board"),
   route("DELETE", "/v1/boards/:id", "human", "Delete a board; agent tokens receive 403"),
-  route("PUT", "/v1/palette", "human", "Switch the active surface palette (light, peach, black, night)"),
+  route("PUT", "/v1/palette", "human", "Switch the active surface palette (light, peach, black, night, claude)"),
   route("PUT", "/v1/board/palette", "human", "Alias of PUT /v1/palette; the path the web UI calls"),
   route(
     "PUT",
@@ -1091,7 +1091,7 @@ Use a \`mermaid\` fence in \`md\`. In a narrow card, run \`flowchart TD\` or \`T
 one question to clear outcomes. Branch at each decision, label the exits and
 merge paths with the same outcome. Keep labels short, wrap with \`<br/>\` and
 group related steps with \`subgraph\`. If text shrinks, simplify the flow.
-Pele follows all four Draugh palettes (light, peach, black, night).
+Pele follows all five Draugh palettes (light, peach, black, night, claude).
 
 ## Style
 
@@ -1298,7 +1298,7 @@ Pass \`kits\` on HTML \`write_card\` or \`fork_card\`. See \`GET /v1/kits\`.
 
 ## Theming
 
-Check live Light, Cream Peach, Black, and Night palettes.
+Check live Light, Cream Peach, Black, Night, and Claude palettes.
 
 - \`--color-background-primary|secondary|tertiary\` and \`--color-text-primary|secondary|tertiary\`.
 - \`--color-border-tertiary\` (faint), \`-secondary\` and \`-primary\`.

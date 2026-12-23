@@ -12,6 +12,30 @@ const TraceTimeline = lazy(() =>
   import("./TraceTimeline").then((mod) => ({ default: mod.TraceTimeline })),
 );
 
+interface DrawerToggleProps {
+  readonly icon: "history" | "timeline";
+  readonly label: string;
+  readonly shortcut?: string;
+  readonly open: boolean;
+  readonly onClick: () => void;
+}
+
+function DrawerToggle({ icon, label, shortcut, open, onClick }: DrawerToggleProps): ReactElement {
+  return (
+    <button
+      type="button"
+      className={`activity-toggle ${icon}-toggle`}
+      title={shortcut ? `${label} (${shortcutLabel(shortcut)})` : label}
+      aria-label={label}
+      aria-expanded={open}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={onClick}
+    >
+      <Icon name={icon} size={16} />
+    </button>
+  );
+}
+
 export function BoardDrawers({ state, chrome, drawer, onFocusCard }: Pick<BoardHudProps, "state" | "chrome" | "drawer" | "onFocusCard">): ReactElement {
   const { board, client, readonly: readonlyBoard, traceRev } = state;
   const activityOpen = drawer === "activity";
@@ -19,33 +43,11 @@ export function BoardDrawers({ state, chrome, drawer, onFocusCard }: Pick<BoardH
   const cardIdSet = useMemo(() => new Set(board.cards.map((card) => card.id)), [board.cards]);
   return (
     <>
-      <button
-        type="button"
-        hidden={readonlyBoard}
-        className="activity-toggle"
-        data-activity-toggle=""
-        title={`Activity (${shortcutLabel("⌘⇧H")})`}
-        aria-label="Activity"
-        aria-expanded={activityOpen}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => chrome.onToggleDrawer("activity")}
-      >
-        <Icon name="history" size={16} />
-      </button>
-
       {!readonlyBoard && (
-        <button
-          type="button"
-          className="activity-toggle timeline-toggle"
-          data-timeline-toggle=""
-          title="Agent timeline"
-          aria-label="Agent timeline"
-          aria-expanded={timelineOpen}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => chrome.onToggleDrawer("timeline")}
-        >
-          <Icon name="timeline" size={16} />
-        </button>
+        <>
+          <DrawerToggle icon="history" label="Activity" shortcut="⌘⇧H" open={activityOpen} onClick={() => chrome.onToggleDrawer("activity")} />
+          <DrawerToggle icon="timeline" label="Agent timeline" open={timelineOpen} onClick={() => chrome.onToggleDrawer("timeline")} />
+        </>
       )}
 
       <Suspense fallback={null}>

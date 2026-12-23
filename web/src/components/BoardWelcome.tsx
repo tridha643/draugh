@@ -1,5 +1,6 @@
 import { memo, type ReactElement } from "react";
 import { Icon } from "../primitives/icons";
+import { Logo } from "./Logo";
 import type { IconName } from "../engine/iconPaths";
 import type { WelcomeAction } from "../hooks/boardPanels";
 
@@ -27,10 +28,13 @@ export const BoardWelcome = memo(function BoardWelcome({ readonly, mod, onAction
   return (
     <div className="board-welcome" data-board-welcome="">
       <div className="board-welcome__panel">
-        <h2 className="board-welcome__title">{readonly ? "Nothing here yet" : "A fresh board"}</h2>
-        <p className="board-welcome__body">
-          {readonly ? "Cards will show up here as soon as an agent places them." : "Ask your agent to place a card here, or start it yourself."}
-        </p>
+        <Logo size={36} />
+        <div className="board-welcome__lede">
+          <h2 className="board-welcome__title">{readonly ? "Nothing here yet." : "A fresh board."}</h2>{" "}
+          <p className="board-welcome__body">
+            {readonly ? "Cards will show up here as soon as an agent places them." : "Ask your agent to place a card here, or start it yourself."}
+          </p>
+        </div>
         {!readonly && (
           <div className="board-welcome__starters">
             {STARTERS.map((s) => (
