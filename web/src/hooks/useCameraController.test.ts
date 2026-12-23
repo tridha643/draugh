@@ -4,7 +4,8 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MinimapHandle } from "./canvasHandles";
-import { IDENTITY, type Camera } from "../engine/camera";
+import { IDENTITY, ZOOM_STEP, type Camera } from "../engine/camera";
+import { WHEEL_LOCK_MS } from "../engine/wheelTarget";
 import type { Board } from "../types";
 import { CAMERA_SETTLE_MS } from "./useAppliedCamera";
 import type { Gesture } from "./gestureTypes";
@@ -277,6 +278,62 @@ describe("useCameraController zoom DOM updates", () => {
     flushSync(() => dispatchGesture("gestureend", 2.2));
     expect(h.getZVarWrites()).toEqual(["2.2"]);
     expect(h.getController().camera.z).toBe(2.2);
+  });
+
+  function mountWithFrames() {
+    vi.useFakeTimers();
+    const h = mountCameraController();
+    h.rootEl.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 800);
+    window.dispatchEvent(new Event("resize"));
+    const wheel = (init: WheelEventInit) => {
+      const event = new WheelEvent("wheel", { cancelable: true, clientX: 400, clientY: 300, ...init });
+      // why: happy-dom drops the modifier keys from a WheelEvent.
+      Object.defineProperty(event, "metaKey", { value: init.metaKey ?? false });
+      h.rootEl.dispatchEvent(event);
+    };
+    const gesture = (type: string, scale: number) =>
+      flushSync(() => h.rootEl.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { scale, clientX: 400, clientY: 300 })));
+    const frame = () => flushSync(() => vi.advanceTimersByTime(16));
+    return { ...h, wheel, gesture, frame, live: () => h.getController().cameraRef.current };
+  }
+
+  it("keeps a two-finger pan made during a Safari pinch", () => {
+    const { gesture, wheel, live } = mountWithFrames();
+    gesture("gesturestart", 1);
+    gesture("gesturechange", 2);
+    const pinched = live();
+    wheel({ deltaX: 30, deltaY: 50 });
+    gesture("gesturechange", 2);
+    expect(live()).toEqual({ x: pinched.x - 30, y: pinched.y - 50, z: 2 });
+    gesture("gesturechange", 3);
+    expect(live().z).toBeCloseTo(3, 9);
+    wheel({ metaKey: true, deltaY: -20 });
+    expect(live().z).toBeCloseTo(3, 9);
+    gesture("gestureend", 3);
+    expect(live().z).toBeCloseTo(3, 9);
+  });
+
+  it("zooms with every tick of a fast ⌘-scroll on a trackpad", () => {
+    const { wheel, frame, live } = mountWithFrames();
+    let previous = live().z;
+    for (const deltaY of [-4, -18, -52, -88, -61, -24, -6]) {
+      wheel({ metaKey: true, deltaY });
+      expect(live().z / previous).toBeCloseTo(Math.exp(Math.min(30, -deltaY) / 100), 9);
+      previous = live().z;
+      frame();
+      expect(live().z).toBe(previous);
+    }
+  });
+
+  it("still springs for a mouse wheel notch once the trackpad has stopped", () => {
+    const { wheel, frame, live } = mountWithFrames();
+    wheel({ metaKey: true, deltaY: -4 });
+    flushSync(() => vi.advanceTimersByTime(WHEEL_LOCK_MS + 1));
+    const before = live().z;
+    wheel({ metaKey: true, deltaY: -100 });
+    expect(live().z).toBe(before);
+    for (let i = 0; i < 60; i++) frame();
+    expect(live().z / before).toBeCloseTo(ZOOM_STEP, 3);
   });
 
   it("keeps Safari's back swipe off a pan from the screen edge, but leaves controls alone", () => {

@@ -19,6 +19,7 @@ import {
   type PanVelocity,
   type ZoomSpring,
 } from "../engine/cameraMotion";
+import { WHEEL_LOCK_MS } from "../engine/wheelTarget";
 import type { Gesture } from "./gestureTypes";
 import type { RootRect } from "./rootRect";
 
@@ -54,6 +55,7 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
   const motionRef = useRef<CameraMotion | null>(null);
   const motionFrameRef = useRef<number | null>(null);
   const motionLastRef = useRef<number | null>(null);
+  const directZoomAtRef = useRef(-Infinity);
 
   const cancelCameraMotion = useCallback((): boolean => {
     const active = motionRef.current !== null || motionFrameRef.current !== null;
@@ -165,7 +167,11 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
 
   const wheelCamera = useCallback(
     (input: WheelInput, schedule: () => void): void => {
-      if ((input.ctrlKey || input.metaKey) && isDiscreteWheel(input) && !prefersReducedMotion()) {
+      const zooming = input.ctrlKey || input.metaKey;
+      const now = performance.now();
+      // why: a fast trackpad scroll has ticks as big as a mouse wheel notch, and springing only those would drop part of the zoom.
+      const inDirectZoom = now - directZoomAtRef.current <= WHEEL_LOCK_MS;
+      if (zooming && !inDirectZoom && isDiscreteWheel(input) && !prefersReducedMotion()) {
         const current = motionRef.current;
         const existingSpring = current?.kind === "zoom" ? current.spring : null;
         const spring = retargetZoomSpring(
@@ -177,6 +183,7 @@ export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionCo
         runCameraMotion({ kind: "zoom", spring });
         return;
       }
+      if (zooming) directZoomAtRef.current = now;
       cancelCameraMotion();
       cameraRef.current = applyWheel(cameraRef.current, input);
       schedule();
