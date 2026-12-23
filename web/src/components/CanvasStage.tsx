@@ -17,7 +17,7 @@ import { FrameShortcut } from "./FrameShortcut";
 import { LineageLayer, SelectionOverlay, SnapOverlay } from "./WorldOverlays";
 import { NotesLayer } from "./NotesLayer";
 import type { CanvasStageProps } from "./canvasStageProps";
-import { isSafari } from "../engine/device";
+import { isSafari, isTouchScreen } from "../engine/device";
 import { useBranchHighlight } from "./useBranchHighlight";
 import { useCardHydration } from "./useCardHydration";
 import { useBoardSnapshots } from "./useBoardSnapshots";
@@ -143,6 +143,8 @@ export function CanvasStage({
         card={card}
         rank={rank}
         selected={isSelected}
+        // why: a picture can't scroll, so a lone selected Card goes live for the wheel. A finger drags it instead.
+        takesWheel={isSelected && selection.size === 1 && !isTouchScreen()}
         engaged={engaged === card.id}
         inspecting={inspectId === card.id}
         propsRoom={activeCardId === card.id && !readonlyBoard

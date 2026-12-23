@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
+import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
 
@@ -470,6 +471,15 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("inserts the scroll bridge before a closing body or appends it when the end tag is omitted", () => {
+    const render = (end) => renderSandboxHtml(
+      { id: "plan", kind: "html", content: `<html><body>Plan${end}` }, "night", "https://draugh.example.workers.dev",
+    );
+    const open = render("");
+    assert.ok(open.includes("desk:scroll-state"));
+    assert.equal(render("</body></html>"), `${open}</body></html>`);
   });
 
   it("connects a Card's scrolling and input to the Board only inside an app frame", async () => {

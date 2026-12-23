@@ -13,6 +13,9 @@ import type { Point } from "../../../src/domain/geo";
 // why: an iframe reloads when it is re-parented, so React never owns these and only `moveBefore` may move them.
 export const liveFrames = new Map<string, HTMLIFrameElement>();
 
+// why: a page can't hear a scroll until its bridge answers, so until then only the wanted position moves.
+export const openingFrames = new WeakSet<HTMLIFrameElement>();
+
 export const contentHeights = new Map<string, number>();
 export const heightKey = (boardId: string, cardId: string): string => `${boardId}/${cardId}`;
 export const scrollStates = new Map<string, { top: number; max: number }>();
@@ -86,7 +89,7 @@ export function scrollCard(cardId: string, dy: number): void {
   const nextTop = Math.max(0, Math.min(state.max, state.top + dy));
   if (nextTop === state.top) return;
   state.top = nextTop;
-  frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
+  if (!openingFrames.has(frame)) frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
 }
 
 export function postPalette(palette: Palette): void {

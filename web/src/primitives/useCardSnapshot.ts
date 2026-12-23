@@ -16,6 +16,7 @@ interface CardUse {
   readonly view: CardSnapshots | undefined;
   readonly hydrated: boolean;
   readonly engaged: boolean;
+  readonly scrolls: boolean;
   readonly editing: boolean;
   readonly liveOnly: boolean;
   readonly mainRev: number | undefined;
@@ -36,8 +37,11 @@ function replacesLive({ view, hydrated, engaged, editing }: CardUse, { needsLaye
   return needsLayer && !busy && !used;
 }
 
+// why: a hidden page would take the wheel and scroll out of sight.
+const staysLive = ({ scrolls }: CardUse, { used, forced }: PageState) => used || (scrolls && !forced);
+
 function snapshotMode(use: CardUse, page: PageState) {
-  const wanted = !use.liveOnly && replacesLive(use, page);
+  const wanted = !use.liveOnly && replacesLive(use, { ...page, used: staysLive(use, page) });
   const chosen = page.available && !use.liveOnly && page.forced;
   const replacing = page.available && wanted;
   return { chosen, wanted, shown: chosen || replacing, live: !replacing && (use.hydrated || use.liveOnly) };

@@ -412,7 +412,7 @@ const runBridge = (
     scrollY: 0,
     dispatchEvent: vi.fn(),
     innerHeight: 60,
-    scrollBy: (_x: number, dy: number) => {
+    scrollBy: ({ top: dy }: { top: number }) => {
       const max = Math.max(0, height - Number(window["innerHeight"]));
       window["scrollY"] = Math.max(0, Math.min(max, Number(window["scrollY"]) + dy));
     },
@@ -886,6 +886,7 @@ describe("adapters/http/sandbox bridge", () => {
         clientX: 12,
         clientY: 34,
         timeStamp: 0,
+        cancelable: true,
         ...event,
         preventDefault: () => (prevented = true),
       });
@@ -947,6 +948,98 @@ describe("adapters/http/sandbox bridge", () => {
       bridge.window["scrollY"] = 0;
       expect(wheel({ deltaY: -30, timeStamp: 1003 + 5 * WHEEL_LOCK_MS })).toBe(true);
       expect(wheel({ deltaY: 0, timeStamp: 1004 + 6 * WHEEL_LOCK_MS })).toBe(false);
+    });
+
+    it("keeps a card's gesture off the board after a pause, until a new gesture starts", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 30, timeStamp: 2000, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: -30, timeStamp: 2010, cancelable: false })).toBe(false);
+      expect(wheelPosts(bridge)).toEqual([]);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 30, timeStamp: 3000 })).toBe(true);
+      expect(wheelPosts(bridge)).toHaveLength(1);
+    });
+
+    it("never moves the board on a scroll the browser already gave to the card", () => {
+      const bridge = runBridge(cid("hero"));
+      expect(wheel({ deltaY: 30, timeStamp: 1000, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: 10, timeStamp: 1016, cancelable: false, metaKey: true })).toBe(false);
+      expect(wheel({ deltaY: 5, timeStamp: 1032, cancelable: false, ctrlKey: true })).toBe(false);
+      expect(wheelPosts(bridge)).toEqual([]);
+    });
+
+    it("hands the next swipe to the board as soon as it starts, at the end of a card", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 5, timeStamp: 1016 })).toBe(false);
+      expect(wheel({ deltaY: 4, timeStamp: 1032, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: 2, timeStamp: 1132 })).toBe(true);
+      expect(wheel({ deltaY: 2, timeStamp: 1148 })).toBe(true);
+      expect(wheelPosts(bridge)).toHaveLength(2);
+    });
+
+    it("lets the next swipe scroll the card back from its end", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 4, timeStamp: 1000, cancelable: false })).toBe(false);
+      expect(wheel({ deltaY: -2, timeStamp: 1056 })).toBe(false);
+      expect(wheelPosts(bridge)).toEqual([]);
+    });
+
+    it("keeps a new swipe on the card when it reaches the end", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 12, timeStamp: 1000 })).toBe(true);
+      expect(wheel({ deltaY: 1, timeStamp: 1016 })).toBe(true);
+      expect(wheel({ deltaY: -1, timeStamp: 1100 })).toBe(true);
+      expect(wheel({ deltaY: -9, timeStamp: 1116 })).toBe(false);
+      bridge.window["scrollY"] = 0;
+      expect(wheel({ deltaY: -30, timeStamp: 1132 })).toBe(false);
+    });
+
+    it.each([
+      ["a swipe that ramps up", "16,1 100,-1 16,-3 16,-4", "board board board card"],
+      ["a swipe after the longest gap", `16,3 ${WHEEL_LOCK_MS},-8 16,-16 16,-17`, "board card card card"],
+      ["a swipe after the shortest gap", "16,1 80,-1 16,-4,3", "board board card"],
+      ["a sideways swipe", "16,1 100,0,1 16,0,9", "board board card"],
+      ["a steady new swipe after momentum", "16,1 100,-20 16,-20", "board card card"],
+      [
+        "a slowing pan and a paused reversal",
+        "16,9 16,6 16,3 16,2 200,-1 16,-3 16,-9 16,-14",
+        "board board board board board board board board",
+      ],
+      ["a pause and accelerating reversal", "16,10 200,-1 16,-3 16,-9 16,-14", "board board board board board"],
+      ["momentum after a busy page", "112,-70 16,-10 0,-9 33,-18", "board board board board"],
+      ["a gesture that speeds up without a gap", "79,-1 16,-30", "board board"],
+      ["fingers that rest, then turn back at a steady speed", "228,-6 16,-7 16,-6", "board board board"],
+      ["a mouse wheel that spins faster", "120,-40 60,-40 20,-40", "board board board"],
+    ])("tells a new swipe from momentum after a board pan: %s", (_name, waitAndDeltas, owners) => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      Object.assign(bridge.window, { scrollY: 240, innerWidth: 300 });
+      Object.defineProperty(bridge.root, "scrollWidth", { value: 500 });
+      expect(wheel({ deltaY: 12, timeStamp: 1000 })).toBe(true);
+      let timeStamp = 1000;
+      const seen = waitAndDeltas.split(" ").map((step) => {
+        const [wait = 0, deltaY = 0, deltaX = 0] = step.split(",").map(Number);
+        return wheel({ deltaY, deltaX, timeStamp: (timeStamp += wait) }) ? "board" : "card";
+      });
+      expect(seen.join(" ")).toBe(owners);
+    });
+
+    it("keeps one owner when a gesture speeds up after a full pause", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaY: 1, timeStamp: 1000 })).toBe(false);
+      bridge.window["scrollY"] = 240;
+      expect(wheel({ deltaY: 30, timeStamp: 1016 })).toBe(false);
     });
 
     it("hands a horizontal swipe to the board unless the card overflows sideways", () => {
@@ -1095,6 +1188,23 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.message(bridge.parent, { type: "desk:scroll", dy: 80 });
     expect(bridge.window["scrollY"]).toBe(80);
     expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:scroll-state", top: 80, max: 240 }]);
+  });
+
+  it("keeps slow scroll steps that Safari cuts to whole pixels", () => {
+    const bridge = runBridge(cid("hero"));
+    bridge.resize(300);
+    bridge.window["scrollY"] = 100;
+    bridge.window["scrollBy"] = ({ top }: { top: number }) => {
+      bridge.window["scrollY"] = Math.max(0, Math.min(240, Math.trunc(Number(bridge.window["scrollY"]) + top)));
+    };
+    const scroll = (dy: number, steps: number) => {
+      for (let i = 0; i < steps; i++) bridge.message(bridge.parent, { type: "desk:scroll", dy });
+      return bridge.window["scrollY"];
+    };
+    expect(scroll(0.75, 8)).toBe(106);
+    expect(scroll(-0.75, 8)).toBe(100);
+    expect(scroll(500, 1)).toBe(240);
+    expect(scroll(-1, 1)).toBe(239);
   });
 
   it("posts desk:height with the card id on start and on real growth", () => {

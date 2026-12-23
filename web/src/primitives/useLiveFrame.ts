@@ -11,6 +11,7 @@ import {
   currentPalette,
   watchedAnchorsByCard,
   liveFrames,
+  openingFrames,
   scrollStates,
   anchorRectsByCard,
   previewingCards,
@@ -93,6 +94,12 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
   const answered = useRef(false);
   const askedForUrl = useRef(false);
 
+  const sendWaitingScroll = (frame: HTMLIFrameElement): void => {
+    if (switching.current || !answered.current || !openingFrames.delete(frame)) return;
+    const dy = currentCardScrollTop(card.id);
+    if (dy > 0) frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
+  };
+
   useEffect(() => {
     if (!live) return;
     const host = hostRef.current;
@@ -118,13 +125,14 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
         askedForUrl.current = true;
         handlersRef.current.onUnanswered();
       }, ANSWER_MS);
-      const top = restoreTop.current;
+      const top = openingFrames.has(frame) ? 0 : restoreTop.current;
       restoreTop.current = 0;
       if (top > 0) {
         const max = maxCardScroll(card.id);
         handlersRef.current.onScrollState(Math.min(top, max), max);
         frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
       }
+      sendWaitingScroll(frame);
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
       const isInDeepDive = frame.parentElement !== host;
       giveInputToBoard(frame, !isInDeepDive);
@@ -137,6 +145,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
     host.appendChild(frame);
     frameRef.current = frame;
     liveFrames.set(card.id, frame);
+    openingFrames.add(frame);
     return () => {
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
@@ -198,6 +207,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       if (!msg) return;
       if (!answered.current) handlersRef.current.onLoaded();
       answered.current = true;
+      sendWaitingScroll(frame);
       if (msg.kind === "layers") handlersRef.current.onLayers(msg.needed);
       else routeFrameMessage(msg, frame, handlersRef.current, switching.current);
     };

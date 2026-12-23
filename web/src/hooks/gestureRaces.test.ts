@@ -389,7 +389,8 @@ describe("one finger on the Board", () => {
   });
 });
 
-it("pans over an overflowing card until the card is selected", () => {
+it("pans over an overflowing card until the card is selected", async () => {
+  await vi.waitFor(() => expect(scrollStates.has("a")).toBe(true));
   scrollStates.set("a", { top: 0, max: 400 });
   const wheel = (timeStamp: number) => {
     const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 40, clientX: 150, clientY: 150 });
@@ -402,6 +403,44 @@ it("pans over an overflowing card until the card is selected", () => {
   point(".canvas", "pointerup", 150, 150);
   wheel(2000);
   expect(scrollStates.get("a")?.top).toBe(40);
+});
+
+it.each([
+  ["scrolls a Card that needs its own layer only while it is the only one selected", false],
+  ["keeps the picture of a selected Card on a touch screen", true],
+])("in Safari %s", async (_, touch) => {
+  vi.stubGlobal("GestureEvent", class {});
+  if (touch) vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  await mountAt(1);
+  find(".canvas").setPointerCapture = () => undefined;
+  const says = (data: object) => flushSync(() => window.dispatchEvent(new MessageEvent("message", { data, source: source as unknown as Window, origin: "null" })));
+  const live = () => host.querySelector('iframe[title="a"]') !== null;
+  const click = (id: string, x: number, shiftKey = false) => {
+    flushSync(() => find(`.card[data-card-id="${id}"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, clientX: x, clientY: 150, shiftKey })));
+    point(".canvas", "pointerup", x, 150);
+  };
+  await vi.waitFor(() => expect(live()).toBe(true));
+  await vi.waitFor(() => {
+    says({ type: "desk:height", height: 2_000 });
+    says({ type: "desk:layers", needed: true });
+    expect(live()).toBe(false);
+  });
+  click("b", 550);
+  expect(live()).toBe(false);
+  click("a", 150);
+  expect(find('.card[data-card-id="a"]').hasAttribute("data-selected")).toBe(true);
+  expect(live()).toBe(!touch);
+  if (touch) return;
+  await vi.waitFor(() => expect(scrollStates.get("a")?.max).toBeGreaterThan(0));
+  find('.card[data-card-id="a"]').dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 200, clientX: 150, clientY: 150 }));
+  await vi.waitFor(() => expect(scrollStates.get("a")?.top).toBe(200));
+  const scrolls = () => source.postMessage.mock.calls.map(([message]) => message).filter(({ type }) => type === "desk:scroll");
+  expect(scrolls()).toEqual([]);
+  says({ type: "desk:height", height: 2_000 });
+  expect(scrolls()).toEqual([{ type: "desk:scroll", dy: 200 }]);
+  click("b", 550, true);
+  expect(host.querySelectorAll(".card[data-selected]")).toHaveLength(2);
+  expect(live()).toBe(false);
 });
 
 const mountAt = async (z: number) => {
