@@ -104,14 +104,17 @@ export function useViewportInput(options: UseViewportInputOptions): void {
 
     const handleCardWheel = createCardWheel(cameraRef, rootRectRef);
     const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
-    let safariPinch: { readonly start: Camera; readonly anchor: Point; readonly startScale: number; readonly scale: number } | null = null;
+    let safariPinch: { start: Camera; readonly anchor: Point; startScale: number; scale: number } | null = null;
 
     const steerCamera = ({ deltaX, deltaY, deltaMode, ctrlKey, metaKey }: Omit<WheelInput, "x" | "y">, anchor: Point): void => {
       const isSafariPinchEcho = (ctrlKey || metaKey) && safariPinch !== null;
       if (isSafariPinchEcho) return;
       wheelCamera({ deltaX, deltaY, deltaMode, ctrlKey, metaKey, ...anchor }, wheelFrame.schedule);
       // why: Safari can send two-finger pans during a pinch, and the next pinch event would undo them.
-      if (safariPinch) safariPinch = { ...safariPinch, start: cameraRef.current, startScale: safariPinch.scale };
+      if (safariPinch) {
+        safariPinch.start = cameraRef.current;
+        safariPinch.startScale = safariPinch.scale;
+      }
     };
 
     const onWheel = (event: WheelEvent): void => {
@@ -125,11 +128,11 @@ export function useViewportInput(options: UseViewportInputOptions): void {
         // why: iOS sends gesture events and pointer events for one touch pinch.
         if (gestureRef.current) return;
         cancelCameraMotion();
-        safariPinch = { start: cameraRef.current, anchor, startScale: scale, scale };
+        safariPinch = { start: cameraRef.current, anchor, startScale: 1, scale: 1 };
         return;
       }
       if (!safariPinch) return;
-      safariPinch = { ...safariPinch, scale };
+      safariPinch.scale = scale;
       cameraRef.current = gestureCamera(safariPinch.start, safariPinch.anchor, scale / safariPinch.startScale);
       if (phase === "end") {
         safariPinch = null;
