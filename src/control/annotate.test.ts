@@ -13,6 +13,8 @@ import {
 } from "../../test/fakes.ts";
 import type { AnnotateRequest, Caller } from "../domain/api.ts";
 import type { CanvasShape } from "../domain/canvas-shapes.ts";
+import { shapeSeed } from "../domain/canvas.ts";
+import { withLegacyCallouts } from "../domain/annotation-parts.ts";
 import { AGENT_COLOR } from "../domain/board-values.ts";
 import { annotateBoard } from "./annotate.ts";
 import { mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
@@ -138,7 +140,20 @@ describe("control/annotate callout", () => {
     expect(plain.ink.map((s) => s.id)).toEqual(["why-label", "why-arrow"]);
     expect(await around("a")).toEqual([]);
     expect(await around("b")).toEqual(["why-label", "why-arrow"]);
-    expect(plain.ink[1]).toMatchObject({ startBinding: { targetId: "why-label" } });
+    expect(plain.ink[1]).toMatchObject({ startBinding: { targetId: "why-label" }, endBinding: { targetId: "b" } });
+    const { annotation: _owner, ...label } = plain.ink[0]!;
+    const edit = {
+      upsertShapes: [{ ...label, opacity: 0.5 }],
+      upsertFrames: [],
+      deleteShapeIds: [],
+      deleteFrameIds: [],
+    };
+    await run(setHumanCanvas(edit, humanCaller));
+    expect(await around("a")).toEqual([]);
+    expect((await run(readAnnotations({ cardId: cid("b") }, readOnly))).shapes).toMatchObject([
+      { id: "why-label", opacity: 0.5, annotation: { id, cardIds: ["b"] } },
+      { id: "why-arrow", annotation: { id, cardIds: ["b"] } },
+    ]);
   });
 
   it("protects unrelated drawings and other annotations even at an exact part id", async () => {
@@ -146,7 +161,10 @@ describe("control/annotate callout", () => {
     const { run, fail } = harness([box]);
     await run(annotateBoard(highlight({ id: "why-section" }), agentCaller));
     await run(annotateBoard(callout({ id: "why" }), agentCaller));
-    expect((await fail(annotateBoard(callout({ id: "why", style: "box" }), agentCaller)))._tag).toBe("BadRequestError");
+    expect(await fail(annotateBoard(callout({ id: "why", style: "box" }), agentCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "canvas item why-box already exists outside annotation why",
+    });
     expect((await fail(annotateBoard(callout({ id: "why", target: section }), agentCaller)))._tag).toBe(
       "BadRequestError",
     );
@@ -155,17 +173,22 @@ describe("control/annotate callout", () => {
     expect(changed.ink[0]).toEqual(box);
   });
 
-  it("allocates an unoccupied annotation id even when only a generated part id is taken", async () => {
-    const { run } = harness([{ id: "an-2-label", kind: "text", x: 0, y: 0, size: 16, text: "keep", seed: 1 }]);
+  it.each([
+    ["an-2-label", "an-3"],
+    ["an-3-label", "an-4"],
+    ["an-2-label-extra", "an-2"],
+  ])("reserves only complete generated names when allocating around %s", async (id, expected) => {
+    const { run } = harness([{ id, kind: "text", x: 0, y: 0, size: 16, text: "keep", seed: 1 }]);
     const view = await run(annotateBoard(callout(), agentCaller));
-    expect(view.annotation.id).not.toBe("an-2");
-    expect(view.ink[0]).toMatchObject({ id: "an-2-label", text: "keep" });
+    expect(view.annotation.id).toBe(expected);
+    expect(view.ink[0]).toMatchObject({ id, text: "keep" });
   });
 
   it("recognizes bound parts on older Boards and leaves independent copies alone", async () => {
     const { ink } = await harness().run(
       annotateBoard(callout({ id: "old", style: "box", target: section }), agentCaller),
     );
+    expect(withLegacyCallouts(ink)).toBe(ink);
     const legacy = ink.map(({ annotation: _annotation, ...shape }) => shape);
     const copy = { ...ink[1]!, id: "copy" };
     const { run } = harness([...legacy, copy]);
@@ -174,6 +197,41 @@ describe("control/annotate callout", () => {
     const plain = await run(annotateBoard(callout({ id: "old" }), agentCaller));
     expect(plain.ink.map((s) => s.id)).toEqual(["old-label", "old-arrow", "copy"]);
     expect(plain.ink[2]).toEqual(copy);
+  });
+
+  it("requires the generated legacy arrow and a bound, unowned holder", async () => {
+    const { ink } = await harness().run(annotateBoard(callout({ id: "old", style: "box" }), agentCaller));
+    const [box, label, arrow] = ink.map(({ annotation: _annotation, ...s }) => s);
+    if (!box || !label || arrow?.kind !== "arrow" || !arrow.startBinding) throw new Error("missing boxed callout");
+    const unrelated = [
+      { ...arrow, routing: "curved" },
+      { ...arrow, strokeStyle: "dotted" },
+      { ...arrow, seed: 1 },
+      { ...arrow, id: "old-other", seed: shapeSeed("old-other") },
+      { ...arrow, startBinding: { ...arrow.startBinding, targetId: "other" } },
+    ] as const;
+    for (const candidate of unrelated) {
+      const shapes = [box, label, candidate];
+      expect(withLegacyCallouts(shapes)).toEqual(shapes);
+    }
+    const mixed = [ink[0]!, label, arrow];
+    expect(withLegacyCallouts(mixed)).toEqual(mixed);
+  });
+
+  it("only adopts a legacy section when the arrow points to that exact shape", async () => {
+    const { ink } = await harness().run(annotateBoard(callout({ id: "old", target: section }), agentCaller));
+    const [outline, label, arrow] = ink.map(({ annotation: _annotation, ...s }) => s);
+    if (!outline || !label || arrow?.kind !== "arrow" || !arrow.endBinding) throw new Error("missing section callout");
+    const other = { ...outline, id: "other", seed: shapeSeed("other") };
+    for (const [targetKind, target, cardIds] of [
+      ["card", outline, [outline.id]],
+      ["shape", other, []],
+    ] as const) {
+      const endBinding = { ...arrow.endBinding, targetKind, targetId: target.id };
+      const parts = withLegacyCallouts([target, label, { ...arrow, endBinding }]);
+      expect(parts[0]).toEqual(target);
+      expect(parts[1]?.annotation?.cardIds).toEqual(cardIds);
+    }
   });
 
   it("does not claim a legacy callout's unbound namesakes or a redrawn label", async () => {
@@ -194,7 +252,7 @@ describe("control/annotate callout", () => {
     });
   });
 
-  it("keeps ownership through browser edits but releases an independently redrawn shape", async () => {
+  it.each(["seed", "kind"])("releases a redrawn shape when its %s changes in a browser edit", async (change) => {
     const { run } = harness();
     const id = "note";
     const view = await run(annotateBoard(callout({ id, style: "box" }), agentCaller));
@@ -204,7 +262,7 @@ describe("control/annotate callout", () => {
         {
           upsertShapes: [
             { ...box!, opacity: 0.5 },
-            { ...label!, seed: 99 },
+            change === "seed" ? { ...label!, seed: 99 } : { ...box!, id: label!.id, seed: label!.seed },
           ],
           upsertFrames: [],
           deleteShapeIds: [],
@@ -307,6 +365,25 @@ describe("control/annotate highlight", () => {
     expect(result.frames).toEqual([]);
     expect(result.ink.map((s) => s.id)).toEqual(["child", "focus-label", "focus-arrow"]);
     expect(result.ink[0]).not.toHaveProperty("parentId");
+  });
+
+  it("can update and target another frame without deleting it or targeting itself", async () => {
+    const { run, fail } = harness();
+    const target = { kind: "frame", id: "scope" } as const;
+    await run(annotateBoard(highlight({ id: target.id, shape: "frame" }), agentCaller));
+    const updated = await run(
+      annotateBoard(highlight({ id: target.id, shape: "frame", title: "Updated" }), agentCaller),
+    );
+    expect(updated.frames).toMatchObject([{ id: target.id, name: "Updated" }]);
+    const linked = await run(annotateBoard(callout({ id: "note", target }), agentCaller));
+    expect(linked.frames).toEqual(updated.frames);
+    expect(linked.ink).toMatchObject([
+      { annotation: { cardIds: [] } },
+      { endBinding: { targetKind: "frame", targetId: target.id } },
+    ]);
+    expect(await fail(annotateBoard(callout({ id: target.id, target }), agentCaller))).toMatchObject({
+      _tag: "NotFoundError",
+    });
   });
 
   it("draws a titled grouping frame", async () => {
