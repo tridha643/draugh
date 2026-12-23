@@ -1,5 +1,6 @@
 import type { Camera } from "../engine/camera";
 import { BOARD_WHEEL, createSwipeDetector, hasScrollRoom, heldWheelTarget, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
+import type { WheelReading } from "../engine/wheelMomentum";
 import { LOD_ZOOM } from "../primitives/ArtifactCard";
 import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
 import type { RootRect } from "./rootRect";
@@ -47,10 +48,12 @@ function canTakeWheel(cardEl: HTMLElement | null, reader: HTMLElement | null, de
   return cardEl?.matches("[data-selected], [data-engaged]") === true && hasRoomAhead(reader, cardId, deltaY);
 }
 
+const isZooming = (event: WheelEvent, tick: WheelReading): boolean => event.ctrlKey || (tick !== "ignored" && tick.metaKey);
+
 export function createCardWheel(
   cameraRef: React.RefObject<Camera>,
   rootRectRef: React.RefObject<RootRect>,
-): (event: WheelEvent) => boolean {
+): (event: WheelEvent, tick?: WheelReading) => boolean {
   const startsSwipe = createSwipeDetector();
   let wheelLock: WheelLockState = { target: null, at: 0 };
   let reader: HTMLElement | null = null;
@@ -61,10 +64,11 @@ export function createCardWheel(
     else scrollCard(cardId, deltaWorld);
   };
 
-  return (event) => {
+  return (event, tick = event) => {
     const zoom = cameraRef.current.z;
-    if (event.ctrlKey || event.metaKey || zoom < LOD_ZOOM) return false;
+    if (isZooming(event, tick) || zoom < LOD_ZOOM) return false;
     if (startsSwipe(event)) wheelLock = { target: null, at: 0 };
+    if (tick === "ignored") return true;
     const cardEl = closestToWheel(event, ".card[data-card-id]");
     const cardId = cardEl?.dataset.cardId ?? null;
     if (heldWheelTarget(wheelLock, event.timeStamp) !== cardId || !cardEl?.contains(reader)) {

@@ -11,6 +11,7 @@ import {
 } from "../engine/camera";
 import type { ForwardedKey } from "../engine/forwardedInput";
 import { createFrameBatch } from "../engine/frameBatch";
+import type { WheelMomentum } from "../engine/wheelMomentum";
 import type { Board } from "../types";
 import type { Gesture } from "./gestureTypes";
 import type { Point } from "../../../src/domain/geo";
@@ -35,6 +36,7 @@ interface UseViewportInputOptions {
   readonly applyCamera: (raw: Camera, immediateCommit: boolean | "hold") => void;
   readonly cancelCameraMotion: () => boolean;
   readonly wheelCamera: (input: WheelInput, schedule: () => void) => void;
+  readonly wheelMomentum: WheelMomentum;
 }
 
 function parseForwardedInput(data: unknown) {
@@ -83,6 +85,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     applyCamera,
     cancelCameraMotion,
     wheelCamera,
+    wheelMomentum,
   } = options;
 
   useEffect(() => {
@@ -106,7 +109,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
     let safariPinch: { start: Camera; readonly anchor: Point; startScale: number; scale: number } | null = null;
 
-    const steerCamera = ({ deltaX, deltaY, deltaMode, ctrlKey, metaKey }: Omit<WheelInput, "x" | "y">, anchor: Point): void => {
+    const steerCamera = ({ deltaX, deltaY, deltaMode, ctrlKey }: Omit<WheelInput, "x" | "y">, metaKey: boolean, anchor: Point): void => {
       const isSafariPinchEcho = (ctrlKey || metaKey) && safariPinch !== null;
       if (isSafariPinchEcho) return;
       wheelCamera({ deltaX, deltaY, deltaMode, ctrlKey, metaKey, ...anchor }, wheelFrame.schedule);
@@ -119,8 +122,9 @@ export function useViewportInput(options: UseViewportInputOptions): void {
 
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
-      if (handleCardWheel(event)) return;
-      steerCamera(event, pointInRoot(rootRectRef.current, event.clientX, event.clientY));
+      const tick = wheelMomentum.read(event, event.timeStamp);
+      if (handleCardWheel(event, tick) || tick === "ignored") return;
+      steerCamera(event, tick.metaKey, pointInRoot(rootRectRef.current, event.clientX, event.clientY));
     };
 
     const onGesture = (phase: "start" | "change" | "end", scale: number, anchor: Point): void => {
@@ -182,7 +186,8 @@ export function useViewportInput(options: UseViewportInputOptions): void {
         onGesture(message.phase, message.scale, anchor);
         return;
       }
-      steerCamera(message, anchor);
+      const tick = wheelMomentum.read(message, performance.now());
+      if (tick !== "ignored") steerCamera(message, tick.metaKey, anchor);
     };
 
     minimapWheelRef.current = (event) => {
@@ -220,5 +225,5 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       window.removeEventListener("message", onFrameMessage);
       window.removeEventListener("resize", syncRect);
     };
-  }, [applyCamera, cancelCameraMotion, gestureRef, rootRef, wheelCamera]);
+  }, [applyCamera, cancelCameraMotion, gestureRef, rootRef, wheelCamera, wheelMomentum]);
 }

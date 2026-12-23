@@ -16,9 +16,9 @@ export interface WheelHitInfo {
   readonly vertical: boolean;
 }
 
-const WHEEL_GESTURE_GAP_MS = 150;
-const SWIPE_GAP_MS = 80;
-const FADING_STEP_PX = 3;
+export const WHEEL_GESTURE_GAP_MS = 150;
+export const SWIPE_GAP_MS = 80;
+export const FADING_STEP_PX = 3;
 
 type WheelStep = Pick<WheelEvent, "deltaX" | "deltaY" | "timeStamp" | "clientX" | "clientY">;
 const distance = (step: WheelStep) => Math.max(Math.abs(step.deltaX), Math.abs(step.deltaY));
