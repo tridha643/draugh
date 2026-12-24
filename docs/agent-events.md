@@ -39,13 +39,13 @@ checking host history after an interrupted send, or blocked. Check the route if 
 
 ## 1. Claude Code
 
-Use one path at a time.
+Use one path.
 
 ### MCP events (beta)
 
-Add Draugh as an MCP server, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
-"Subscribe to draugh.review.submitted on board main" and approve it. A subscription covers one board and ends
-with the session. See [Claude Code's requirements](https://code.claude.com/docs/en/mcp#mcp-events).
+Add Draugh over MCP, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
+"Subscribe to draugh.review.submitted on board main" and approve it. It covers one board and
+ends with the session. See the [requirements](https://code.claude.com/docs/en/mcp#mcp-events).
 
 ### Channels
 
