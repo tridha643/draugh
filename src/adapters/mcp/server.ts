@@ -37,7 +37,15 @@ const TOOLS_BY_NAME = new Map<string, McpTool>(TOOLS.map((tool) => [tool.name, t
 const TOOL_NAMES_LIST = TOOLS.map((t) => t.name).join(", ");
 
 export const TOOL_LIST: ReadonlyArray<ToolListEntry> = TOOLS.map(
-  ({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }),
+  ({ name, title, description, inputSchema, annotations, appOnly }) => ({
+    name,
+    title,
+    description,
+    inputSchema,
+    annotations,
+    // why: MCP hosts keep tools with this visibility away from the model.
+    ...(appOnly ? { _meta: { ui: { visibility: ["app"] } } } : {}),
+  }),
 );
 
 const TOOL_LIST_RESULT_JSON = JSON.stringify({ tools: TOOL_LIST });

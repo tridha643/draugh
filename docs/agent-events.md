@@ -2,7 +2,7 @@
 
 | Agent | Path | Delivery |
 |---|---|---|
-| Claude Code | MCP events (beta) or `draugh channel` | Into the running session |
+| Claude Code | [Plugin](connecting-agents.md#claude-code-plugin) (best), MCP events, channel | Into the running session |
 | Codex, Cursor, any MCP client | MCP `events/list` + `events/poll` (SEP-3415) | Poll with a cursor |
 | Grok Bot / Cursor routines, receivers | `POST /v1/webhooks` or MCP `events/subscribe` | Signed HTTPS webhook |
 
@@ -39,11 +39,13 @@ checking host history after an interrupted send, or blocked. Check the route if 
 
 ## 1. Claude Code
 
+Use one path.
+
 ### MCP events (beta)
 
-With Draugh added as an MCP server, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
-"Subscribe to draugh.review.submitted on board main" and approve it. A subscription covers one board and ends
-with the session. See [Claude Code's requirements](https://code.claude.com/docs/en/mcp#mcp-events).
+Add Draugh over MCP, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
+"Subscribe to draugh.review.submitted on board main" and approve it. It covers one board and
+ends with the session. See the [requirements](https://code.claude.com/docs/en/mcp#mcp-events).
 
 ### Channels
 

@@ -92,6 +92,13 @@ test("default and created boards route to the creating thread, reading another b
   assert.equal(routes.get("sample").thread, "second");
 });
 
+test("leaves reviews to T3 when the Claude Code mod asks for them", async (t) => {
+  const { events, session } = fixture(t);
+  events.push(event("side", 1));
+  const { structuredContent } = await session("a")("poll_reviews", { cursors: { side: "0@" } });
+  assert.deepEqual(structuredContent, { reviews: [], cursors: {} });
+});
+
 test("connecting starts at the current head, retries failed sends and survives restart", async (t) => {
   const { routes, events, dir, session } = fixture(t);
   const a = session("a");

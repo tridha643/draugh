@@ -108,7 +108,11 @@ const pollWindow = async (
   };
 };
 
-const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Caller): Promise<EventsResult> => {
+export const pollBoardEvents = async (
+  params: unknown,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+): Promise<EventsResult> => {
   const req = decodeParams(PollParams, "events/poll", params);
   const name = requireEvent(req.name);
   const boardId = req.arguments?.boardId ?? DEFAULT_BOARD_ID;
@@ -204,7 +208,7 @@ export const EVENTS_METHODS: ReadonlyMap<
   string,
   (params: unknown, workspace: WorkspaceHandlers, caller: Caller) => Promise<EventsOutcome>
 > = new Map([
-  ["events/poll", settle(poll)],
+  ["events/poll", settle(pollBoardEvents)],
   ["events/subscribe", settle(subscribe)],
   ["events/unsubscribe", settle(unsubscribe)],
 ]);

@@ -80,7 +80,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 40 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -92,6 +92,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "revert_card",
       "list_marks",
       "wait_for_feedback",
+      "poll_reviews",
       "get_mark_crop",
       "get_canvas_shot",
       "ack_mark",

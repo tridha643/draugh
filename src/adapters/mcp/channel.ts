@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Option, Schema, Struct } from "effect";
+import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 import { channelNotice, type ChannelNotice } from "../../domain/channel-notice.ts";
 import { eventNameOf } from "../../domain/events.ts";
@@ -8,6 +8,7 @@ import { BoardId } from "../../domain/workspace.ts";
 import { decodeJsonRpcRequest, rpcError, rpcResult } from "./json-rpc.ts";
 import { initializeResult } from "./initialize.ts";
 import { serveLines } from "./line-reader.ts";
+import { type Review, ReviewPage } from "./review-page.ts";
 import { withMcpBoard } from "./board-calls.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
@@ -118,26 +119,13 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
   return workspace.boards.map((board) => board.id);
 };
 
-const Review = Schema.Struct({
-  ...Struct.pick(DeskEvent.fields, ["instance", "cardId", "markId", "markIds", "marks", "message"]),
-  authorKind: Schema.NullOr(Schema.String),
-  markSource: Schema.optionalKey(Schema.String),
-});
-
-const ReviewPage = Schema.Struct({
-  result: Schema.Struct({
-    events: Schema.Array(Schema.Struct({ data: Review })),
-    boardGeneration: Schema.optionalKey(Schema.String),
-    cursor: Schema.String,
-    hasMore: Schema.Boolean,
-  }),
-});
+const ReviewResponse = Schema.Struct({ result: ReviewPage });
 
 const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string | null) => {
   const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor };
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params });
   const res = await postMcp(opts, body, opts.signal);
-  return Schema.decodeUnknownSync(ReviewPage)(await res.json()).result;
+  return Schema.decodeUnknownSync(ReviewResponse)(await res.json()).result;
 };
 
 const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
@@ -145,7 +133,7 @@ const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
   return new Map<string | null, typeof BoardCard.Type>(board.cards.map((card) => [card.id, card]));
 };
 
-const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: typeof Review.Type): Promise<ChannelNotice> => {
+const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: Review): Promise<ChannelNotice> => {
   const ids = review.markIds ?? [];
   if (ids.length === 0) return channelNotice({ event: review, boardId, marks: [] });
   const cards = await boardCards(opts, boardId).catch(() => null);

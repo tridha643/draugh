@@ -353,7 +353,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(40);
+    expect(byId.get(1)?.tools).toHaveLength(41);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 
