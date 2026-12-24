@@ -1,7 +1,7 @@
 import type { DomJournal } from "../engine/gesture";
 import { noteFollower, type DragCarry } from "../engine/noteFollowing";
 import { leaderPath } from "../engine/noteLeader";
-import { noteAnchor } from "../engine/notePlacement";
+import { noteAnchor, noteSizeOf } from "../engine/notePlacement";
 import { targetLookup } from "../engine/noteTargetBounds";
 import { markRef } from "../engine/notes";
 import type { Board, Mark } from "../types";
@@ -34,13 +34,13 @@ export function noteBindingsFor(
 
 export function moveNoteDom(
   journal: DomJournal,
-  binding: { readonly el: HTMLElement | null; readonly leaderEl: SVGPathElement | null },
+  binding: { readonly mark: Mark; readonly el: HTMLElement | null; readonly leaderEl: SVGPathElement | null },
   note: NonNullable<Mark["note"]>,
   box: Bounds,
 ): void {
   const anchor = noteAnchor(box, note);
   if (binding.el) journal.style(binding.el, "transform", `translate(${anchor.x}px, ${anchor.y}px)`);
-  if (binding.leaderEl) journal.attr(binding.leaderEl, "d", leaderPath(box, note));
+  if (binding.leaderEl) journal.attr(binding.leaderEl, "d", leaderPath(box, { ...note, ...noteSizeOf(binding.mark) }));
 }
 
 export function flushNoteDom(

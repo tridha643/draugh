@@ -34,7 +34,7 @@ export function MarkNoteBadges({ mark, send }: { readonly mark: Mark; readonly s
         </span>
       )}
       {(mark.status === "addressed" || mark.status === "working") && (
-        <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
+        <span className={`mark-note__status mark-note__status--${mark.status}`} title={send?.title}>{mark.status}</span>
       )}
       {mark.lineRange && (
         <span className="mark-note__lines" title={`Source lines ${mark.lineRange.start} to ${mark.lineRange.end}`}>

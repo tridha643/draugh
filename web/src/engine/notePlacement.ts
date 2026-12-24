@@ -1,4 +1,4 @@
-import type { Frame, MarkNoteData } from "../types";
+import type { Frame, Mark, MarkNoteData } from "../types";
 import type { Point, Bounds } from "../../../src/domain/geo";
 import { NOTE_BOX, NOTE_SIZE_BOUNDS } from "../../../src/domain/board-values";
 import { lineEndpoints } from "./lineHandles";
@@ -9,6 +9,7 @@ export function noteAnchor(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
 }
 
 export const NOTE_W = NOTE_BOX.w;
+const REPLIED_NOTE_W = 340;
 export const NOTE_GAP = 16;
 export const NOTE_H = NOTE_BOX.h;
 const NUDGE_STEPS = 24;
@@ -54,7 +55,9 @@ export function resizeNote(start: NoteSize, edge: NoteResizeEdge, delta: Point):
   return clampNoteSize({ w, h });
 }
 
-export const noteSizeOf = (note: Pick<MarkNoteData, "w" | "h"> | undefined): NoteSize => ({ w: note?.w ?? NOTE_W, h: note?.h ?? NOTE_H });
+// why: a note with replies grows to fit them, so a height saved by an earlier resize would only leave a gap.
+export const noteSizeOf = ({ note, replies }: { readonly note?: Pick<MarkNoteData, "w" | "h">; readonly replies?: Mark["replies"] }): NoteSize =>
+  replies ? { w: note?.w ?? REPLIED_NOTE_W, h: NOTE_H } : { w: note?.w ?? NOTE_W, h: note?.h ?? NOTE_H };
 
 export const nextNotePosition = (at: Point, width: number = NOTE_W): Point => ({ x: at.x + width + NOTE_GAP, y: at.y });
 
