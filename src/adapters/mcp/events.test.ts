@@ -705,9 +705,14 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
     const after = (await pollReviews(h, before.cursors)).structuredContent;
     expect(after.reviews).toHaveLength(1);
     expect(after.reviews[0]).toContain('"new"');
+    expect((await pollReviews(h, { side: null })).structuredContent).toEqual({ reviews: [], cursors: after.cursors });
   });
 
-  it("fails on a bad cursor instead of forgetting the board", async () => {
-    expect(await pollReviews(harness(), { main: "x@" })).toMatchObject({ isError: true });
+  it("fails on a bad cursor or a refusal instead of forgetting the board", async () => {
+    const h = harness();
+    expect(await pollReviews(h, { main: "x@" })).toMatchObject({ isError: true });
+    const board = () => Promise.reject(new UnauthorizedError({ message: "who" }));
+    const refusing = { ...h, workspace: { ...h.workspace, board } };
+    expect(await pollReviews(refusing, { main: null })).toMatchObject({ isError: true });
   });
 });

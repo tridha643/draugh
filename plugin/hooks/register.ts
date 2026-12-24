@@ -23,9 +23,9 @@ async function follow($: EngineInterface, server: string, boardId: string) {
 
 async function readReviews($: EngineInterface, { server, cursors }: Following): Promise<Reviews> {
   const { isError, content } = await $.mcp.call(server, 'poll_reviews', { cursors }, { asApp: true })
-  const last = content.at(-1)
-  if (isError || last?.type !== 'text') throw new Error('Draugh did not answer')
-  return JSON.parse(String(last.text))
+  const { text } = content.at(-1) as { text: string }
+  if (isError) throw new Error(text)
+  return JSON.parse(text)
 }
 
 async function deliver($: EngineInterface) {
@@ -69,9 +69,9 @@ export const register: Register = on => {
 
   on('tool.call', { tool: BOARD_CHANGE }, async ($, e, next) => {
     const ran = await next(e)
-    const server = BOARD_CHANGE.exec(e.tool)?.[1]
+    const server = e.tool.replace(BOARD_CHANGE, '$1')
     const { boardId = 'main' } = e as { boardId?: string }
-    if (server !== undefined && ran.deny === undefined && ran.isError !== true) {
+    if (ran.deny === undefined && ran.isError !== true) {
       await follow($, server, boardId)
       waitUntil = 0
       void tick($)

@@ -92,7 +92,10 @@ describe("Claude Code mod", () => {
     expect(mod.host.ui.toast).not.toHaveBeenCalled();
     expect(mod.statuses.at(-1)).toBe("watching plan");
     expect(mod.host.state.set).toHaveBeenCalledTimes(3);
-    for (const [, , options] of mod.host.state.set.mock.calls) expect(options.lasts).toBe("transcript");
+    for (const [ref, , options] of mod.host.state.set.mock.calls) {
+      expect(ref).toEqual({ plugin: "draugh", key: "following" });
+      expect(options.lasts).toBe("transcript");
+    }
   });
 
   it("watches only boards the session changed, on a Draugh server", async () => {
@@ -105,6 +108,7 @@ describe("Claude Code mod", () => {
     await mod.pass(4_000);
     expect(mod.asked()).toEqual([]);
     expect(mod.held()).toBeUndefined();
+    expect(mod.statuses).toEqual([]);
   });
 
   it("adds boards, defaults to main, and starts over on another server", async () => {
@@ -115,6 +119,7 @@ describe("Claude Code mod", () => {
     expect(mod.asked()[1]?.cursors).toEqual({ plan: "4@a", main: null });
     expect(mod.statuses.at(-1)).toBe("watching plan, main");
     await mod.call(write);
+    expect(mod.asked()[2]?.cursors).toEqual({ plan: "4@a", main: "1@" });
     expect(mod.held()).toEqual({ server: "draugh", cursors: { plan: "4@a", main: "1@" } });
     mod.host.mcp.call.mockResolvedValue(answer([], { plan: "9@b" }));
     await mod.call({ ...write, tool: "mcp__plugin_draugh_draugh__write_card" });
@@ -129,7 +134,7 @@ describe("Claude Code mod", () => {
   });
 
   it("pauses while Draugh is down, then catches up", async () => {
-    mod.host.mcp.call.mockResolvedValue({ isError: true, content: [{ type: "text", text: '{"reviews":["bad"]}' }] });
+    mod.host.mcp.call.mockResolvedValue({ ...answer(["bad"], { plan: "1@a" }), isError: true });
     await mod.call(write);
     expect(mod.statuses).toEqual(["reviews paused, retrying"]);
     await mod.pass(28_000);
@@ -164,6 +169,7 @@ describe("Claude Code mod", () => {
     mod.host.state.set.mockResolvedValueOnce({ isSet: false, version: 0 });
     await mod.call(write);
     expect(mod.asked()).toHaveLength(1);
+    expect(mod.host.state.get).toHaveBeenCalledTimes(3);
   });
 
   it("tells the person when Claude Code refuses the prompt", async () => {
