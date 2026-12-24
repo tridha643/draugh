@@ -719,6 +719,50 @@
     }
   },
   {
+    "name": "poll_reviews",
+    "title": "Poll reviews",
+    "description": "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A deleted board has no next cursor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cursors": {
+          "type": "object",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Board ID to the cursor from the last call, or null."
+        }
+      },
+      "required": [
+        "cursors"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Poll reviews",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
     "name": "get_mark_crop",
     "title": "Get mark crop",
     "description": "Inspect marks as PNGs with the current target and strokes. Pass ids to fetch a whole review in one call before editing any card: each note is followed by its crop, and a note says when its card changed since the mark was drawn. Pass id for one mark. The metadata may be null for marks beyond the scan limit. Use the submitted review for the original text.",

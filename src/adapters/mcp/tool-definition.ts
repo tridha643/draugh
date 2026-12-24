@@ -48,6 +48,7 @@ export interface McpTool {
   readonly description: string;
   readonly inputSchema: JsonSchema.JsonSchema;
   readonly annotations: ToolAnnotations;
+  readonly appOnly: boolean;
   readonly call: (
     rawArgs: unknown,
     workspace: WorkspaceHandlers,
@@ -63,6 +64,7 @@ interface ToolSpec<A, R = A> {
   readonly hints: ToolHints;
   readonly scope: Scope | "write-or-edit";
   readonly input: Schema.Decoder<A>;
+  readonly appOnly?: true;
   readonly recover?: Partial<Record<ApiErrorCode, string>>;
   readonly guard?: (rawArgs: unknown) => void;
   readonly run: (
@@ -114,6 +116,7 @@ const buildTool = <A, R>(spec: ToolSpec<A, R>, route: (decoded: A) => RoutedArgs
     description: spec.description,
     inputSchema: Schema.toJsonSchemaDocument(spec.input).schema,
     annotations: { title: spec.title, ...spec.hints },
+    appOnly: spec.appOnly ?? false,
     call: async (rawArgs, workspace, caller, callCtx) => {
       requireScope(spec.name, spec.scope, caller);
       spec.guard?.(rawArgs);

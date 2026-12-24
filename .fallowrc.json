@@ -35,6 +35,10 @@
         "patterns": ["extensions/**"]
       },
       {
+        "name": "plugin",
+        "patterns": ["plugin/**"]
+      },
+      {
         "name": "scripts",
         "patterns": ["scripts/**"]
       }
@@ -52,7 +56,8 @@
       { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports"] },
       { "from": "config", "allow": [] },
       { "from": "extensions", "allow": [] },
-      { "from": "scripts", "allow": ["adapters"] }
+      { "from": "plugin", "allow": [] },
+      { "from": "scripts", "allow": ["adapters", "plugin"] }
     ],
     "coverage": {
       "requireAllFiles": true
@@ -68,5 +73,5 @@
     "concurrency": 12
   },
   "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "examples/**", "models/**"],
-  "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core"]
+  "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core", "claude-code"]
 }

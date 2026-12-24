@@ -17,7 +17,7 @@ interface PluginManifest {
   readonly name: string;
   readonly skills: string;
   readonly mcpServers: Record<string, { type: string; url: string; headers: Record<string, string> }>;
-  readonly experimental: { monitors: string };
+  readonly version: string;
   readonly userConfig: Record<string, { sensitive?: boolean }>;
 }
 
@@ -52,7 +52,7 @@ describe("agent packaging", () => {
     }
   });
 
-  it("wires the Claude Code plugin to the HTTP MCP endpoint, the skill, and the mark monitor", () => {
+  it("wires the Claude Code plugin to the HTTP MCP endpoint, the skill, and the mod", () => {
     const manifest = readJson<PluginManifest>("plugin/.claude-plugin/plugin.json");
     expect(manifest.name).toBe("draugh");
     expect(manifest.mcpServers["draugh"]).toEqual({
@@ -68,14 +68,19 @@ describe("agent packaging", () => {
     expect(manifest.userConfig["exe_dev_token"]?.sensitive).toBe(true);
     expect(manifest.skills).toBe("./skills/");
 
-    const monitors = readJson<ReadonlyArray<{ name: string; command: string }>>(
-      resolve("plugin", manifest.experimental.monitors),
-    );
-    expect(monitors.map((monitor) => monitor.command)).toEqual(['"${CLAUDE_PLUGIN_ROOT}"/scripts/watch-marks.sh']);
-    expect(JSON.stringify(monitors)).not.toContain("user_config");
-    const script = "plugin/scripts/watch-marks.sh";
-    expect(read(script)).toContain('draugh watch --marks --url "$url"');
-    expect(() => accessSync(resolve(root, script), constants.X_OK)).not.toThrow();
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(readJson("plugin/hooks/hooks.json")).toEqual({ modules: ["./register.ts"] });
+  });
+
+  it("gives the Claude Code mod a review tool that the model never sees, and board tools that exist", () => {
+    const mod = read("plugin/hooks/register.ts");
+    const followed = /__\(\?:([a-z_|]+)\)/.exec(mod)?.[1]?.split("|") ?? [];
+    expect(followed).toContain("write_card");
+    expect(followed.filter((name) => !TOOL_NAMES.has(name))).toEqual([]);
+    expect(mod).toContain("'poll_reviews'");
+    expect(TOOL_LIST.filter((tool) => tool._meta).map((tool) => [tool.name, tool._meta])).toEqual([
+      ["poll_reviews", { ui: { visibility: ["app"] } }],
+    ]);
   });
 
   it("lists the plugin in the repository marketplace and the extension in the Pi manifest", () => {

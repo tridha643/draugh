@@ -20,6 +20,7 @@ import {
 } from "./board-tools.ts";
 import { boardFeedTool, boardHistoryTool, restoreBoardTool } from "./board-history-tools.ts";
 import { listMarksTool, waitForFeedbackTool, ackMarkTool } from "./mark-tools.ts";
+import { pollReviewsTool } from "./review-tools.ts";
 import { getMarkCropTool, getCanvasShotTool } from "./mark-crop-tools.ts";
 import {
   createNoteTool,
@@ -59,6 +60,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   revertCardTool,
   listMarksTool,
   waitForFeedbackTool,
+  pollReviewsTool,
   getMarkCropTool,
   getCanvasShotTool,
   ackMarkTool,

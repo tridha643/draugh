@@ -17,19 +17,19 @@ as password in [Instinct Vault](https://app.instinct.com/vault) under Draugh. En
 
 Read is on. Write creates cards and replies. Edit revises existing content.
 
-CLI, Pi and Claude monitor settings
+CLI and Pi settings
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `DRAUGH_URL` | Server origin | CLI uses local storage, others use `http://127.0.0.1:4242` |
 | `DRAUGH_TOKEN` | Agent bearer token | none (loopback only) |
 | `DRAUGH_EXE_DEV_TOKEN` | [exe.dev VM token](deploying.md#3-exedev-vm) | none |
-| `DRAUGH_BOARD` | Board | `main`, all Boards for monitor |
+| `DRAUGH_BOARD` | Board | `main` |
 
 ## Claude Code plugin
 
-The plugin bundles the MCP server, the Draugh skill, and a background monitor that turns each
-**Send to agent** review into a notification, so feedback arrives without polling:
+The plugin bundles the MCP server, the Draugh skill and a mod. When you click **Send to agent**, the mod
+submits the review as the next prompt in every session that changed that board:
 
 ```text
 /plugin marketplace add tridha643/draugh
@@ -39,9 +39,9 @@ The plugin bundles the MCP server, the Draugh skill, and a background monitor th
 On install it asks for your **Draugh URL** and **Draugh token**; the MCP server connects to
 `<Draugh URL>/mcp` with them.
 
-The monitor runs `draugh watch --marks`, using PATH or the installer’s bin directory. The monitor reads these variables from the launch environment independently of plugin settings. A Draugh on this machine's loopback needs none of them. The monitor
-follows every board (or only `DRAUGH_BOARD`) and reconnects when Draugh restarts. The plugin lives in
-[`../plugin/`](../plugin/).
+There's nothing to subscribe to or approve, and it works in every permission mode. The mod asks every 2 seconds through the
+session's own Draugh connection. It needs Claude Code 2.1.287 or later. In a T3 Code thread connected with `draugh t3-mcp`,
+T3 delivers the reviews instead. The plugin lives in [`../plugin/`](../plugin/).
 
 Without the plugin, install the skill alone:
 

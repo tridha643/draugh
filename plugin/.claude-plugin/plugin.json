@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "draugh",
   "displayName": "Draugh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Create and revise Draugh Cards over MCP. Receive a notification when a human submits a review.",
   "author": {
     "name": "tridha643"
@@ -27,9 +27,6 @@
       }
     }
   },
-  "experimental": {
-    "monitors": "./monitors.json"
-  },
   "userConfig": {
     "draugh_url": {
       "type": "string",
@@ -50,5 +47,6 @@
       "description": "Only for a Draugh on a private exe.dev VM: the token that gets past exe.dev's own login. Otherwise leave blank.",
       "sensitive": true
     }
-  }
+  },
+  "types": "./types/index.d.ts"
 }
