@@ -84,7 +84,8 @@ describe("sticky note tone + keys", () => {
     expect(noteKeyAction({ key: "Enter", shiftKey: true })).toBeNull();
     expect(noteKeyAction({ key: "Enter", shiftKey: false, isComposing: true })).toBeNull();
     expect(noteKeyAction({ key: "Escape", shiftKey: false, isComposing: true })).toBeNull();
-    expect(noteKeyAction({ key: "Tab", shiftKey: false })).toBe("tab");
+    expect(noteKeyAction({ key: "Tab", shiftKey: false, typed: true })).toBe("tab");
+    expect(noteKeyAction({ key: "Tab", shiftKey: false })).toBeNull();
     expect(noteKeyAction({ key: "Tab", shiftKey: true })).toBeNull();
     expect(noteKeyAction({ key: "a", shiftKey: false })).toBeNull();
   });

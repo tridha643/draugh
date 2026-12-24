@@ -130,6 +130,27 @@ describe("sticky note keyboard contract", () => {
   });
 });
 
+describe("sticky note Tab", () => {
+  it("leaves Tab to the browser until something is typed in this edit, then commits as a tab", () => {
+    const note = mount(SAVED);
+    flushSync(() => note.text.focus());
+    expect(press(note.text, { key: "Tab" }).defaultPrevented).toBe(false);
+    expect(note.onCommit).not.toHaveBeenCalled();
+    type(note.text, "tighten the hero copy");
+    expect(press(note.text, { key: "Tab" }).defaultPrevented).toBe(true);
+    expect(note.onCommit).toHaveBeenCalledWith("m1", "tighten the hero copy", "tab", true);
+  });
+
+  it("forgets typing from an earlier edit once the note is focused again", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const note = mount(SAVED);
+    type(note.text, "tighten the hero copy");
+    flushSync(() => note.text.blur());
+    flushSync(() => note.text.focus());
+    expect(press(note.text, { key: "Tab" }).defaultPrevented).toBe(false);
+  });
+});
+
 describe("sticky note blur", () => {
   it("commits what was typed when focus really moves on, and says the note was touched", () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);

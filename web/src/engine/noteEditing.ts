@@ -6,12 +6,13 @@ interface NoteKey {
   readonly metaKey?: boolean;
   readonly ctrlKey?: boolean;
   readonly isComposing?: boolean;
+  readonly typed?: boolean;
 }
 
 export function noteKeyAction(e: NoteKey): Exclude<NoteCommitVia, "blur"> | null {
   if (e.isComposing) return null;
   if (e.key === "Escape") return "cancel";
-  if (e.key === "Tab" && !e.shiftKey) return "tab";
+  if (e.key === "Tab" && !e.shiftKey) return e.typed ? "tab" : null;
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) return "save";
   return null;
 }
