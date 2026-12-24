@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, type ReactElement } from "react";
 import { noteKey } from "../engine/notes";
 import { notePosition } from "../engine/noteTargetBounds";
 import { noteSendState } from "../engine/sentNotes";
+import { ZOOM_FAR } from "../hooks/screenScale";
 import { MarkNote } from "../primitives/MarkNote";
 import type { CanvasStageProps } from "./canvasStageProps";
 
@@ -28,7 +29,7 @@ export function NotesLayer({
     [board.marks, targets],
   );
   return (
-    <div className="notes-layer">
+    <div className="notes-layer" data-zoom-far={z < ZOOM_FAR || undefined}>
       {noteItems.map(({ mark, at }) => (
         <MarkNote
           key={mark.clientKey ?? mark.id}
