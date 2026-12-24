@@ -173,7 +173,7 @@ export type Gesture =
     }
   | {
       kind: "note-move";
-      id: string;
+      key: string;
       origin: Point;
       start: Point;
       frame: Frame | null;
@@ -187,7 +187,7 @@ export type Gesture =
     }
   | {
       kind: "note-resize";
-      id: string;
+      key: string;
       edge: NoteResizeEdge;
       origin: Point;
       start: NoteSize;

@@ -135,7 +135,6 @@ export function App({
     stateRef,
     worldRef,
     cameraRef: cameraController.cameraRef,
-    revealFrame: cameraController.revealFrame,
     selectionState,
     afterCreate,
     showToast,

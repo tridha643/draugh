@@ -147,6 +147,15 @@ describe("cameraKey", () => {
 describe("noteWritingCamera", () => {
   const phone = { w: 402, h: 874 };
 
+  it("pans only as far as needed to see the editor beside an open drawer on desktop", () => {
+    const viewport = { w: 1200, h: 800 };
+    const box = { x: 800, y: 200, w: 208, h: 72 };
+    const cam = { x: 0, y: 30, z: 1 };
+    expect(noteWritingCamera(box, cam, viewport)).toEqual(cam);
+    expect(noteWritingCamera(box, cam, viewport, { right: 320 })).toEqual({ x: -144, y: 30, z: 1 });
+    expect(noteWritingCamera({ ...box, y: 750 }, cam, viewport)).toEqual({ x: 0, y: -106, z: 1 });
+  });
+
   it("brings a far-off note to a readable size in the top half of the phone", () => {
     const box = { x: 1900, y: 700, w: 208, h: 72 };
     const cam = noteWritingCamera(box, { x: 16, y: 312, z: 0.23 }, phone);

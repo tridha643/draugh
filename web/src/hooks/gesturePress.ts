@@ -79,7 +79,7 @@ function startToolGesture(
       return startSelectGesture(gestureContext(run), event, world);
     case "note":
       event.preventDefault();
-      startNote(world);
+      startNote(world, drawnInk(run, state.present()));
       return;
     case "text":
       return startTextDraft(run, event, world);
