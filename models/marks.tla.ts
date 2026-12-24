@@ -1,6 +1,7 @@
-// why: `resolveMark` and `updateMark` check the mark before their transaction, so a write is two steps, but reading feedback never yields and is one. Not checked: agent notes, several marks, repeat acks, deleted targets and restores.
+// why: `resolveMark` and `updateMark` check the mark before their transaction, so a write is two steps. Reading feedback and moving the shared cursor are separate database calls, so taking marks is two steps too. Not checked: agent notes, several marks, repeat acks, deleted targets and restores.
 type Agent = "claude" | "codex";
 type Writer = Agent | "resolver" | "editor";
+type Reader = Agent | "claudeCli";
 interface Mark {
   resolved: boolean;
   edited: boolean;
@@ -12,8 +13,9 @@ interface Mark {
 
 const fresh: Mark = { resolved: false, edited: false, claudeAcked: false, codexAcked: false, seq: 1, feedbackSeq: 1 };
 let mark: Mark = fresh;
-let read: Record<Writer, Mark | null> = { claude: null, codex: null, resolver: null, editor: null };
+let isChecked: Record<Writer, boolean> = { claude: false, codex: false, resolver: false, editor: false };
 let done: Record<Writer, boolean> = { claude: false, codex: false, resolver: false, editor: false };
+let seen: Record<Reader, number> = { claude: 0, claudeCli: 0, codex: 0 };
 let cursor: Record<Agent, number> = { claude: 0, codex: 0 };
 let deliveries: Record<Agent, number> = { claude: 0, codex: 0 };
 
@@ -26,21 +28,32 @@ const changed = (latest: Mark, writer: Writer): Mark => {
 };
 
 export const startWrite = (writer: Writer) => {
-  if (done[writer] || read[writer] !== null) return;
-  read[writer] = mark;
+  if (done[writer] || isChecked[writer]) return;
+  isChecked[writer] = true;
 };
 
 export const finishWrite = (writer: Writer) => {
-  if (read[writer] === null) return;
+  if (!isChecked[writer]) return;
   mark = changed(mark, writer);
-  read[writer] = null;
+  isChecked[writer] = false;
   done[writer] = true;
 };
 
-export const readFeedback = (agent: Agent) => {
-  const acked = agent === "claude" ? mark.claudeAcked : mark.codexAcked;
-  if (mark.resolved || acked || mark.feedbackSeq <= cursor[agent]) return;
-  cursor[agent] = mark.feedbackSeq;
+const agentOf = (reader: Reader): Agent => (reader === "codex" ? "codex" : "claude");
+
+export const readFeedback = (reader: Reader) => {
+  const acked = agentOf(reader) === "claude" ? mark.claudeAcked : mark.codexAcked;
+  if (seen[reader] !== 0 || mark.resolved || acked) return;
+  seen[reader] = mark.feedbackSeq;
+};
+
+export const claimFeedback = (reader: Reader) => {
+  const through = seen[reader];
+  const agent = agentOf(reader);
+  if (through === 0) return;
+  seen[reader] = 0;
+  if (through <= cursor[agent]) return;
+  cursor[agent] = through;
   deliveries[agent] += 1;
 };
 

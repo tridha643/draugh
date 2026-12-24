@@ -1,4 +1,4 @@
-// why: `view` and `feed` copy the Board list without the lock and read each Board later, so they are two steps. Not checked: projects and other Boards.
+// why: `view` and `feed` copy the Board list without the lock and read each Board later, so they are two steps. Not checked: projects, other Boards, and that the code drops a Board before it unlists it, which can fail a view.
 let isListed = true;
 let isViewing = false;
 let isDropped = false;

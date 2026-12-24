@@ -1,0 +1,411 @@
+tla:m:rule:inBounds | Rule | In bounds | Holds | good
+  Always (code)
+    > count < 3
+    > total > 0
+    > (phase === "idle" || total < 5)
+  Reads (names)
+    > phase
+    > count
+    > total
+  Depends on (names)
+    > Assign
+    > Unpack
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:inBlock | Rule | In block | Holds | good
+  Always (code)
+    > shape.id < 3
+    > spare < 9
+  Reads (names)
+    > shape
+    > spare
+  Depends on (names)
+    > Assign
+    > Unpack
+  Might depend on (names)
+    > Asks
+    > Settles
+
+tla:m:rule:inSteps | Rule | In steps | Holds | good
+  Always (code)
+    > {
+      const most = 3;
+      return count < most;
+      }
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:inThrow | Rule | In throw | Holds | good
+  Always (code)
+    > {
+      throw count;
+      }
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:inEmpty | Rule | In empty | Holds | good
+  Always (code)
+    > {
+      return;
+      }
+  Depends on (text)
+    > No action changes what it reads
+  Might depend on (names)
+    > Asks
+    > Settles
+
+tla:m:rule:fixed | Rule | Fixed | Holds | good
+  Takes (names)
+    > before: Seen
+  Always (code)
+    > LIMIT > 2
+  Depends on (text)
+    > No action changes what it reads
+  Might depend on (names)
+    > Asks
+    > Settles
+  Uses (names)
+    > LIMIT
+
+tla:m:rule:guessed | Rule | Guessed | Holds | good
+  Always (code)
+    > queue.size() > 1
+  Uses (names)
+    > queue
+
+tla:m:rule:everyStep | Rule | Every step | Holds | good
+  Takes (names)
+    > before: { count: number; }
+  Every step (code)
+    > count >= before.count
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:ends | Rule | Ends | Holds | good
+  Eventually (code)
+    > count === 3
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:returns | Rule | Returns | Holds | good
+  Again and again (code)
+    > count === 0
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:settlesDown | Rule | Settles down | Holds | good
+  In the end, always (code)
+    > count === 1
+  Reads (names)
+    > count
+  Depends on (names)
+    > Assign
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:isBusy | Rule | Is idle, once is busy | Holds | good
+  Once (code)
+    > phase === "busy"
+    > isIdle.length === 0
+  Then eventually (code)
+    > total === 0
+    > climb(0) > 0
+  Reads (names)
+    > phase
+    > count
+    > total
+  Depends on (names)
+    > Assign
+    > Unpack
+    > Steps
+    > Settles
+    > Bump
+  Might depend on (names)
+    > Asks
+
+tla:m:rule:isLost | Rule | Gone rule, once is lost | Holds | good
+  Once (code)
+    > later === 1
+  Reads (names)
+    > later
+  Depends on (text)
+    > No action changes what it reads
+  Might depend on (names)
+    > Asks
+    > Settles
+
+tla:m:rule:isPlain | Rule | Is plain | Holds | good
+  Always (code)
+    > nested.a === 1
+  Reads (names)
+    > nested
+  Depends on (names)
+    > Steps
+    > Mutates
+  Might depend on (names)
+    > Asks
+    > Settles
+
+tla:m:rule:elsewhere | Rule | Elsewhere | Holds | good
+  Rule (code)
+    > elsewhere
+
+tla:m:state | State | State | - | -
+  phase (code)
+    > "idle"  // Phase
+  jobs (code)
+    > []
+    > // { id: number; owner: string; tries: number }[]
+  shape (code)
+    > { id: 0 }  // { id: number; }
+  count (code)
+    > 0
+  total (code)
+    > 1
+  grid (code)
+    > [[0]]
+  later (code)
+    > undefined  // number | undefined
+  nested (code)
+    > {}  // Record<string, unknown>
+  spare (code)
+    > 0
+
+tla:m:action:assign | Action | Assign | - | -
+  Does (code)
+    > phase = "busy"
+    > grid[0]![0] = 1
+    > (shape).id = 2
+    > count += 1
+  Changes (names)
+    > phase
+    > shape
+    > count
+    > grid
+  Fairness (text)
+    > Must run in the end if it stays able to
+
+tla:m:action:unpack | Action | Unpack | - | -
+  Takes (names)
+    > { id: count, ...rest }: Job
+    > [first, , [second] = []]: number[][]
+  Does (code)
+    > [total, grid[0]] = [first, second]
+    > ({ phase, id: shape.id, spare = 4 } = rest)
+    > count = 9
+  Changes (names)
+    > phase
+    > shape
+    > total
+    > grid
+    > spare
+  Fairness (text)
+    > Must run in the end if it is able to again and again
+
+tla:m:action:steps | Action | Steps | - | -
+  Does (code)
+    > count++
+    > --total
+    > delete nested.old
+  Changes (names)
+    > count
+    > total
+    > nested
+
+tla:m:action:reads | Action | Reads | - | -
+  Does (code)
+    > -count
+    > !phase
+    > ~total
+    > jobs === grid
+    > jobs.at(0)
+    > trim()
+
+tla:m:action:mutates | Action | Mutates | - | -
+  Does (code)
+    > jobs.push({ id: 1, owner: "a", tries: 0 })
+    > nested.phase = { count: 1, total }
+    > (grid as number[][]).sort()
+  Changes (names)
+    > jobs
+    > nested
+
+tla:m:action:shadows | Action | Shadows | - | -
+  Takes (names)
+    > count: number
+  Does (code)
+    > const jobs = [count]
+    > let { total, phase: later } = shape
+    > jobs.push(total)
+    > count = 2
+    > total = 3
+    > later = 4
+    > function spare() {}
+    > const own = function grid() {
+        grid();
+      }
+    > spare()
+
+tla:m:action:asks | Action | Asks | - | -
+  Does (code)
+    > trim(count)
+    > trim(5)
+    > clock.now(() => 1)
+    > clock.at({ jobs: 1 })
+    > wakeUp(shape.id)
+    > makeQueue(4)
+    > queue.add(1)
+    > queue()
+    > isFull.call(null)
+    > table.rows.at(0)
+    > [1].map(String)
+  Calls outside the model (code)
+    > trim(…)
+    > clock.now(…)
+    > clock.at(…)
+    > wakeUp(…)
+    > queue.add(…)
+    > table.rows.at(…)
+  Uses (names)
+    > queue
+    > isFull
+    > table
+
+tla:m:action:settles | Action | Settles | - | -
+  Stops if (code)
+    > isFull()
+    > count > climb(1)
+    > total > 4 &&
+      count > 1
+  Does (code)
+    > wipe()
+    > stop if phase === "idle"
+    > if count
+      else
+        stop
+    > if total
+        stop if count === 1 ||
+        count === 2
+        total = [
+          1,
+          2,
+        ].length
+      else if count > 7
+        count = 0
+        stop
+      else if count > 6
+        stop
+      else
+        count = 1
+    > if count === 3
+        stop
+      else
+        total = 0
+    > return void 0
+  Changes (names)
+    > jobs
+    > count
+    > total
+  Calls outside the model (code)
+    > clock.tick(…)
+  Uses (names)
+    > isFull
+    > climb
+    > wipe
+
+tla:m:action:waits | Action | Waits | - | -
+  Stops if (code)
+    > count > 1
+    > total > 1
+
+tla:m:action:bump | Action | Bump | - | -
+  Does (code)
+    > (count = count + 1)
+  Changes (names)
+    > count
+
+tla:m:definitions | Definitions | Definitions | - | -
+  Imports (code)
+    > import "./setup.ts"
+    > import trim from "./trim.ts"
+    > import * as clock from "./clock.ts"
+    > import { makeQueue, type Job, wake as wakeUp } from "./queue.ts"
+  Phase (code)
+    > type Phase = "idle" | "busy"
+  Seen (code)
+    > interface Seen {
+        phase: Phase;
+      }
+  Other code (code)
+    > class Meter {}
+    > Object.freeze(table)
+    > export { LIMIT }
+  LIMIT (code)
+    > const LIMIT = 3, FLOOR = 0
+  FLOOR (code)
+    > const LIMIT = 3, FLOOR = 0
+  queue (code)
+    > const queue = makeQueue(() => {
+        spare += 1;
+      })
+  table (code)
+    > const table = {
+        rows: [
+          1,
+        ],
+      }
+  isFull (code)
+    > const isFull = function () {
+        return jobs.length >= LIMIT;
+      }
+  climb (code)
+    > function climb(depth: number): number {
+        return depth > count ? depth : climb(depth + 1);
+      }
+  wipe (code)
+    > const wipe = () => {
+        jobs = [];
+        clock.tick(total);
+      }

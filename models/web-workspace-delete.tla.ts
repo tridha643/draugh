@@ -1,4 +1,4 @@
-// why: each request waits on the network, and another Board's event can start a read at any time. Not checked: projects, several Boards, refused deletes and failed reads.
+// why: each request waits on the network, and another Board's event can start a read at any time. Not checked: a page restored after `pagehide` sent the delete, where Undo cannot keep the Board, projects, several Boards, refused deletes and failed reads.
 let server: "kept" | "gone" = "kept";
 let listed = true;
 let hidden = false;

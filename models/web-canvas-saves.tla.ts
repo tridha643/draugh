@@ -101,8 +101,8 @@ export const failedSaveIsRetried = () => {
 
 export const earlySaveIsAnswered = () => {
   if (early === null || !early.landed || save !== null) return;
+  resend = resend || early.mine !== null;
   early = null;
-  resend = true;
 };
 
 export const readStarts = () => {

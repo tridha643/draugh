@@ -1,0 +1,183 @@
+import "./setup.ts";
+import trim from "./trim.ts";
+import * as clock from "./clock.ts";
+import { makeQueue, type Job, wake as wakeUp } from "./queue.ts";
+
+type Phase = "idle" | "busy";
+interface Seen {
+  phase: Phase;
+}
+class Meter {}
+let phase: Phase = "idle";
+let jobs: { id: number; owner: string; tries: number }[] = [];
+let shape: {
+  id: number;
+} = { id: 0 };
+let count = 0, total = 1;
+let grid = [[0]];
+let later: number | undefined;
+let nested: Record<string, unknown> = {};
+let spare = 0;
+const LIMIT = 3, FLOOR = 0;
+const queue = makeQueue(() => {
+  spare += 1;
+});
+const table = {
+  rows: [
+    1,
+  ],
+};
+Object.freeze(table);
+Object.freeze(table);
+export { LIMIT };
+
+const isFull = function () {
+  return jobs.length >= LIMIT;
+};
+function climb(depth: number): number {
+  return depth > count ? depth : climb(depth + 1);
+}
+const wipe = () => {
+  jobs = [];
+  clock.tick(total);
+};
+
+/** @fair */
+export const assign = () => {
+  phase = "busy";
+  grid[0]![0] = 1;
+  (shape).id = 2;
+  count += 1;
+};
+/** @strongFair keeps going */
+export function unpack({ id: count, ...rest }: Job, [first, , [second] = []]: number[][]) {
+  [total, grid[0]] = [first, second];
+  ({ phase, id: shape.id, spare = 4 } = rest);
+  count = 9;
+}
+export const steps = () => {
+  count++;
+  --total;
+  delete nested.old;
+};
+export const reads = () => {
+  -count;
+  !phase;
+  ~total;
+  jobs === grid;
+  jobs.at(0);
+  trim();
+};
+export const mutates = () => {
+  jobs.push({ id: 1, owner: "a", tries: 0 });
+  nested.phase = { count: 1, total };
+  (grid as number[][]).sort();
+};
+export const shadows = (count: number) => {
+  const jobs = [count];
+  let { total, phase: later } = shape;
+  jobs.push(total);
+  count = 2;
+  total = 3;
+  later = 4;
+  function spare() {}
+  const own = function grid() {
+    grid();
+  };
+  spare();
+};
+export const asks = () => {
+  trim(count);
+  trim(5);
+  clock.now(() => 1);
+  clock.at({ jobs: 1 });
+  wakeUp(shape.id);
+  makeQueue(4);
+  queue.add(1);
+  queue();
+  isFull.call(null);
+  table.rows.at(0);
+  [1].map(String);
+};
+export const settles = () => {
+  if (isFull()) return;
+  if (count > climb(1)) {
+    return;
+  }
+  if (
+    total > 4 &&
+    count > 1
+  )
+    return;
+  wipe();
+  if (phase === "idle") return;
+  if (count) {
+  } else return;
+  if (total) {
+    if (
+      count === 1 ||
+      count === 2
+    )
+      return;
+    total = [
+      1,
+      2,
+    ].length;
+  } else if (count > 7) {
+    count = 0;
+    return;
+  } else if (count > 6) return;
+  else {
+    count = 1;
+  }
+  if (count === 3) {
+    return;
+  } else {
+    total = 0;
+  }
+  return void 0;
+};
+export const waits = () => {
+  if (count > 1) return;
+  if (total > 1) return;
+};
+export const bump = () => (count = count + 1);
+
+export const inBounds = () => count < 3 && (total > 0 && (phase === "idle" || total < 5));
+export const inBlock = () => {
+  return shape.id < 3 && spare < 9;
+};
+export const inSteps = () => {
+  const most = 3;
+  return count < most;
+};
+export const inThrow = () => {
+  throw count;
+};
+export const inEmpty = () => {
+  return;
+};
+export const fixed = (
+  before: Seen,
+) => LIMIT > 2;
+export const guessed = () => queue.size() > 1;
+/** @always */
+export const everyStep = (before: {
+  count: number;
+}) => count >= before.count;
+/** @eventually */
+export const ends = () => count === 3;
+/** @alwaysEventually */
+export const returns = () => count === 0;
+/** @eventuallyAlways */
+export const settlesDown = () => count === 1;
+/** @leadsTo isIdle once every job is done */
+export const isBusy = () => phase === "busy" && isIdle.length === 0;
+/** @leadsTo goneRule */
+export const isLost = () => later === 1;
+/** Without a tag.
+ * @see climb */
+export const isPlain = () => nested.a === 1;
+export function isIdle() {
+  return total === 0 && climb(0) > 0;
+}

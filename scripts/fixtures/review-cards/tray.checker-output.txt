@@ -1,0 +1,76 @@
+@!@!@STARTMSG 2262:0 @!@!@
+TLC2 Version 0.0.22 (rev: tla-ts)
+@!@!@ENDMSG 2262 @!@!@
+@!@!@STARTMSG 2187:0 @!@!@
+Running breadth-first search Model-Checking with fp 0 and seed 1 with 1 worker on 8 cores with 4288MB heap and 64MB offheap memory [pid: 1] (Linux 7.0.0-1018-exe x64, Node.js 26.15.1 64bit, MSBDiskFPSet, DiskStateQueue).
+@!@!@ENDMSG 2187 @!@!@
+@!@!@STARTMSG 2220:0 @!@!@
+Starting SANY...
+@!@!@ENDMSG 2220 @!@!@
+Parsing file models/tray.tla.ts
+@!@!@STARTMSG 2219:0 @!@!@
+SANY finished.
+@!@!@ENDMSG 2219 @!@!@
+@!@!@STARTMSG 2185:0 @!@!@
+Starting... (2026-12-24 08:03:37)
+@!@!@ENDMSG 2185 @!@!@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 1 distinct state generated at 2026-12-24 08:03:37.
+@!@!@ENDMSG 2190 @!@!@
+@!@!@STARTMSG 2110:1 @!@!@
+Invariant sentOnce is violated.
+@!@!@ENDMSG 2110 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ tray = [left |-> 0, right |-> 0]
+/\ sent = 0
+/\ note = ""
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+2: <pick("left") line 828, col 14 to line 828, col 54 of module ProgramCode>
+/\ tray = [left |-> 1, right |-> 0]
+/\ sent = 0
+/\ note = ""
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+3: <pick("right") line 828, col 14 to line 828, col 54 of module ProgramCode>
+/\ tray = [left |-> 1, right |-> 1]
+/\ sent = 0
+/\ note = ""
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+4: <send("left") line 834, col 16 to line 834, col 58 of module ProgramCode>
+/\ tray = [left |-> 2, right |-> 1]
+/\ sent = 1
+/\ note = ""
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+5: <send("right") line 834, col 16 to line 834, col 58 of module ProgramCode>
+/\ tray = [left |-> 2, right |-> 2]
+/\ sent = 2
+/\ note = ""
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(5) at 2026-12-24 08:03:37: 27 states generated (12,272 s/min), 15 distinct states found (6,818 ds/min), 4 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+27 states generated, 15 distinct states found, 4 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 5.
+@!@!@ENDMSG 2194 @!@!@
+@!@!@STARTMSG 2186:0 @!@!@
+Finished in 132ms at (2026-12-24 08:03:37)
+@!@!@ENDMSG 2186 @!@!@
+ 

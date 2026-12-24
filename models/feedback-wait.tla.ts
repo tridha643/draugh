@@ -1,4 +1,4 @@
-// why: `takeUserFeedback` moves the in-memory cursor and returns the marks without yielding, so taking marks is one step. Not checked: several marks or waits, a second process, lost replies and a cancellation in transit.
+// why: taking marks is one step here, but `takeUserFeedback` moves the cursor in the database before it returns them. Not checked: a cancellation after the cursor moves but before the marks return, which loses them, several marks or waits, a second process and lost replies.
 type Wait = "idle" | "waiting" | "timedOut";
 
 let markExists = false;

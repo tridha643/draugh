@@ -90,6 +90,26 @@ To add a slider to a Card, declare a control and listen for its value in the san
 </details>
 
 <details>
+<summary>Review a TLA-ts model or Lean proof as diagrams</summary>
+
+From a checkout, draw a [TLA-ts](https://tla-ts.com) model as a state diagram, a map of what changes what, and its rules. A broken rule shows each step to the bug instead of the state diagram.
+
+```sh
+node scripts/tla-card.mjs models/feedback-wait.tla.ts | draugh put feedback-wait - --kind html
+```
+
+Pass `--by wait,markExists` to choose what the state diagram shows, or save the choice in `models/views.json`. For a Lean project, `node scripts/lean-card.mjs <lake project>` maps which theorems rely on which, and marks the unfinished and assumed ones.
+
+Pin Marks on the Card. After the next edit, highlight what changed since the earlier Card:
+
+```sh
+draugh read feedback-wait --raw > earlier.html
+node scripts/tla-card.mjs models/feedback-wait.tla.ts --since earlier.html | draugh put feedback-wait - --kind html
+```
+
+</details>
+
+<details>
 <summary>Watch a GitHub Next Projection</summary>
 
 Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. Use `pnpm projections` from a checkout.

@@ -1,0 +1,9 @@
+name = "lean-demo"
+defaultTargets = ["Eviction"]
+
+[[lean_lib]]
+name = "Eviction"
+
+[[lean_lib]]
+name = "Trust"
+roots = ["Trust.Escapes"]

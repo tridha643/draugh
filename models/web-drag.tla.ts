@@ -1,6 +1,6 @@
 // why: picking up, each remote change and dropping all run without yielding, so each is one step. Not checked: snapping, bindings and network order.
 import { commitHistory, createHistory, type History, rebaseHistory } from "../web/src/engine/boardHistory.reference.ts";
-import { changedFrames, moveCards } from "../web/src/engine/cardMoves.ts";
+import { bringToFront, changedFrames, moveCards } from "../web/src/engine/cardMoves.ts";
 import type { Board, Card } from "../web/src/types.ts";
 
 const card = (id: "a" | "b" | "c", x: number, order: number): Card => ({
@@ -47,7 +47,8 @@ export const agentAddsC = () => {
 export const drop = () => {
   if (!dragging) return;
   const before = history.present;
-  history = commitHistory(history, moveCards(before, new Set(["a"]), 5, 0));
+  const carried = new Set(["a"]);
+  history = commitHistory(history, moveCards(bringToFront(before, carried), carried, 5, 0));
   for (const change of changedFrames(before, history.present)) {
     if (change.card.id === "b" && change.geomChanged) serverB = change.card.frame.x;
   }

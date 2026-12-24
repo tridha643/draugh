@@ -1,4 +1,4 @@
-// why: the user runs these commands one at a time, so each is one step. Every install folder shares the container and its volume. Not checked: downloads, checksums, ports, volumes from before the password was kept there and two installs at once.
+// why: the user runs these commands one at a time, so each is one step. Every install folder shares the container and its volume. Not checked: a signal just after the CLI link is made, which leaves a dead link that blocks the next install, downloads, checksums, ports, volumes from before the password was kept there and two installs at once.
 type Password = 0 | 1 | 2 | 3;
 
 let installing = false;
