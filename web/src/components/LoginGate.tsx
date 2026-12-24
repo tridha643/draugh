@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
 import type { Identity } from "./accountApi";
 import { loadThemePicker } from "./panelLoaders";
@@ -91,11 +91,45 @@ export function LoginGate({ children }: { children: ReactNode }) {
   );
 }
 
-export function AccountButton(props: ThemePickerProps) {
+export const hasAccount = () => document.querySelector('meta[name="draugh-login"]') !== null;
+
+export function AccountDialog({ label = "Account", theme, open, onClose }: { label?: string; theme?: ReactNode; open: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
-  const label = document.querySelector('meta[name="draugh-login"]') ? "Account" : "Theme";
   const close = () => dialog.current?.close();
+  useLayoutEffect(() => {
+    if (open) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [open]);
+  return (
+    <dialog
+      aria-label={label}
+      ref={dialog}
+      className="account-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {open && label === "Account" && (
+        <WithIdentity onClose={close} theme={theme}>
+          {(user) => <AccountPanel user={user} onClose={close} theme={theme} />}
+        </WithIdentity>
+      )}
+      {open && label === "Theme" && (
+        <section className="account-panel">
+          <header>
+            <h1>Theme</h1>
+            <button onClick={close}>Close</button>
+          </header>
+          {theme}
+        </section>
+      )}
+    </dialog>
+  );
+}
+
+export function AccountButton(props: ThemePickerProps) {
+  const [open, setOpen] = useState(false);
+  const label = hasAccount() ? "Account" : "Theme";
   const theme = (
     <Suspense fallback={null}>
       {label === "Account" && <h2>Theme</h2>}
@@ -104,39 +138,10 @@ export function AccountButton(props: ThemePickerProps) {
   );
   return (
     <>
-      <button
-        type="button"
-        className="ws-foot__new account-button"
-        onClick={() => {
-          setOpen(true);
-          dialog.current?.showModal();
-        }}
-      >
+      <button type="button" className="ws-foot__new account-button" onClick={() => setOpen(true)}>
         {label}
       </button>
-      <dialog
-        aria-label={label}
-        ref={dialog}
-        className="account-dialog"
-        onClose={() => setOpen(false)}
-        onKeyDown={(e) => e.stopPropagation()}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        {open && label === "Account" && (
-          <WithIdentity onClose={close} theme={theme}>
-            {(user) => <AccountPanel user={user} onClose={close} theme={theme} />}
-          </WithIdentity>
-        )}
-        {open && label === "Theme" && (
-          <section className="account-panel">
-            <header>
-              <h1>Theme</h1>
-              <button onClick={close}>Close</button>
-            </header>
-            {theme}
-          </section>
-        )}
-      </dialog>
+      <AccountDialog label={label} theme={theme} open={open} onClose={() => setOpen(false)} />
     </>
   );
 }

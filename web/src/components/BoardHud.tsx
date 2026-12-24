@@ -11,6 +11,7 @@ import { BoardDeepDive } from "./BoardDeepDive";
 import { BoardBar } from "./BoardBar";
 import { BoardDialog } from "./BoardDialog";
 import { BoardDrawers } from "./BoardDrawers";
+import { AccountDialog } from "./LoginGate";
 import { SendReviewButton } from "./SendReviewButton";
 import { StatusBadge } from "./StatusBadge";
 import { buildActiveToolbar } from "./activeToolbar";
@@ -237,6 +238,8 @@ export function BoardHud({
           {(leaving) => <ShortcutsModal onClose={chrome.closeOverlay} leaving={leaving} />}
         </Presence>
       </Suspense>
+
+      <AccountDialog open={overlay === "account"} onClose={chrome.closeOverlay} />
 
       <BoardDeepDive
         state={state}

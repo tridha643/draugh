@@ -149,7 +149,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
 
   const onWelcome = useCallback(
     (action: WelcomeAction) => {
-      if (action === "palette" || action === "shortcuts") setOverlay(action);
+      if (action === "palette" || action === "shortcuts" || action === "account") setOverlay(action);
       else if (action === "note" || action === "pen") setToolFromPointer(action);
       else onAction(action);
     },
