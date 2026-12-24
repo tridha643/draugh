@@ -1,4 +1,4 @@
-import { Layer } from "effect";
+import { Layer, Schema } from "effect";
 import { EventBusLayer } from "../events/bus.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -162,6 +162,31 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(out.text).toContain(TEXT_FONT_FAMILIES.join(" | "));
     expect(out.text).toContain(GEO_KINDS.join(" | "));
     expect(out.structured).toEqual({ markdown: out.text });
+  });
+
+  it("get_design_guide starts without a house style, then quotes the one saved on the design-guide Card", async () => {
+    const call = harness();
+    const guide = async () => (await call("get_design_guide", {})).text.split("## Start with one idea")[0];
+    const empty = "No house style saved yet. It lives on the `design-guide` Card on Board `main`.\n\nIt starts empty.";
+    expect(await guide()).toContain(empty);
+    const saved = { id: "design-guide", kind: "md", title: "House style", baseVersion: null, idempotencyKey: "style" };
+    await call("write_card", {
+      ...saved,
+      content: "## HTML contract\n\nWarm, dense, no emoji. Costs $& per seat.",
+    });
+    expect(await guide()).toContain("> ## HTML contract\n>\n> Warm, dense, no emoji. Costs $& per seat.");
+    expect(await guide()).toContain("Follow it over this guide's advice");
+    expect(await guide()).not.toContain("It starts empty");
+    const versionOf = (card: unknown) =>
+      Schema.decodeUnknownSync(Schema.Struct({ baseVersion: Schema.String }))(card).baseVersion;
+    const baseVersion = versionOf((await call("read_card", { id: saved.id })).structured);
+    const content = `${"Long. ".repeat(2_000)}The end.`;
+    await call("write_card", { ...saved, content, baseVersion, idempotencyKey: "long" });
+    expect(await guide()).toContain("The end.");
+    const long = await call("read_card", { id: saved.id });
+    const emptied = { ...saved, content: " \n", idempotencyKey: "blank", baseVersion: versionOf(long.structured) };
+    await call("write_card", emptied);
+    expect(await guide()).toContain(empty);
   });
 
   it("rejects excess arguments with an actionable message", async () => {

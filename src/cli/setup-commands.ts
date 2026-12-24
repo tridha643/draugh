@@ -18,7 +18,7 @@ import { requestJson } from "./request-json.ts";
 import { withRuntime } from "./desk-runtime.ts";
 
 const guide = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
-  io.log((await handlers.designGuide()).markdown);
+  io.log((await handlers.designGuide(CLI_CALLER)).markdown);
   return 0;
 };
 
