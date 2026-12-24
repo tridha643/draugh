@@ -798,9 +798,9 @@ button {
   .cards-layer[data-zoom-far] .card:hover .card-rev {
     opacity: 1;
   }
-  /* why: a title in board units shrinks to a few pixels on a zoomed-out board. */
+  /* why: a title in board units shrinks to a few pixels on a zoomed-out board, and past 80px it would fill the 120px gap to the Card above. */
   .card-label {
-    font-size: max(12px, 11px / var(--z, 1));
+    font-size: min(max(12px, 11px / var(--z, 1)), 80px);
     line-height: 1.2;
   }
 }
@@ -4824,12 +4824,9 @@ button.trace-step__row:hover {
     width: 36px;
     height: 36px;
   }
-  /* why: a zoomed-out title is a few pixels tall, and a finger cannot hover it for more. */
-  .cards-layer[data-zoom-far] .card-chrome {
-    padding-bottom: calc(5px / var(--z, 1));
-  }
+  /* why: a finger cannot hover a few-pixel title, and past 80px it would fill the 120px gap to the Card above. */
   .cards-layer[data-zoom-far] .card-label {
-    font: 500 calc(12px / var(--z, 1)) / 1.2 var(--sans);
+    font: 500 min(12px / var(--z, 1), 80px) / 1.2 var(--sans);
     letter-spacing: normal;
   }
   .cards-layer[data-zoom-far] :is(.card-tools, .card-menu--rev) {
