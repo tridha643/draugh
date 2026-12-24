@@ -4838,6 +4838,43 @@ button.trace-step__row:hover {
   .cards-layer[data-zoom-far] :is(.card-tools, .card-menu--rev) {
     display: none;
   }
+  /* why: zoomed out, note buttons shrink to a few pixels yet still take taps; the delay outlasts Chrome blurring the note before a tap's click. */
+  .notes-layer[data-zoom-far] .mark-note:not([data-selected], :has(:focus)) .mark-note__resolve {
+    visibility: hidden;
+    transition: visibility 0s 300ms;
+  }
+  /* why: under the note the row clears the selection toolbar and the revealing tap; scaling about one corner keeps the buttons apart. */
+  .notes-layer[data-zoom-far] .mark-note .mark-note__resolve {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    display: grid;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    background: var(--note-paper);
+    transform-origin: 100% 0;
+  }
+  /* why: the row is laid out in 36px steps, so a wide note's button labels would cover the next button. */
+  .notes-layer[data-zoom-far] .mark-note .mark-note__action {
+    display: none;
+  }
+  .notes-layer[data-zoom-far] .mark-note .mark-note__send:has(.mark-note__action) {
+    background: var(--blue);
+  }
+  /* why: --z lags a moving camera, so scaling mid-glide would balloon the buttons. */
+  .world:not([data-moving]) .notes-layer[data-zoom-far] .mark-note .mark-note__resolve {
+    transform: scale(max(1, 1 / var(--z, 1))) translateY(24px);
+  }
+  .notes-layer[data-zoom-far] .mark-note .mark-note__copy {
+    right: 36px;
+    transform-origin: 200% 0;
+  }
+  .notes-layer[data-zoom-far] .mark-note .mark-note__send {
+    right: 72px;
+    transform-origin: 300% 0;
+  }
   .dock-key,
   .overflow-item__kbd,
   .app .board-welcome kbd,
