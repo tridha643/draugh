@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "node -e 'import(\"node:child_process\").then(async ({spawn}) => { const run = (args) => new Promise((res) => spawn(\"pnpm\", args, {stdio:\"inherit\"}).on(\"close\", (c) => res(c ?? 1))); const codes = await Promise.all([run([\"exec\", \"vite\", \"build\"]), run([\"exec\", \"vite\", \"build\", \"--config\", \"vite.embed.config.ts\"])]); process.exit(codes.find((c) => c !== 0) ?? 0); })'",
     "preview": "vite preview",
-    "typecheck": "tsrs --noEmit",
+    "typecheck": "tsrs --noEmit --fast",
     "imports": "depcruise --output-type err-long src vite.config.ts vite.embed.config.ts",
     "complexity": "gate() { fallow health --complexity --baseline-mode identity \"$@\" || { echo 'Simplify the function that failed. If you moved or renamed one listed in complexity-baseline.json, simplify it now; the baseline may only shrink, so do not add entries.' >&2; return 1; }; }; gate",
     "test": "vitest run"
@@ -26,8 +26,8 @@
     "dependency-cruiser": "18.9.1",
     "fallow": "3.59.1",
     "happy-dom": "18.0.1",
-    "tsrs": "7.1.0-rc.3",
-    "typescript": "npm:tsrs@7.1.0-rc.3",
+    "tsrs": "7.1.0",
+    "typescript": "npm:tsrs@7.1.0",
     "vite": "6.4.6",
     "vitest": "3.2.7"
   }

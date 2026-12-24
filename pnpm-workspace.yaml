@@ -7,3 +7,6 @@ minimumReleaseAgeExclude:
 
 packages:
   - models/react
+
+overrides:
+  fallow-type-aware>typescript: npm:tsrs@7.1.0
