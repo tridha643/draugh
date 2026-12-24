@@ -22,6 +22,7 @@ import {
 } from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { boardKey } from "./adapters/kyber/database.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
@@ -1022,6 +1023,25 @@ describe("main serve, enrollment, ack, watch", () => {
     });
     expect(second.code).toBe(0);
     expect(hooks.deliveries[1]?.body).toContain("Now longer");
+  });
+
+  it("logs a review it cannot read instead of stopping", async () => {
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const database = postgres(cli.env.DESK_DATABASE_URL);
+    const board = boardKey(cli.env.DESK_BOARD_DIR);
+    let logged = (_: string): void => undefined;
+    const failure = new Promise<string>((resolve) => (logged = resolve));
+    const { code } = await cli.run(["serve"], {
+      error: (line) => logged(line),
+      untilShutdown: async () => {
+        await database`insert into draugh_events values(${board},9,'{"type":"review.submitted"}')`;
+        await database`insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)
+          values(${board},${board},'main','https://relay.t3.codes/v1/hooks/a/b/c','codex@vps-1',0)`;
+        expect(await failure).toContain("Could not deliver reviews: ");
+      },
+    });
+    await database.end();
+    expect(code).toBe(0);
   });
 
   it("does not enroll or store credentials through the CLI", async () => {

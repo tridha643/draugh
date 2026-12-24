@@ -202,7 +202,7 @@ export const makeWorkspaceHandlers = (
         runPromise(
           Effect.andThen(
             // why: webhooks live in memory, so a board that isn't open has none.
-            Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance), { discard: true }),
+            Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance)),
             storage.threads.dropAll(instance),
           ),
         ),

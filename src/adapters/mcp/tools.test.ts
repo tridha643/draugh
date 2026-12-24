@@ -1297,6 +1297,14 @@ describe("adapters/mcp/review-tools connect_thread", () => {
     expect(call.threads).toEqual([]);
   });
 
+  it("does not connect once the agent's call has been cut off", async () => {
+    const { workspace, threads } = harness();
+    const tool = TOOLS.find(({ name }) => name === "connect_thread");
+    const cut = tool?.call({ webhookUrl }, workspace, writer, { signal: AbortSignal.abort() });
+    await expect(cut).rejects.toThrow("aborted");
+    expect(threads).toEqual([]);
+  });
+
   it("needs the read scope", async () => {
     const { workspace, threads } = harness();
     const none: Caller = { ...writer, scopes: new Set() };

@@ -28,9 +28,9 @@ the card's title and kind, so an agent can act without another fetch.
 ## T3 Code
 
 Turn on T3 Connect, sign in to Draugh over MCP and ask the agent to connect its thread. It makes a T3
-webhook task bound to the thread, then calls `connect_thread`. Draugh posts each review there, awake or
-asleep. It needs only outbound HTTPS to `relay.t3.codes`, retries until T3 accepts and survives restarts.
-Revoking the agent disconnects it.
+webhook task bound to the thread, then calls `connect_thread`. Draugh posts each review there, awake
+or asleep. This needs outbound HTTPS to `relay.t3.codes`, retries failures and survives restarts.
+Revoking the agent or deleting the T3 task disconnects it.
 
 Without T3 Connect, share a private `DRAUGH_RELAY_DIR` across the daemon, `draugh t3-relay` and
 `draugh t3-mcp`, with a loopback `DRAUGH_URL` and `DRAUGH_TOKEN`. `/v1/feedback/status?board=ID&seq=N` reports delivery.

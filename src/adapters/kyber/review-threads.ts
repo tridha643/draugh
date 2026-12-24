@@ -9,17 +9,19 @@ import type { ReviewThreads } from "../../ports/workspace.ts";
 import { runDatabaseCall } from "./database.ts";
 
 interface DueReview {
-  readonly board: string;
+  readonly claim: string;
   readonly boardId: string;
   readonly url: string;
-  readonly attempts: number;
+  readonly missing: number;
   readonly seq: string;
   readonly event: string;
 }
 
 const POST_TIMEOUT_MS = 10_000;
+// why: T3 drops a repeated id for two minutes, so a retry after a lost reply must come sooner than that.
+const MAX_RETRY_SECONDS = 60;
 // why: a hook can be missing for a moment while T3 Connect restarts, so one 404 does not disconnect the thread.
-const GONE_AFTER_ATTEMPTS = 5;
+const MAX_MISSING = 5;
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
 
 export const makeReviewThreads = (
@@ -30,7 +32,9 @@ export const makeReviewThreads = (
 ): ReviewThreads => {
   const post = async ({ boardId, url, event }: DueReview): Promise<number> => {
     const review = decodeEvent(event);
-    const body = { id: `${boardId}:${review.seq}`, boardId, seq: review.seq, review: reviewNotice(review, boardId) };
+    // why: a recreated Board counts from one again, so the time keeps its ids apart from the old Board's.
+    const id = `${boardId}:${review.seq}:${review.at}`;
+    const body = { id, boardId, seq: review.seq, review: reviewNotice(review, boardId) };
     try {
       const res = await fetchImpl(url, {
         method: "POST",
@@ -39,25 +43,25 @@ export const makeReviewThreads = (
         redirect: "error",
         signal: AbortSignal.timeout(POST_TIMEOUT_MS),
       });
-      await res.body?.cancel();
       return res.status;
     } catch {
       return 0;
     }
   };
 
+  // why: the claim id keeps a late reply from touching a row that was claimed again or reconnected meanwhile.
   const deliver = async (due: DueReview): Promise<void> => {
-    const { board, url, attempts, seq } = due;
+    const { claim, missing, seq } = due;
     const status = await post(due);
     if (status >= 200 && status < 300) {
-      await sql`update draugh_review_threads set seq=${seq}, attempts=0, next_at=now()
-        where board=${board} and url=${url}`;
-    } else if (status === 404 && attempts >= GONE_AFTER_ATTEMPTS) {
-      await sql`delete from draugh_review_threads where board=${board} and url=${url}`;
+      await sql`update draugh_review_threads set seq=${seq}, attempts=0, missing=0, next_at=now() where claim=${claim}`;
+    } else if (status === 404 && missing === MAX_MISSING) {
+      await sql`delete from draugh_review_threads where claim=${claim}`;
     } else {
       await sql`update draugh_review_threads
-        set attempts=attempts+1, next_at=now() + least(5 * 2 ^ least(attempts, 10), 600) * interval '1 second'
-        where board=${board} and url=${url}`;
+        set attempts=attempts+1, missing=${status === 404 ? missing + 1 : 0},
+          next_at=now() + least(5 * 2 ^ least(attempts, 10), ${MAX_RETRY_SECONDS}) * interval '1 second'
+        where claim=${claim}`;
     }
   };
 
@@ -100,9 +104,9 @@ export const makeReviewThreads = (
                 and event::json->>'type'='review.submitted' order by seq limit 1) e
             where t.workspace=${workspace} and t.next_at<=now()
             order by t.next_at limit 16 for update of t skip locked)
-          update draugh_review_threads t set next_at=now() + interval '30 seconds' from due
+          update draugh_review_threads t set claim=gen_random_uuid(), next_at=now() + interval '30 seconds' from due
           where t.board=due.board and t.url=due.url
-          returning t.board, t.board_id as "boardId", t.url, t.attempts, due.seq, due.event`;
+          returning t.claim, t.board_id as "boardId", t.url, t.missing, due.seq, due.event`;
         await Promise.all(due.map(deliver));
       }),
   };

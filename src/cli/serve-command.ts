@@ -1,5 +1,5 @@
 import type { Server } from "node:http";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setInterval } from "node:timers/promises";
 import { Predicate } from "effect";
 import { createRenderTokenCodec } from "../adapters/http/render-token.ts";
 import type { SandboxCard } from "../adapters/card-render/card-html.ts";
@@ -48,9 +48,9 @@ const contentAtRev = async (
 const REVIEW_DELIVERY_MS = 2_000;
 
 const deliverReviews = async (workspace: WorkspaceHandlers, io: CliIo, signal: AbortSignal): Promise<void> => {
-  while (!signal.aborted) {
+  const ticks = setInterval(REVIEW_DELIVERY_MS, undefined, { signal });
+  while (await ticks.next().then(Boolean, () => false)) {
     await workspace.deliverReviews().catch((err: unknown) => io.error(`Could not deliver reviews: ${String(err)}`));
-    await sleep(REVIEW_DELIVERY_MS, undefined, { signal }).catch(() => undefined);
   }
 };
 

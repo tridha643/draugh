@@ -130,6 +130,7 @@ const installReviewThreads = async (tx: Sql) => {
   await tx`create table draugh_review_threads (
     workspace text not null, board text not null references draugh_boards on delete cascade, board_id text not null,
     url text not null, instance text not null, seq bigint not null, attempts int not null default 0,
+    missing int not null default 0, claim uuid not null default gen_random_uuid(),
     next_at timestamptz not null default now(), primary key (board, url))`;
   await tx`create index if not exists draugh_events_reviews on draugh_events(board, seq)
     where event::json->>'type'='review.submitted'`;

@@ -75,7 +75,9 @@ export const connectThreadTool = defineBoardTool({
     }),
     disconnect: Schema.optionalKey(Schema.Boolean).annotate({ description: "True stops sending reviews there." }),
   }),
-  run: async ({ webhookUrl, disconnect = false }, _h, caller, workspace, boardId) => {
+  run: async ({ webhookUrl, disconnect = false }, _h, caller, workspace, boardId, callCtx) => {
+    // why: revoking an agent ends its calls, and a call still waiting for its Board must not connect afterwards.
+    callCtx?.signal?.throwIfAborted();
     if (disconnect) await workspace.disconnectThread(boardId, webhookUrl, caller);
     else await workspace.connectThread(boardId, webhookUrl, caller);
     return jsonResult({ boardId, connected: !disconnect });
