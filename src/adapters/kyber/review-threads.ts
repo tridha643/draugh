@@ -55,7 +55,7 @@ export const makeReviewThreads = (
     const status = await post(due);
     if (status >= 200 && status < 300) {
       await sql`update draugh_review_threads set seq=${seq}, attempts=0, missing=0, next_at=now() where claim=${claim}`;
-    } else if (status === 404 && missing === MAX_MISSING) {
+    } else if (status === 404 && missing >= MAX_MISSING) {
       await sql`delete from draugh_review_threads where claim=${claim}`;
     } else {
       await sql`update draugh_review_threads
