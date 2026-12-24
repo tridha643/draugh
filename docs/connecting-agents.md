@@ -29,7 +29,7 @@ CLI and Pi settings
 ## Claude Code plugin
 
 The plugin bundles the MCP server, the Draugh skill and a mod. When you click **Send to agent**, the mod
-submits the review as the next prompt in every session that changed that board:
+submits the review as the next prompt in the last session that changed that board:
 
 ```text
 /plugin marketplace add tridha643/draugh

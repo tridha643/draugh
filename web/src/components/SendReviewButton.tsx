@@ -26,7 +26,7 @@ export function SendReviewButton({ notes, readonly, status }: SendReviewButtonPr
           data-sending={notes.sendingReview || undefined}
           disabled={notes.sendingReview}
           aria-busy={notes.sendingReview}
-          title="Send open review notes to subscribed agents (Claude Channels, Codex, Grok Bot)"
+          title="Send open review notes to subscribed agents (Claude Code, Codex, Grok Bot)"
           aria-label={`Send ${unsubmittedCount} ${unsubmittedCount === 1 ? "note" : "notes"} to agent`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => void notes.onSubmitReview()}

@@ -16,12 +16,12 @@ import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
-import { requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
 import { findIn } from "./workspace-registry.ts";
 import { makeBoardStateReader } from "./board-state-reader.ts";
 import { makeWorkspaceEdits } from "./workspace-edits.ts";
+import { makeReviewHandlers } from "./workspace-reviews.ts";
 import { makeWorkspaceViews } from "./workspace-views.ts";
 import { makePaletteOverride } from "./palette-override.ts";
 
@@ -193,12 +193,7 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
-      connectThread: (id, url, caller) =>
-        runPromise(Effect.andThen(requireScope(caller, "write"), storage.threads.connect(id, url, caller.instance))),
-      threadDeliveredSeq: (id) => runPromise(storage.threads.deliveredSeq(id)),
-      disconnectThread: (id, url, caller) =>
-        runPromise(Effect.andThen(requireScope(caller, "write"), storage.threads.disconnect(id, url))),
-      deliverReviews: () => runPromise(storage.threads.deliver()),
+      ...makeReviewHandlers(storage.threads),
       dropWebhooks: (instance) =>
         runPromise(
           Effect.andThen(

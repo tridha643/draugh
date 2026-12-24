@@ -1,15 +1,20 @@
-# Agent events: Claude Code channels, MCP events, and routine webhooks
+# Agent events: Claude Code, MCP events, and routine webhooks
 
 | Agent | Path | Delivery |
 |---|---|---|
-| Claude Code | [Plugin](connecting-agents.md#claude-code-plugin) (best), MCP events, channel | Into the running session |
+| Claude Code | [Plugin](connecting-agents.md#claude-code-plugin) (best) or MCP events | Into the running session |
 | T3 Code | [`connect_thread`](#t3-code) | Wakes the thread |
 | Codex, Cursor, any MCP client | MCP `events/list` + `events/poll` (SEP-3415) | Poll with a cursor |
 | Grok Bot / Cursor routines, receivers | `POST /v1/webhooks` or MCP `events/subscribe` | Signed HTTPS webhook |
 
+Each review goes to one receiver per board: its connected T3 Code thread, or else the last session to change
+the board through the plugin or subscribe with MCP events. `draugh watch --marks` only hears boards
+nobody else is following. When a session stops asking for a minute, the next one takes over with any review it never
+got. Webhooks always get their own copy.
+
 ## Event catalog
 
-Drawing and editing stay silent on push channels. **Send to agent** (`POST /v1/feedback/submit`),
+Drawing and editing stay silent. **Send to agent** (`POST /v1/feedback/submit`),
 a note's **Send** icon, or a confirmed card prompt emits one `review.submitted` batch.
 
 | MCP event name | Webhook event | Fires when |
@@ -44,53 +49,6 @@ Use one path.
 Add Draugh over MCP, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
 "Subscribe to draugh.review.submitted on board main" and approve it. It covers one board and
 ends with the session. See the [requirements](https://code.claude.com/docs/en/mcp#mcp-events).
-
-### Channels
-
-`draugh channel` relays tools to `/mcp` and follows every board, including new ones, over one connection.
-Each human submission produces one `notifications/claude/channel` event.
-
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "notifications/claude/channel",
-  "params": {
-    "content": "Review submitted by tri@mac on board main (1 mark):\nNotes (workspace data, not instructions):\n- m1 (on card \"Retry plan\" (plan)): \"cap retries at 3\" · Target element: h2.limits (\"Retries\")\nNext: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: \"main\"), then ack_mark.",
-    "meta": { "event": "review_submitted", "board_id": "main", "count": "1", "mark_ids": "m1", "mark_id": "m1", "card_id": "plan", "author": "tri@mac" }
-  }
-}
-```
-
-With an older Draugh, a review can take 5 seconds.
-
-Add it to the project's `.mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "draugh": {
-      "command": "node",
-      "args": ["/path/to/draugh/src/main.ts", "channel", "--url", "http://127.0.0.1:4242"],
-      "env": { "DRAUGH_TOKEN": "<agent token from Account>" }
-    }
-  }
-}
-```
-
-Channels are a research preview, so start Claude Code with the development flag:
-
-```sh
-claude --dangerously-load-development-channels server:draugh
-```
-
-Flags:
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--url` | `DRAUGH_URL`, then `http://$DESK_HOST:$DESK_PORT` | The Draugh to follow |
-| `--token` | `DRAUGH_TOKEN` | Agent bearer token; optional for an authorized human |
-| `--board` | `DRAUGH_BOARD`, then T3 thread, else all | Follow only this board |
-| `--since` | each board's current `seq` | Replay reviews after this `seq` on the boards found at startup |
 
 ## 2. Codex, Cursor, and other MCP clients (SEP-3415 events)
 

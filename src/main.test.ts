@@ -10,16 +10,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, Readable } from "node:stream";
 import { Effect } from "effect";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  recordingFetch as recordWebhooks,
-  humanCaller,
-  makeCard,
-  makeEvent,
-  makeMark,
-  mid,
-  pid,
-} from "../test/fakes.ts";
+import { describe, expect, it, vi } from "vitest";
+import { recordingFetch as recordWebhooks, humanCaller, makeCard, makeEvent } from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { boardKey } from "./adapters/kyber/database.ts";
@@ -1806,101 +1798,6 @@ describe("main env flags", () => {
   });
 });
 
-describe("main channel", () => {
-  const closers: Array<() => Promise<void>> = [];
-  afterEach(async () => {
-    for (const close of closers.splice(0)) await close();
-  });
-
-  const runChannel = async (
-    argv: ReadonlyArray<string>,
-    env: Record<string, string>,
-    requests: ReadonlyArray<unknown>,
-    expected: number,
-  ) => {
-    const stdin = new PassThrough();
-    const stdout = new PassThrough();
-    const lines: Array<Record<string, unknown>> = [];
-    const input = createInterface({ input: stdout });
-    const signal = AbortSignal.timeout(1_000);
-    input.on("line", (line) => lines.push(JSON.parse(line)));
-    const running = makeCli(env).run(["channel", ...argv], { stdin, stdout });
-    for (const request of requests) stdin.write(`${JSON.stringify(request)}\n`);
-    try {
-      while (lines.length < expected) await once(input, "line", { signal });
-    } finally {
-      stdin.end();
-      input.close();
-    }
-    return { run: await running, lines };
-  };
-
-  const draugh = async () => {
-    const mark = makeMark("m1", { seq: 2, text: "fix the hero", target: { cardId: null, x: 0, y: 0, w: 1, h: 1 } });
-    const server = await startDraugh({ cards: [makeCard("hero", { seq: 1 })], marks: [mark] });
-    closers.push(server.close);
-    await Effect.runPromise(
-      server.bus.shape.publish(
-        makeEvent(2, {
-          type: "review.submitted",
-          instance: humanCaller.instance,
-          cardId: null,
-          markId: mark.id,
-          markIds: [mark.id],
-        }),
-      ),
-    );
-    return server;
-  };
-
-  const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
-  const ping = { jsonrpc: "2.0", id: 2, method: "ping" };
-
-  it("bridges stdio MCP to --url and replays human marks after --since until stdin ends", async () => {
-    const { base } = await draugh();
-    const { run, lines } = await runChannel(["--url", `${base}/`, "--since", "0"], {}, [initialize, ping], 3);
-    expect(run.code).toBe(0);
-    const byId = new Map(lines.map((line) => [line["id"], line]));
-    expect(byId.get(1)).toMatchObject({ result: { capabilities: { experimental: { "claude/channel": {} } } } });
-    expect(byId.get(2)).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
-    const notice = lines.find((line) => line["method"] === "notifications/claude/channel");
-    expect(notice).toMatchObject({ params: { meta: { mark_id: "m1", board_id: "main" } } });
-    expect(JSON.stringify(notice)).toContain("fix the hero");
-  });
-
-  it("falls back to DRAUGH_URL, then the local daemon origin, and sends --token or DRAUGH_TOKEN", async () => {
-    const { base } = await draugh();
-    const port = new URL(base).port;
-    const closed = String(await freePort());
-    const viaEnv = await runChannel([], { DRAUGH_URL: base, DRAUGH_TOKEN: "nope", DESK_PORT: closed }, [ping], 1);
-    expect(viaEnv.lines[0]).toMatchObject({ error: { message: expect.stringContaining("invalid or revoked") } });
-    const viaFlag = await runChannel(["--token", "nope"], { DESK_PORT: port }, [ping], 1);
-    expect(viaFlag.lines[0]).toMatchObject({ error: { message: expect.stringContaining("invalid or revoked") } });
-    const local = await runChannel(["--board", "main"], { DESK_PORT: port }, [ping], 1);
-    expect(local.lines[0]).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
-  });
-
-  it("follows the --board it is given", async () => {
-    const { base, workspace, workspaceStore } = await draugh();
-    const side = await workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
-    const event = makeEvent(1, {
-      type: "review.submitted",
-      instance: humanCaller.instance,
-      cardId: null,
-      markId: mid("m5"),
-      markIds: [mid("m5")],
-    });
-    await Effect.runPromise(workspaceStore.boards.get(side.id)?.bus.publish(event) ?? Effect.void);
-    const { lines } = await runChannel(["--url", base, "--board", "side", "--since", "0"], {}, [], 1);
-    expect(lines[0]).toMatchObject({ params: { meta: { board_id: "side", mark_id: "m5" } } });
-  });
-
-  it("rejects a malformed --board", async () => {
-    const result = await makeCli().run(["channel", "--board", "Not A Board"]);
-    expect(result).toMatchObject({ code: 1, err: expect.stringContaining("Not a valid board id: Not A Board") });
-  });
-});
-
 const MARK_BODY = (text: string, cardId: string | null) =>
   JSON.stringify({
     text,
@@ -1960,7 +1857,6 @@ describe("T3 Code thread routing", () => {
       const rejected = { code: 1, err: expect.stringContaining("unauthorized") };
       expect(await cli.run(["ls"])).toMatchObject(rejected);
       expect(await cli.run(["watch", "--marks"], { signal: AbortSignal.abort() })).toMatchObject(rejected);
-      expect(await cli.run(["channel"], { stdin: Readable.from([]) })).toMatchObject(rejected);
       expect(await rpc(cli, poll)).toMatchObject({
         error: { code: -32603, message: expect.stringContaining("unauthorized") },
       });
@@ -2003,23 +1899,30 @@ describe("T3 Code thread routing", () => {
       expect(await rpc(b, wait)).toMatchObject({ result: { structuredContent: { items: [] } } });
       expect(await rpc(a, wait)).toMatchObject({ result: { structuredContent: { items: [{ text: "Only A" }] } } });
       expect(await rpc(a, wait)).toMatchObject({ result: { structuredContent: { items: [] } } });
-      const stop = new AbortController();
-      const logs: string[] = [];
-      await a.run(["watch", "--marks", "--since", "0"], {
-        signal: AbortSignal.any([stop.signal, AbortSignal.timeout(1_000)]),
-        log: (line) => {
-          logs.push(line);
-          stop.abort();
-        },
-      });
-      expect(logs).toEqual([expect.stringContaining(`board ${first}`)]);
+      const watched = async (client: typeof a) => {
+        const stop = new AbortController();
+        const logs: string[] = [];
+        await client.run(["watch", "--marks", "--since", "0"], {
+          signal: AbortSignal.any([stop.signal, AbortSignal.timeout(1_000)]),
+          log: (line) => {
+            logs.push(line);
+            stop.abort();
+          },
+        });
+        return logs;
+      };
+      expect(await watched(a)).toEqual([]);
+      const c = thread("thread:delegated-task:three");
+      const third = (await rpc(c, call("board_snapshot"))).result.structuredContent.boardId;
+      expect((await postJson(`${base}/v1/feedback/submit?board=${third}`, '{"message":"Only C"}')).ok).toBe(true);
+      expect(await watched(c)).toEqual([expect.stringContaining(`board ${third}`)]);
       expect(await rpc(a, call("board_snapshot", { boardId: "main" }))).toMatchObject({
         result: { structuredContent: { cards: [{ id: "shared" }] } },
       });
-      expect(await rpc(a, call("board_snapshot"), "channel")).toMatchObject({
+      expect(await rpc(a, call("board_snapshot"))).toMatchObject({
         result: { structuredContent: { cards: [] } },
       });
-      expect(await boards()).toHaveLength(3);
+      expect(await boards()).toHaveLength(4);
     } finally {
       await close();
     }

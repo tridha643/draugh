@@ -704,6 +704,114 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
     expect(reviews[0]).toContain("Lost with the thread");
   });
 
+  describe("with several sessions on one board", () => {
+    const name = "draugh.review.submitted";
+    const plugin = async (h: Harness, session: string, cursor: string | null, claims: string[] = []) => {
+      const args = { cursors: { main: cursor }, session, claims };
+      const res = await rpc(h, "tools/call", { name: "poll_reviews", arguments: args });
+      const page = res?.result as { structuredContent: { reviews: string[]; cursors: Record<string, string> } };
+      return { count: page.structuredContent.reviews.length, cursor: page.structuredContent.cursors["main"] ?? null };
+    };
+    const events = async (h: Harness, caller: Caller, cursor: string | null, session?: object) => {
+      const params = { name, arguments: { boardId: "main" }, cursor, ...(session === undefined ? {} : { session }) };
+      const page = (await rpc(h, "events/poll", params, caller))?.result as {
+        events: unknown[];
+        cursor: string;
+        hasMore: boolean;
+      };
+      expect(page.hasMore).toBe(false);
+      return { count: page.events.length, cursor: page.cursor };
+    };
+    const receiverOn = (h: Harness) => h.workspaceStore.receivers.get("main");
+    const submit = (h: Harness) => h.workspace.main.submitFeedback({ message: "Make it blue" }, humanCaller);
+
+    it("gives a review only to the session that changed the board last", async () => {
+      const h = harness();
+      const a = await plugin(h, "a", null, ["main"]);
+      const b = await plugin(h, "b", null, ["main"]);
+      const watch = await events(h, agentCaller, "0", { id: "watch", claims: false });
+      const { seq } = await submit(h);
+      expect(await plugin(h, "a", a.cursor)).toEqual({ count: 0, cursor: `${seq - 1}@` });
+      expect(await events(h, agentCaller, watch.cursor, { id: "watch", claims: false })).toMatchObject({
+        count: 0,
+      });
+      expect(await plugin(h, "b", b.cursor)).toEqual({ count: 1, cursor: `${seq}@` });
+      expect(await plugin(h, "a", `${seq - 1}@`, ["main"])).toEqual({ count: 0, cursor: `${seq}@` });
+    });
+
+    it("lets an agent that subscribes take the board over, and a connected thread take it from everyone", async () => {
+      const h = harness();
+      const other = { ...agentCaller, instance: iid("claude@mac") };
+      const a = await plugin(h, "a", null, ["main"]);
+      const subscribed = await events(h, other, null);
+      const { seq } = await submit(h);
+      expect((await plugin(h, "a", a.cursor)).count).toBe(0);
+      expect(await events(h, other, subscribed.cursor)).toEqual({ count: 1, cursor: String(seq) });
+      await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
+      h.workspaceStore.threadSeqs.set("main", seq);
+      await submit(h);
+      expect((await events(h, other, String(seq))).count).toBe(0);
+      expect((await events(h, other, null)).count).toBe(0);
+    });
+
+    it("knows an agent that names no session by its instance, and claims for it only on its first poll", async () => {
+      const h = harness();
+      const other = { ...agentCaller, instance: iid("claude@mac") };
+      await events(h, other, null);
+      expect(receiverOn(h)?.receiver).toBe("claude@mac");
+      await events(h, agentCaller, "0");
+      expect(receiverOn(h)?.receiver).toBe("claude@mac");
+    });
+
+    it("starts a session that is not the receiver from now, past a review still waiting for the receiver", async () => {
+      const h = harness();
+      await events(h, agentCaller, null, { id: "a", claims: true });
+      const { seq } = await submit(h);
+      expect(await events(h, agentCaller, null, { id: "b", claims: false })).toEqual({ count: 0, cursor: String(seq) });
+    });
+
+    it("hands nothing over when there are no new reviews", async () => {
+      const h = harness();
+      await events(h, agentCaller, "0");
+      await h.publish([humanMark(1)]);
+      expect(await events(h, agentCaller, "0")).toEqual({ count: 0, cursor: "1" });
+      expect(receiverOn(h)?.seq).toBe(0);
+    });
+
+    it("hands over nothing when another session claims the board during the poll", async () => {
+      const h = harness();
+      const a = await events(h, agentCaller, null);
+      await submit(h);
+      const board = h.workspace.board;
+      const late: Harness = {
+        ...h,
+        workspace: {
+          ...h.workspace,
+          board: (id) => {
+            h.workspaceStore.receivers.set("main", { receiver: "b", seq: Number(a.cursor) });
+            return board(id);
+          },
+          listenForReviews: async () => ({ isReceiver: true, seq: Number(a.cursor) }),
+        },
+      };
+      expect(await events(late, agentCaller, a.cursor)).toEqual({ count: 0, cursor: a.cursor });
+    });
+
+    it("tells every session about other events", async () => {
+      const h = harness();
+      await h.publish([humanMark(1)]);
+      const poll = (instance: string) =>
+        rpc(
+          h,
+          "events/poll",
+          { name: "draugh.mark.created", cursor: "0" },
+          { ...agentCaller, instance: iid(instance) },
+        );
+      expect((await poll("claude@mac"))?.result).toMatchObject({ events: [{}] });
+      expect((await poll("codex@mac"))?.result).toMatchObject({ events: [{}] });
+    });
+  });
+
   it("says when mark details come from the board as it is now", async () => {
     const h = harness();
     await h.publish([humanMark(1, { type: "review.submitted", markIds: [mark.id] })]);

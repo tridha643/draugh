@@ -33,24 +33,13 @@ const makeInitResult = (protocolVersion: string): InitializeResult => ({
   instructions: SERVER_INSTRUCTIONS,
 });
 
-const DEFAULT_INIT_RESULT: InitializeResult = makeInitResult(MCP_PROTOCOL_VERSION);
-const DEFAULT_INIT_RESULT_JSON: string = JSON.stringify(DEFAULT_INIT_RESULT);
-
-const INIT_RESULTS = new Map<string, InitializeResult>(
-  SUPPORTED_PROTOCOL_VERSIONS.map((version) => [version, makeInitResult(version)]),
-);
+const DEFAULT_INIT_RESULT_JSON: string = JSON.stringify(makeInitResult(MCP_PROTOCOL_VERSION));
 
 const INIT_RESULTS_JSON = new Map<string, string>(
-  [...INIT_RESULTS.entries()].map(([version, result]) => [version, JSON.stringify(result)]),
+  SUPPORTED_PROTOCOL_VERSIONS.map((version) => [version, JSON.stringify(makeInitResult(version))]),
 );
 
-const negotiateVersion = (params: unknown): string => {
+export const initializeResultJson = (params: unknown): string => {
   const requested = Option.getOrUndefined(decodeInitParams(params))?.protocolVersion;
-  return requested !== undefined && INIT_RESULTS.has(requested) ? requested : MCP_PROTOCOL_VERSION;
+  return INIT_RESULTS_JSON.get(requested ?? MCP_PROTOCOL_VERSION) ?? DEFAULT_INIT_RESULT_JSON;
 };
-
-export const initializeResult = (params: unknown): InitializeResult =>
-  INIT_RESULTS.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT;
-
-export const initializeResultJson = (params: unknown): string =>
-  INIT_RESULTS_JSON.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT_JSON;

@@ -3,18 +3,18 @@ type Board = "main" | "plan" | "design";
 
 const CAP = 2;
 
-let channelHolds = 0;
+let watchHolds = 0;
 let webHolds = 0;
 let submitted: Record<Board, boolean> = { main: false, plan: false, design: false };
 let heard: Record<Board, boolean> = { main: false, plan: false, design: false };
 
 export const openSignals = () => {
-  if (channelHolds === 1 || channelHolds + webHolds >= CAP) return;
-  channelHolds += 1;
+  if (watchHolds === 1 || watchHolds + webHolds >= CAP) return;
+  watchHolds += 1;
 };
 
 export const webOpens = () => {
-  if (channelHolds + webHolds >= CAP) return;
+  if (watchHolds + webHolds >= CAP) return;
   webHolds += 1;
 };
 
@@ -33,7 +33,7 @@ export const poll = (board: Board) => {
   heard[board] = true;
 };
 
-export const channelLeavesRoomForOthers = () => channelHolds < CAP;
+export const watchLeavesRoomForOthers = () => watchHolds < CAP;
 
 const everyReviewIsHeard = () =>
   heard.main === submitted.main && heard.plan === submitted.plan && heard.design === submitted.design;

@@ -28,7 +28,7 @@ export interface JsonRpcResponse {
   readonly error?: JsonRpcError;
 }
 
-export const rpcResult = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
+const rpcResult = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
 
 export const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({
   jsonrpc: "2.0",

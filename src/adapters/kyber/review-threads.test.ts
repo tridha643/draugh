@@ -241,19 +241,20 @@ describe("adapters/kyber/review-threads", () => {
     expect(await rows()).toMatchObject([{ url: `${HOOK}2`, seq: "7" }]);
   });
 
-  it("leaves other boards connected, and knows the last review each board's thread received", async () => {
+  it("leaves other boards connected, and tells sessions the last review each board's thread received", async () => {
     const other = `${key}-other`;
     await sql`insert into draugh_boards(board,seq,normalized) values(${other},1,true)`;
     try {
       const both = makeReviewThreads(sql, key, (id) => (id === main ? key : other), posts.fetchImpl);
       const side = bid("side");
       await run(both.connect(side, HOOK, agent));
-      expect(await run(both.deliveredSeq(main))).toBeNull();
+      const listen = (id: typeof main) => run(both.listen(id, { receiver: "a", seq: 3, claims: true }));
+      expect(await listen(main)).toEqual({ isReceiver: true, seq: 3 });
       await run(both.connect(main, `${HOOK}2`, agent));
-      expect(await run(both.deliveredSeq(main))).toBe(5);
-      expect(await run(both.deliveredSeq(side))).toBe(1);
+      expect(await listen(main)).toEqual({ isReceiver: false, seq: 3 });
+      expect(await listen(side)).toEqual({ isReceiver: false, seq: 1 });
       await run(both.disconnect(main, `${HOOK}2`));
-      expect(await run(both.deliveredSeq(main))).toBeNull();
+      expect(await listen(main)).toEqual({ isReceiver: true, seq: 3 });
     } finally {
       await sql`delete from draugh_boards where board=${other}`;
     }
@@ -276,5 +277,124 @@ describe("adapters/kyber/review-threads", () => {
     expect(await rows()).toHaveLength(1);
     await run(threads.dropAll(agent));
     expect(await rows()).toEqual([]);
+  });
+
+  describe("sessions", () => {
+    const listen = (receiver: string, seq: number | null, claims = false) =>
+      run(threads.listen(main, { receiver, seq, claims }));
+    const hand = (receiver: string, seq: number) => run(threads.handOver(main, receiver, seq));
+    const silentFor = (seconds: number) =>
+      sql`update draugh_review_receivers set seen_at=now() - ${seconds} * interval '1 second' where board=${key}`;
+    const silence = async () => {
+      const [row] = await sql<{ seconds: number }[]>`
+        select round(extract(epoch from now() - seen_at))::int as seconds from draugh_review_receivers where board=${key}`;
+      return row?.seconds;
+    };
+
+    it("adds its table to a database from an earlier version", async () => {
+      const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"]!);
+      const name = `receivers_${randomUUID().replaceAll("-", "")}`;
+      await sql.unsafe(`create database ${name} template template0`);
+      url.pathname = `/${name}`;
+      try {
+        const empty = postgres(url.href);
+        await empty`create extension if not exists kyber`;
+        await empty.end();
+        const older = await connectDatabase(url.href);
+        await older`drop table draugh_review_receivers`;
+        await older.end();
+        const upgraded = await connectDatabase(url.href);
+        expect(await upgraded`select * from draugh_review_receivers`).toEqual([]);
+        await upgraded.end();
+      } finally {
+        await sql.unsafe(`drop database ${name} with (force)`);
+      }
+    });
+
+    it("gives a board to the first session, starting from now, until another claims it", async () => {
+      expect(await listen("a", null)).toEqual({ isReceiver: true, seq: 5 });
+      expect(await listen("b", null)).toEqual({ isReceiver: false, seq: 5 });
+      expect(await listen("b", 5)).toEqual({ isReceiver: false, seq: 5 });
+      expect(await listen("b", 5, true)).toEqual({ isReceiver: true, seq: 5 });
+      expect(await listen("a", 5)).toEqual({ isReceiver: false, seq: 5 });
+      expect(await hand("a", 9)).toBe(false);
+      expect(await hand("b", 9)).toBe(true);
+      expect(await listen("a", 5)).toEqual({ isReceiver: false, seq: 9 });
+    });
+
+    it("skips what the last session was handed, and keeps what it wasn't", async () => {
+      await listen("a", null);
+      await hand("a", 7);
+      expect(await listen("b", 6, true)).toEqual({ isReceiver: true, seq: 7 });
+      expect(await listen("a", 8, true)).toEqual({ isReceiver: true, seq: 8 });
+      await sql`update draugh_boards set seq=12 where board=${key}`;
+      expect(await listen("c", null, true)).toEqual({ isReceiver: true, seq: 7 });
+    });
+
+    it("reads again from where a session asks, so a lost answer is sent twice to it and never to another", async () => {
+      await listen("a", null);
+      await hand("a", 7);
+      expect(await listen("a", 5)).toEqual({ isReceiver: true, seq: 5 });
+      expect(await hand("a", 6)).toBe(true);
+      expect(await listen("b", 5)).toEqual({ isReceiver: false, seq: 7 });
+    });
+
+    it("passes a board on once its session has been silent for a minute", async () => {
+      await listen("a", null);
+      await sql`update draugh_boards set seq=12 where board=${key}`;
+      await silentFor(58);
+      expect(await listen("b", 5)).toEqual({ isReceiver: false, seq: 5 });
+      await silentFor(61);
+      expect(await listen("b", 5)).toEqual({ isReceiver: true, seq: 5 });
+      await silentFor(61);
+      expect(await listen("c", null)).toEqual({ isReceiver: true, seq: 12 });
+    });
+
+    it("records that a session still listens, but not on every poll", async () => {
+      await listen("a", null);
+      await silentFor(10);
+      await listen("a", 5);
+      expect(await silence()).toBe(10);
+      await silentFor(16);
+      await listen("a", 5);
+      expect(await silence()).toBe(0);
+      await silentFor(16);
+      await listen("b", 5);
+      expect(await silence()).toBe(16);
+      await hand("a", 6);
+      expect(await silence()).toBe(0);
+    });
+
+    it("gives a claimed board to exactly one of many sessions at once", async () => {
+      await listen("a", null);
+      await Promise.all(["b", "c", "d", "e"].map((name) => listen(name, 5, true)));
+      const handed = await Promise.all(["a", "b", "c", "d", "e"].map((name) => hand(name, 6)));
+      expect(handed.filter(Boolean)).toHaveLength(1);
+    });
+
+    it("passes a review no session was handed to the thread that connects", async () => {
+      await listen("a", null);
+      await sql`update draugh_boards set seq=8 where board=${key}`;
+      await send(8);
+      await run(threads.connect(main, HOOK, agent));
+      expect(await listen("a", 5, true)).toEqual({ isReceiver: false, seq: 5 });
+      expect(await hand("a", 8)).toBe(false);
+      await deliver();
+      expect(seqs()).toEqual([8]);
+    });
+
+    it("starts a thread from now when the last session is long gone", async () => {
+      await listen("a", null);
+      await silentFor(61);
+      await sql`update draugh_boards set seq=8 where board=${key}`;
+      await run(threads.connect(main, HOOK, agent));
+      expect(await rows()).toMatchObject([{ seq: "8" }]);
+    });
+
+    it("lets a session read a board that was never saved", async () => {
+      await sql`delete from draugh_boards where board=${key}`;
+      expect(await listen("a", null)).toEqual({ isReceiver: true, seq: null });
+      expect(await listen("b", 0)).toEqual({ isReceiver: true, seq: 0 });
+    });
   });
 });
