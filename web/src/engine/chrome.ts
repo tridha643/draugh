@@ -35,6 +35,9 @@ export interface ConnectionNotice {
 
 export const NO_ACCESS_TEXT = "No access — sign in with an account this server allows";
 
+// why: a denied visitor reached the server but lacks access, so "Offline" points them the wrong way.
+export const notSentText = (status: ConnectionStatus, offline: string): string => (status === "denied" ? NO_ACCESS_TEXT : offline);
+
 const edits = (n: number): string => (n === 1 ? "1 edit" : `${n} edits`);
 
 export function connectionNotice(status: ConnectionStatus, pending: number): ConnectionNotice | null {
