@@ -4,6 +4,7 @@ import { parseCardProps, type CardProps } from "../../../src/domain/card-props";
 import { type ForwardedGesture, type ForwardedKey, type ForwardedWheel, parseForwardedGesture, parseForwardedKey, parseForwardedWheel } from "./forwardedInput";
 import { isObj } from "./loose";
 import { cleanPrompt } from "./cardPrompts";
+import { writeClipboard } from "./clipboard";
 import { SAFE_ASSET_PATH_RE, externalHref, openExternalLink } from "./safeLinks";
 import { type AnchorRect, SERVER_ELEMENT_CAPS, cappedText, finiteOrZero, cappedStyles, toRect } from "./elementCaps";
 
@@ -131,10 +132,10 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   return null;
 }
 
-export function runBridgeMessage(msg: BridgeMessage, onHeight: (h: number) => void): void {
+export function runBridgeMessage(msg: BridgeMessage, frame: HTMLIFrameElement | null, onHeight: (h: number) => void): void {
   if (msg.kind === "height") onHeight(msg.height);
   else if (msg.kind === "open") openExternalLink(msg.href);
-  else if (msg.kind === "copy") void navigator.clipboard?.writeText(msg.text).catch(() => undefined);
+  else if (msg.kind === "copy") void writeClipboard(msg.text, frame);
 }
 
 export async function sendCardAsset(card: Window | null, path: string): Promise<void> {

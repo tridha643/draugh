@@ -46,7 +46,7 @@ it("shows the signed-in account, Board and device instructions without loading t
   expect(host.textContent).toContain("tri@desk via exe.dev");
   expect(host.textContent).toContain("cli@vm");
   expect(host.querySelector("a")?.getAttribute("href")).toBe("/desk/");
-  expect(host.querySelector("pre")?.textContent).toBe(`${location.origin}/desk/mcp/enroll`);
+  expect(host.querySelector(".copy-item")?.textContent).toBe(`${location.origin}/desk/mcp/enroll`);
   expect(host.textContent).not.toContain("Board contents");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/desk/auth/me", "/desk/auth/pending", "/desk/auth/grants"]);
 });
@@ -374,8 +374,24 @@ it("offers a URL-only OAuth connection without issuing credentials", async () =>
     Response.json(path === "/auth/me" ? { ...identity, oauth: true, mcpUrl: url } : { pending: [], grants: [] }),
   );
   open("/login");
-  await vi.waitFor(() => expect(button("Copy MCP URL")).toBeDefined());
-  button("Copy MCP URL").click();
+  await vi.waitFor(() => expect(button(url)).toBeDefined());
+  button(url).click();
   expect(writeText).toHaveBeenCalledWith(url);
+  await vi.waitFor(() => expect(host.textContent).toContain("Copied MCP URL"));
+  button(`claude mcp add --transport http draugh ${url}`).click();
+  expect(writeText).toHaveBeenLastCalledWith(`claude mcp add --transport http draugh ${url}`);
   expect(host.textContent).toContain("Leave the headers and OAuth credentials blank");
+});
+
+it("shows selectable text when copying an item fails", async () => {
+  vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("blocked")) } });
+  vi.stubGlobal("fetch", async (path: string) =>
+    Response.json(path === "/auth/me" ? { ...identity, oauth: true, mcpUrl: url } : { pending: [], grants: [] }),
+  );
+  open("/login");
+  await vi.waitFor(() => expect(button(url)).toBeDefined());
+  button(url).click();
+  await vi.waitFor(() => expect(host.querySelector("pre")?.textContent).toBe(url));
+  expect(host.textContent).toContain("Select the text above");
+  expect(document.activeElement).toBe(host.querySelector("pre"));
 });

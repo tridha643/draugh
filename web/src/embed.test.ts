@@ -148,6 +148,30 @@ describe("mountViewer", () => {
     }));
   });
 
+  it("sweeps the copied note and Cards inside the shadow root", async () => {
+    const { shadow } = await mount({ router: memoryRouter(null).router }, {
+      cards: [{ id: "doc", title: "Plan", kind: "md", frame: { x: 0, y: 0, w: 640, h: 400 } }],
+      marks: [{ id: "m1", label: "#m1", cardId: null, status: "open", note: { text: "Shorter title", dx: 0, dy: 0 } }],
+    });
+    const swept: Element[] = [];
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+    Element.prototype.animate = function (this: Element) {
+      swept.push(this);
+      return { cancel: () => undefined } as Animation;
+    };
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      shadow.querySelector<HTMLButtonElement>(".mark-note__copy")!.click();
+      await vi.waitFor(() => expect(swept).toEqual([shadow.querySelector(".mark-note")]));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }));
+      await vi.waitFor(() => expect(shadow.querySelector(".card[data-selected]")).not.toBeNull());
+      window.dispatchEvent(new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }));
+      expect(swept.at(-1)).toBe(shadow.querySelector(".card"));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("renders the canvas in a shadow root against the host's API base, router, and theme hooks", async () => {
     const { router, navigate } = memoryRouter("side");
     const onThemeChange = vi.fn();

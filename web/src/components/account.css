@@ -121,6 +121,34 @@
   user-select: all;
   font: 400 13px/1.5 var(--mono);
 }
+.account-panel button.copy-item {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  justify-content: space-between;
+  width: 100%;
+  border-color: transparent;
+  padding: 10px;
+  color: var(--ink);
+  font: 400 13px/1.5 var(--mono);
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.account-panel details .copy-item {
+  margin-top: 10px;
+}
+.copy-item .icon-morph {
+  flex: none;
+  margin-top: 3px;
+  color: var(--soft);
+}
+.account-panel button.copy-item:hover {
+  border-color: var(--rule);
+}
+.copy-item:hover .icon-morph {
+  color: var(--ink);
+}
 .account-panel select,
 .account-panel input:is([readonly], [type="text"]) {
   width: 100%;

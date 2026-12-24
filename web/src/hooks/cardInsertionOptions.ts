@@ -6,6 +6,7 @@ import type { BoardStateHandle } from "./boardStateHandle";
 
 export interface CardInsertionOptions {
   readonly stateRef: React.RefObject<BoardStateHandle>;
+  readonly worldRef: React.RefObject<HTMLElement | null>;
   readonly readonlyRef: React.RefObject<boolean>;
   readonly client: DeskClient;
   readonly cameraController: CameraController;

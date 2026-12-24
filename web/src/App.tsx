@@ -142,6 +142,7 @@ export function App({
   });
   const cardInsertions = useCardInsertions({
     stateRef,
+    worldRef,
     readonlyRef,
     client,
     cameraController,

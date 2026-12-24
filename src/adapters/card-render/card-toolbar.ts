@@ -16,4 +16,4 @@ export const highlightThemes = (highlights: HighlightsModule) =>
 const scriptJson = (value: string): string => JSON.stringify(value).replaceAll("<", "\\u003c");
 
 export const copyScript = (code: string): string =>
-  `<script>(() => {const code = ${scriptJson(code)};const button = document.querySelector(".desk-code__copy");if (!button) return;button.addEventListener("click", () => {window.desk.copyToClipboard(code);button.textContent = "Copied";setTimeout(() => {button.textContent = "Copy";}, 1500);});})();</script>`;
+  `<script>(() => {const code = ${scriptJson(code)};const button = document.querySelector(".desk-code__copy");if (!button) return;let reset;button.parentElement.addEventListener("click", (event) => {if (event.target !== button && getSelection().toString()) return;window.desk.copyToClipboard(code);button.textContent = "Copied";clearTimeout(reset);reset = setTimeout(() => {button.textContent = "Copy";}, 1500);});})();</script>`;

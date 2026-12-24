@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPromptMuted, mutePrompts, PROMPT_MUTE_MS, promptConfirmText, promptNoteText, type PromptMutes } from "../engine/cardPrompts";
 import { writeClipboard } from "../engine/clipboard";
+import { queryNoteEl } from "./canvasElements";
 import { agentPasteBlock } from "../engine/agentPaste";
 import { clearNoteSpot, noteOffsetAt } from "../engine/notePlacement";
 import { findNote } from "../engine/notes";
@@ -18,6 +19,7 @@ export interface AgentFeedback {
 
 export function useAgentFeedback(
   stateRef: React.RefObject<BoardStateHandle>,
+  worldRef: React.RefObject<HTMLElement | null>,
   showToast: (text: string) => void,
 ): AgentFeedback {
   const [sendingReview, setSendingReview] = useState(false);
@@ -116,11 +118,11 @@ export function useAgentFeedback(
       const mark = findNote(present.marks, id);
       if (!mark) return false;
       const card = present.cards.find((card) => card.id === mark.cardId);
-      const copied = await writeClipboard(agentPasteBlock(mark, card?.title ?? null, card?.rev));
+      const copied = await writeClipboard(agentPasteBlock(mark, card?.title ?? null, card?.rev), queryNoteEl(worldRef.current, id));
       showToast(copied ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard");
       return copied;
     },
-    [showToast, stateRef],
+    [showToast, stateRef, worldRef],
   );
 
   return {
