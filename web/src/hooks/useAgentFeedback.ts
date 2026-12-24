@@ -7,6 +7,7 @@ import { clearNoteSpot, noteOffsetAt } from "../engine/notePlacement";
 import { findNote } from "../engine/notes";
 import { openNoteMark, withNoteMark, noteObstacles, PICKED_NOTE_DX } from "./newNotes";
 import type { BoardStateHandle } from "./boardStateHandle";
+import { notSentText } from "../engine/chrome";
 
 export interface AgentFeedback {
   readonly sendingReview: boolean;
@@ -57,7 +58,7 @@ export function useAgentFeedback(
     async (id: string, message?: string): Promise<boolean> => {
       const boardState = stateRef.current;
       if (!boardState.client.online) {
-        showToast("Offline — note stays local until reconnected");
+        showToast(notSentText(boardState.status, "Offline — note stays local until reconnected"));
         return false;
       }
       const result = await boardState.submitFeedback({ markIds: [id], message });
@@ -98,7 +99,7 @@ export function useAgentFeedback(
   const onSubmitReview = useCallback(async () => {
     const boardState = stateRef.current;
     if (!boardState.client.online) {
-      showToast("Offline — notes stay local until reconnected");
+      showToast(notSentText(boardState.status, "Offline — notes stay local until reconnected"));
       return;
     }
     setSendingReview(true);

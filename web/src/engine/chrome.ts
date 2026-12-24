@@ -33,10 +33,15 @@ export interface ConnectionNotice {
   readonly text: string;
 }
 
+export const NO_ACCESS_TEXT = "No access — sign in with an account this server allows";
+
+// why: a denied visitor reached the server but lacks access, so "Offline" points them the wrong way.
+export const notSentText = (status: ConnectionStatus, offline: string): string => (status === "denied" ? NO_ACCESS_TEXT : offline);
+
 const edits = (n: number): string => (n === 1 ? "1 edit" : `${n} edits`);
 
 export function connectionNotice(status: ConnectionStatus, pending: number): ConnectionNotice | null {
-  if (status === "denied") return { tone: "offline", text: "No access · sample board, edits are not saved" };
+  if (status === "denied") return { tone: "offline", text: "No access · sign in with an allowed account" };
   if (status === "offline") return { tone: "offline", text: "Offline · sample board, edits are not saved" };
   if (status === "reconnecting") return { tone: "retry", text: pending > 0 ? `Reconnecting · ${edits(pending)} waiting` : "Reconnecting…" };
   if (pending > 0) return { tone: "retry", text: `Saving ${edits(pending)}…` };
