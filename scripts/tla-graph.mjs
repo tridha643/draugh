@@ -22,7 +22,9 @@ function leaves(name, value) {
 }
 
 const stateValues = (state) =>
-  new Map(Object.entries(state.getAlias() ?? state.getRecord()).flatMap(([name, value]) => leaves(name, formatValue(value))));
+  new Map(
+    Object.entries(state.getAlias() ?? state.getRecord()).flatMap(([name, value]) => leaves(name, formatValue(value))),
+  );
 
 /**
  * Runs the checker and records every state it reaches and every step between them. Returns null when the model is too

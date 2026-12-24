@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -23,7 +23,9 @@ it("makes every model import the code it checks or name the code it copies", () 
 
 it("ignores comments, formatting and the code around a declaration", () => {
   const before = fileOf("class Box { #save(a) { if (a) return; send(a); } }");
-  const after = fileOf("const other = 1;\nclass Box {\n  // sends\n  #save(a) {\n    if (a) return;\n    send(a);\n  }\n}");
+  const after = fileOf(
+    "const other = 1;\nclass Box {\n  // sends\n  #save(a) {\n    if (a) return;\n    send(a);\n  }\n}",
+  );
   expect(codeHash(`${after}#save`)).toBe(codeHash(`${before}#save`));
 });
 
@@ -44,4 +46,57 @@ it("compares a file without named code as a whole", () => {
   expect(codeHash(path)).not.toBeNull();
   expect(codeHash(`${path}#link`)).toBeNull();
   expect(codeHash(join(path, "gone.sh"))).toBeNull();
+});
+
+it("finds named code of every shape, wherever it is nested", () => {
+  const code = `function run() { return 1; }
+class Box { size = 1; static open() { return 2; } #shut = 3; bare; }
+interface Lid { wide: true }
+const { size } = run();
+const run2 = { run: () => { const inner = 4; } };
+type Alias = 1;`;
+  const path = fileOf(code);
+  const hashOf = (name) => codeHash(`${path}#${name}`);
+  for (const name of ["run", "Box", "size", "open", "shut", "Lid", "run2", "inner"])
+    expect(hashOf(name), name).toMatch(/^[0-9a-f]{12}$/);
+  for (const name of ["bare", "wide", "Alias", "missing"]) expect(hashOf(name), name).toBeNull();
+  const second = fileOf(code.replace("inner = 4", "inner = 5"));
+  expect(codeHash(`${second}#run`)).not.toBe(hashOf("run"));
+  expect(codeHash(`${second}#Box`)).toBe(hashOf("Box"));
+});
+
+it("compares whole code files by their tokens, and other files by their text", () => {
+  for (const name of ["a.ts", "a.tsx", "a.mjs", "a.cts", "a.js"]) {
+    const spaced = fileOf("/** Says hi. */\nconst a  = 1;", name);
+    expect(codeHash(spaced), name).toBe(codeHash(fileOf("const a = 1;", name)));
+    expect(codeHash(spaced), name).not.toBe(codeHash(fileOf("const a = 2;", name)));
+  }
+  for (const name of ["a.ts.txt", "a.tsv", "ats", "a.css"])
+    expect(codeHash(fileOf("a  b", name)), name).not.toBe(codeHash(fileOf("a b", name)));
+  expect(codeHash(fileOf("a\n", "a.sh"))).toBe("87428fc52280");
+  expect(codeHash(fileOf("const a = 1;"))).toBe("b18e02664ee8");
+});
+
+it("keeps every token of the code", () => {
+  const hashes = ["f(a, b)", "f(a b)", "f(ab)", "f(a, b", "f(/** x */ a, b)"].map((text) => codeHash(fileOf(text)));
+  expect(new Set(hashes).size).toBe(4);
+  expect(hashes[4]).toBe(hashes[0]);
+});
+
+it("lists only models that neither import code nor name it", () => {
+  const home = process.cwd();
+  const folder = mkdtempSync(join(tmpdir(), "drift-"));
+  folders.push(folder);
+  mkdirSync(join(folder, "models"));
+  const model = (name, text) => writeFileSync(join(folder, "models", name), text);
+  model("linked.tla.ts", 'import { a } from "../src/a.ts";');
+  model("local.tla.ts", 'import { a } from "./a.ts";');
+  model("named.tla.ts", "let a = 1;");
+  model("readme.ts", "let a = 1;");
+  process.chdir(folder);
+  try {
+    expect(unlinkedModels({ named: {} })).toEqual(["local"]);
+  } finally {
+    process.chdir(home);
+  }
 });

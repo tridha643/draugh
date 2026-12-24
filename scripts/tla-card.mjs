@@ -4,7 +4,15 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { compile, parseConfig } from "tla";
-import { capitalized, cardStyle, escapeHtml, inlineCode, nameSentence, printCard, renderBlocks } from "./review-blocks.mjs";
+import {
+  capitalized,
+  cardStyle,
+  escapeHtml,
+  inlineCode,
+  nameSentence,
+  printCard,
+  renderBlocks,
+} from "./review-blocks.mjs";
 import { driftedReferences, readCopies } from "./model-drift.mjs";
 import { DIAGRAM_STYLE, flowDiagram, sequenceDiagram, stateDiagram } from "./review-diagrams.mjs";
 import { modelBlocks } from "./tla-blocks.mjs";
@@ -37,7 +45,7 @@ const loopEnding = (stops, returnsTo) => {
 };
 
 /** Reads the checker's `-tool` output, where each message has a TLC code. 2217 is a step and 2107 a bad start. */
-function parseVerdict(output) {
+export function parseVerdict(output) {
   const messages = Array.from(output.matchAll(/STARTMSG (\d+):\d @!@!@\n([^]*?)\n@!@!@ENDMSG/g), (match) =>
     match.slice(1),
   );
@@ -164,8 +172,7 @@ function behaviorView(target, blocks, graph, by) {
 }
 
 /** Names the code a model copies, and which of it has changed since the two were last compared. */
-function copiedCode(target, model) {
-  const copies = readCopies()[model];
+function copiedCode(target, copies) {
   if (!copies) return "";
   const drifted = new Set(driftedReferences(copies).map(({ reference }) => reference));
   const names = Object.keys(copies).map(
@@ -177,7 +184,8 @@ function copiedCode(target, model) {
 
 function headlineOf(blocks, { brokenRule, steps }) {
   const rules = blocks.filter((block) => block.kind === "Rule");
-  if (!brokenRule) return `<h2>${rules.length === 1 ? "The rule holds" : `${rules.length === 2 ? "Both" : `All ${rules.length}`} rules hold`}</h2>`;
+  if (!brokenRule)
+    return `<h2>${rules.length === 1 ? "The rule holds" : `${rules.length === 2 ? "Both" : `All ${rules.length}`} rules hold`}</h2>`;
   const { title } = rules.find((block) => nameIn(block) === brokenRule);
   const count = steps.length - 1;
   const when = count ? `, after ${count} step${count === 1 ? "" : "s"}` : ", from the start";
@@ -196,7 +204,8 @@ function modelView({ target, blocks, verdict, earlier, graph, by }) {
   return breakDiagram(target, blocks, brokenFirst[0], verdict.steps) + renderBlocks(brokenFirst, earlier, after);
 }
 
-function renderCard({ file, source, rules, verdict, earlier, graph, by }) {
+/** Draws the card from what the checker found, so it needs no checker itself. */
+export function renderCard({ file, source, rules, verdict, copies, graph = null, earlier = null, by = [] }) {
   const { brokenRule, states, depth } = verdict;
   const model = basename(file, ".tla.ts");
   const target = `tla:${model}`;
@@ -208,7 +217,7 @@ ${headlineOf(blocks, verdict)}
 <p class="meta">${escapeHtml(basename(file))}${size}</p>
 ${covers && `<p data-draugh-target="${target}:about">${inlineCode(covers)}</p>`}
 <p class="limit" data-draugh-target="${target}:scope">This checks the model, not the code.${omits && ` The model leaves out: ${inlineCode(omits)}`}</p>
-${copiedCode(target, model)}
+${copiedCode(target, copies)}
 ${modelView({ target, blocks, verdict, earlier, graph, by })}
 <details><summary>Model source</summary><pre>${escapeHtml(source)}</pre></details>
 </main>`;
@@ -225,11 +234,14 @@ export async function modelCard(file, { earlier = null, by = VIEWS[basename(file
   const { invariants, properties } = parseConfig(spec.config);
   const verdict = checkModel(file);
   const graph = verdict.brokenRule ? null : await stateGraph(file, source);
-  return renderCard({ file, source, rules: [...invariants, ...properties], verdict, earlier, graph, by });
+  const copies = readCopies()[basename(file, ".tla.ts")];
+  return renderCard({ file, source, rules: [...invariants, ...properties], verdict, copies, graph, earlier, by });
 }
 
-if (import.meta.main)
-  await printCard(
+export const runModelCard = () =>
+  printCard(
     "node scripts/tla-card.mjs <model.tla.ts> [--by <value>,<value>] [--since <earlier card> | -] | draugh put <card> - --kind html",
     ([file, flag, names], earlier) => modelCard(file, { earlier, by: flag === "--by" ? names.split(",") : undefined }),
   );
+
+if (import.meta.main) await runModelCard();

@@ -130,7 +130,7 @@
   "review-poll": {
     "src/adapters/kyber/events.ts#reviews": "f691eab99e74",
     "src/adapters/mcp/events.ts#pollWindow": "2e641e160cc5",
-    "src/adapters/mcp/events.ts#poll": "c4d85ca8e083"
+    "src/adapters/mcp/events.ts#pollBoardEvents": "62004df8047b"
   },
   "review-receipts": {
     "src/control/submit-feedback.ts#submitFeedback": "de8b8f50b0b2",

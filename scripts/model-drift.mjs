@@ -94,8 +94,7 @@ function recordCompared(models) {
   writeFileSync(COPIES, `${JSON.stringify(copies, null, 2)}\n`);
 }
 
-if (import.meta.main) {
-  const [flag, ...models] = process.argv.slice(2);
+export function runModelDrift([flag, ...models]) {
   if (flag === "--compared" && models.length) recordCompared(models);
   else {
     const drifted = driftedCopies(readCopies());
@@ -105,3 +104,5 @@ if (import.meta.main) {
     }
   }
 }
+
+if (import.meta.main) runModelDrift(process.argv.slice(2));

@@ -2,7 +2,16 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { capitalized, cardStyle, escapeHtml, filledRows, nameSentence, printCard, renderBlocks, row } from "./review-blocks.mjs";
+import {
+  capitalized,
+  cardStyle,
+  escapeHtml,
+  filledRows,
+  nameSentence,
+  printCard,
+  renderBlocks,
+  row,
+} from "./review-blocks.mjs";
 import { DIAGRAM_STYLE, flowDiagram } from "./review-diagrams.mjs";
 
 const EXTRACTOR = fileURLToPath(new URL("lean-extract.lean", import.meta.url));
@@ -176,7 +185,11 @@ function relianceMap(decls, blocks) {
     [...usesOf(decl), decl.implementedBy].filter(Boolean).map((used) => [decl.name, used]),
   );
   const tones = new Set(nodes.map(({ tone }) => tone));
-  const colors = Object.entries({ good: "green is proven", warn: "amber is trusted, not proven", bad: "red is unfinished" });
+  const colors = Object.entries({
+    good: "green is proven",
+    warn: "amber is trusted, not proven",
+    bad: "red is unfinished",
+  });
   const shown = colors.filter(([tone]) => tones.has(tone)).map(([, meaning]) => meaning);
   const legend = shown.length ? ` ${capitalized(shown.join(", "))}.` : "";
   const note = `An arrow means “relies on”. Square boxes are theorems.${legend}`;
@@ -218,11 +231,13 @@ ${renderBlocks(blocks, earlier)}
 </main>`;
 }
 
-if (import.meta.main)
-  await printCard(
+export const runLeanCard = () =>
+  printCard(
     "node scripts/lean-card.mjs <lake project | extract.jsonl> [Module...] [--since <earlier card> | -] | draugh put <card> - --kind html",
     ([target, ...modules], earlier) => {
       const text = target.endsWith(".jsonl") ? readFileSync(target, "utf8") : extractProject(target, modules);
       return extractCard(text, { source: target, earlier });
     },
   );
+
+if (import.meta.main) await runLeanCard();
