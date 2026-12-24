@@ -16,6 +16,7 @@ import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
+import { requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
 import { findIn } from "./workspace-registry.ts";
@@ -192,9 +193,19 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
-      // why: webhooks live in memory, so a board that isn't open has none.
+      connectThread: (id, url, caller) =>
+        runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.connect(id, url, caller.instance))),
+      disconnectThread: (id, url, caller) =>
+        runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.disconnect(id, url))),
+      deliverReviews: () => runPromise(storage.threads.deliver()),
       dropWebhooks: (instance) =>
-        runPromise(Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance), { discard: true })),
+        runPromise(
+          Effect.andThen(
+            // why: webhooks live in memory, so a board that isn't open has none.
+            Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance)),
+            storage.threads.dropAll(instance),
+          ),
+        ),
       uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),
       readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
       openAsset: (name) => runPromise(openAsset(assetPolicy.store, name)),

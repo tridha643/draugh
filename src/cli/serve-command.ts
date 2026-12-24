@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { setInterval } from "node:timers/promises";
 import { Predicate } from "effect";
 import { createRenderTokenCodec } from "../adapters/http/render-token.ts";
 import type { SandboxCard } from "../adapters/card-render/card-html.ts";
@@ -42,6 +43,15 @@ const contentAtRev = async (
   if (rev === null || rev === String(card.rev)) return { content: card.content, version: card.baseVersion };
   const content = await handlers.cardContentAt(card.id, rev);
   return content === null ? null : { content, version: rev };
+};
+
+const REVIEW_DELIVERY_MS = 2_000;
+
+const deliverReviews = async (workspace: WorkspaceHandlers, io: CliIo, signal: AbortSignal): Promise<void> => {
+  const ticks = setInterval(REVIEW_DELIVERY_MS, undefined, { signal });
+  while (await ticks.next().then(Boolean, () => false)) {
+    await workspace.deliverReviews().catch((err: unknown) => io.error(`Could not deliver reviews: ${String(err)}`));
+  }
 };
 
 const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
@@ -112,13 +122,18 @@ export const serveBoards = async ({ env, io, runtime, workspace, held }: Runtime
     renderTokenTtlMs: renderTokens.ttlMs,
   });
   held.count = desk.getHeldConnections;
+  const stopped = new AbortController();
+  let delivery = Promise.resolve();
   const serveSocket = await listenForServe(desk.server, env.tailscaleSocket);
   try {
     await listen(desk.server, env.port, env.host);
     await listen(sandbox, env.sandboxPort, env.host);
     if (desk.remoteMcp && env.remoteMcp) await listen(desk.remoteMcp, env.remoteMcp.listen, "127.0.0.1");
+    delivery = deliverReviews(workspace, io, stopped.signal);
     await io.untilShutdown(urls);
   } finally {
+    stopped.abort();
+    await delivery;
     serveSocket?.close();
     await Promise.all([close(desk.server), close(sandbox), close(desk.remoteMcp)]);
   }

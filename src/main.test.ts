@@ -11,9 +11,18 @@ import { createInterface } from "node:readline";
 import { PassThrough, Readable } from "node:stream";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fakes.ts";
+import {
+  recordingFetch as recordWebhooks,
+  humanCaller,
+  makeCard,
+  makeEvent,
+  makeMark,
+  mid,
+  pid,
+} from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { boardKey } from "./adapters/kyber/database.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
@@ -353,7 +362,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(41);
+    expect(byId.get(1)?.tools).toHaveLength(42);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 
@@ -977,6 +986,62 @@ describe("main serve, enrollment, ack, watch", () => {
       },
     });
     expect(served.code).toBe(0);
+  });
+
+  it("wakes a connected thread with a sent review, also after a restart", async () => {
+    const webhookUrl = "https://relay.t3.codes/v1/hooks/env/task/token";
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const hooks = recordWebhooks();
+    const { fetchImpl } = hooks;
+    const post = async (url: string, json: unknown) => {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(json),
+      });
+      expect(res.ok).toBe(true);
+    };
+    const send = (api: string, message: string) => post(`${api}/v1/feedback/submit`, { message });
+    const first = await cli.run(["serve"], {
+      fetchImpl,
+      untilShutdown: async ({ api }) => {
+        const params = { name: "connect_thread", arguments: { webhookUrl } };
+        await post(`${api}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/call", params });
+        await send(api, "Shorter please");
+        await hooks.count(1);
+      },
+    });
+    expect(first).toMatchObject({ code: 0, err: "" });
+    expect(hooks.deliveries[0]?.url).toBe(webhookUrl);
+    expect(hooks.deliveries[0]?.body).toContain("Shorter please");
+    const second = await cli.run(["serve"], {
+      fetchImpl,
+      untilShutdown: async ({ api }) => {
+        await send(api, "Now longer");
+        await hooks.count(2);
+      },
+    });
+    expect(second.code).toBe(0);
+    expect(hooks.deliveries[1]?.body).toContain("Now longer");
+  });
+
+  it("logs a review it cannot read instead of stopping", async () => {
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const database = postgres(cli.env.DESK_DATABASE_URL);
+    const board = boardKey(cli.env.DESK_BOARD_DIR);
+    let logged = (_: string): void => undefined;
+    const failure = new Promise<string>((resolve) => (logged = resolve));
+    const { code } = await cli.run(["serve"], {
+      error: (line) => logged(line),
+      untilShutdown: async () => {
+        await database`insert into draugh_events values(${board},9,'{"type":"review.submitted"}')`;
+        await database`insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)
+          values(${board},${board},'main','https://relay.t3.codes/v1/hooks/a/b/c','codex@vps-1',0)`;
+        expect(await failure).toContain("Could not deliver reviews: ");
+      },
+    });
+    await database.end();
+    expect(code).toBe(0);
   });
 
   it("does not enroll or store credentials through the CLI", async () => {
