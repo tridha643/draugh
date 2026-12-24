@@ -488,8 +488,10 @@ describe("adapters/mcp/events events/poll", () => {
       code: -32602,
       message: expect.stringContaining("Invalid events/poll params: "),
     });
-    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 51 }))).toBe(-32602);
-    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 50 }))?.result).toBeDefined();
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 0 }))).toBe(-32602);
+    await h.publish(Array.from({ length: 51 }, (_, index) => humanMark(index + 1)));
+    const capped = await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "0", maxEvents: 100 });
+    expect(capped?.result).toMatchObject({ cursor: "50", hasMore: true, events: { length: 50 } });
     expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxAgeMs: -1 }))).toBe(-32602);
     expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "x1" }))?.error).toEqual({
       code: -32602,

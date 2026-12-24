@@ -2,7 +2,7 @@
 
 | Agent | Path | Delivery |
 |---|---|---|
-| Claude Code | `draugh channel` (stdio MCP server with `claude/channel`) | Push into the running session |
+| Claude Code | MCP events (beta) or `draugh channel` | Into the running session |
 | Codex, Cursor, any MCP client | MCP `events/list` + `events/poll` (SEP-3415) | Poll with a cursor |
 | Grok Bot / Cursor routines, receivers | `POST /v1/webhooks` or MCP `events/subscribe` | Signed HTTPS webhook |
 
@@ -37,7 +37,15 @@ and seq. Legacy reviews use current marks (`markSource`).
 `/v1/feedback/status?board=ID&seq=N` reports saved, accepted by T3, read by the agent,
 checking host history after an interrupted send, or blocked. Check the route if blocked.
 
-## 1. Claude Code channels
+## 1. Claude Code
+
+### MCP events (beta)
+
+With Draugh added as an MCP server, start `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`, say
+"Subscribe to draugh.review.submitted on board main" and approve it. A subscription covers one board and ends
+with the session. See [Claude Code's requirements](https://code.claude.com/docs/en/mcp#mcp-events).
+
+### Channels
 
 `draugh channel` relays tools to `/mcp` and follows every board, including new ones, over one connection.
 Each human submission produces one `notifications/claude/channel` event.
@@ -53,7 +61,7 @@ Each human submission produces one `notifications/claude/channel` event.
 }
 ```
 
-Agent events stay silent. With an older Draugh, a review can take 5 seconds.
+With an older Draugh, a review can take 5 seconds.
 
 Add it to the project's `.mcp.json`:
 
@@ -69,8 +77,7 @@ Add it to the project's `.mcp.json`:
 }
 ```
 
-Then start Claude Code with the channel enabled. Channels are a Claude Code research preview, and a
-server that is not on the approved list loads only with the development flag:
+Channels are a research preview, so start Claude Code with the development flag:
 
 ```sh
 claude --dangerously-load-development-channels server:draugh
@@ -88,7 +95,7 @@ Flags:
 ## 2. Codex, Cursor, and other MCP clients (SEP-3415 events)
 
 Draugh's MCP server advertises the `io.modelcontextprotocol/events` extension under
-`capabilities.extensions` (and `capabilities.experimental` for older clients). It answers
+`capabilities.extensions` (and `capabilities.experimental` for older clients), on protocol `2026-07-28` and older ones. It answers
 `events/list`, `events/poll`, `events/subscribe`, and `events/unsubscribe`.
 
 Register Draugh in `~/.codex/config.toml`:
@@ -110,13 +117,13 @@ curl -s http://127.0.0.1:4242/mcp -H "Authorization: Bearer $DRAUGH_TOKEN" -H 'c
 Pass the returned `cursor` on the next poll. Optional fields:
 
 - `arguments.boardId` and `arguments.cardId` filter by board and any reviewed card.
-- `maxEvents` (1-50, default 50) caps the batch. `hasMore: true` means poll again at once.
+- `maxEvents` (default and most 50) caps the batch. `hasMore: true` means poll again at once.
 - `maxAgeMs` skips older events.
 
 Review polls scan durable history. `truncated: true` flags a `maxAgeMs` cutoff or, for other events,
 a gap beyond the last 1,000 events.
 
-A Codex loop that wakes an agent only when the human clicks **Send to agent**:
+A Codex loop that wakes an agent on **Send to agent**:
 
 ```sh
 cursor=null
@@ -134,7 +141,7 @@ done
 ## 3. Webhooks for Grok Bot and Cursor routines
 
 Webhook destinations default to loopback and the tailnet. To deliver to an external routine endpoint,
-allowlist its host name. Only `https` URLs pass, and IP literals (such as `169.254.169.254`) never do:
+allowlist its host name. Only `https` URLs pass, never IP literals:
 
 ```sh
 DESK_WEBHOOK_ALLOWED_HOSTS=api.example-routines.com,hooks.cursor.example draugh serve
@@ -183,6 +190,6 @@ the body is an `EventOccurrence` (`eventId`, `name`, `timestamp`, `data`, `curso
 
 Limits of this implementation:
 
-- Webhook delivery starts from now. It does not replay from a cursor, so it always returns `cursor: null`. Use `events/poll` to catch up.
+- Webhook delivery starts from now. Use `events/poll` to catch up.
 - Each event is posted once, with a 5-second timeout and no retries.
-- Push delivery (`events/stream`) is not offered. Use `draugh channel` for push into Claude Code.
+- Push delivery (`events/stream`) is not offered.

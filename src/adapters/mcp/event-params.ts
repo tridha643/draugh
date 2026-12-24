@@ -14,7 +14,7 @@ export const PollParams = Schema.Struct({
   arguments: Schema.optionalKey(EventArgs),
   cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
   maxAgeMs: Schema.optionalKey(NonNegativeInt),
-  maxEvents: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })))),
+  maxEvents: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
 });
 
 const WHSEC_RE = /^whsec_[A-Za-z0-9+/]+={0,2}$/;

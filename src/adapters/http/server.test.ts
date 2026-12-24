@@ -185,6 +185,7 @@ interface BoardBody {
 
 interface RpcBody {
   readonly result: { readonly tools?: ReadonlyArray<unknown> };
+  readonly error?: { readonly code: number; readonly message: string };
 }
 
 const enrollmentCall = (base: string, name: string, args: unknown, signal?: AbortSignal) =>
@@ -2084,6 +2085,49 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const res = await call(base, "/mcp");
     expect([res.status, res.headers.get("allow")]).toEqual([405, "POST"]);
     expect(await body(res)).toMatchObject({ error: { message: "Draugh MCP is stateless; use POST /mcp" } });
+  });
+
+  it("checks the stateless protocol's headers against the body and answers with its statuses", async () => {
+    const { base } = await harness();
+    const token = await enrollAgent(base, ["read"]);
+    const ask = async (method: string, headers: Record<string, string>, stamped = true) => {
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+      };
+      const name = method === "events/poll" ? { name: "draugh.review.submitted" } : {};
+      const params = { ...name, ...(stamped ? { _meta } : {}) };
+      const res = await call(base, "/mcp", {
+        method: "POST",
+        token,
+        headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers },
+        json: { jsonrpc: "2.0", id: 1, method, params },
+      });
+      const { error } = await bodyAs<RpcBody>(res);
+      return error === undefined ? [res.status] : [res.status, error.code, error.message];
+    };
+    const named = { "mcp-name": "draugh.review.submitted" };
+    const encoded = `=?base64?${Buffer.from("draugh.review.submitted").toString("base64")}?=`;
+    const mismatch = (header: string) => [
+      400,
+      -32020,
+      `Header mismatch: ${header} is missing or differs from the body`,
+    ];
+    expect(await ask("events/poll", named)).toEqual([200]);
+    expect(await ask("events/poll", { "mcp-name": encoded })).toEqual([200]);
+    expect(await ask("events/list", {})).toEqual([200]);
+    for (const wrong of [{}, { "mcp-name": `x${encoded}` }, { "mcp-name": `${encoded}x` }])
+      expect(await ask("events/poll", wrong)).toEqual(mismatch("mcp-name"));
+    expect(await ask("events/poll", { ...named, "mcp-method": "tools/list" })).toEqual(mismatch("mcp-method"));
+    expect(await ask("events/list", { "mcp-protocol-version": "2025-06-18" })).toEqual(
+      mismatch("mcp-protocol-version"),
+    );
+    expect(await ask("events/list", {}, false)).toEqual([
+      400,
+      -32602,
+      "params._meta needs io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities",
+    ]);
+    expect(await ask("ping", {})).toEqual([404, -32601, "Method not found: ping"]);
   });
 
   it("serves JSON-RPC over POST /mcp for enrolled agents", async () => {
