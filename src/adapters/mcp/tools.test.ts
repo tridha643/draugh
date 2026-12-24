@@ -1280,11 +1280,10 @@ describe("adapters/mcp/tools HTTP parity", () => {
 describe("adapters/mcp/review-tools connect_thread", () => {
   const webhookUrl = "https://relay.t3.codes/v1/hooks/906e9ed6/scheduled-task%3Aabc-1/tok_en";
 
-  it("connects and disconnects a thread for a caller who can read, and drops it with the agent", async () => {
+  it("connects and disconnects a thread for a caller who can write, and drops it with the agent", async () => {
     const call = harness();
-    const reader: Caller = { ...writer, scopes: new Set(["read"]) };
     const connect = async (disconnect?: boolean) =>
-      (await call("connect_thread", { webhookUrl, ...(disconnect === undefined ? {} : { disconnect }) }, reader))
+      (await call("connect_thread", { webhookUrl, ...(disconnect === undefined ? {} : { disconnect }) }, writer))
         .structured;
     expect(await connect()).toEqual({ boardId: "main", connected: true });
     expect(call.threads).toEqual([["main", webhookUrl, "codex@vps-1"]]);
@@ -1293,7 +1292,7 @@ describe("adapters/mcp/review-tools connect_thread", () => {
     await connect(false);
     await call.workspace.dropWebhooks(iid("claude@mac"));
     expect(call.threads).toHaveLength(1);
-    await call.workspace.dropWebhooks(reader.instance);
+    await call.workspace.dropWebhooks(writer.instance);
     expect(call.threads).toEqual([]);
   });
 
@@ -1305,12 +1304,15 @@ describe("adapters/mcp/review-tools connect_thread", () => {
     expect(threads).toEqual([]);
   });
 
-  it("needs the read scope", async () => {
-    const { workspace, threads } = harness();
-    const none: Caller = { ...writer, scopes: new Set() };
-    await expect(workspace.connectThread(DEFAULT_BOARD_ID, webhookUrl, none)).rejects.toThrow("read");
-    await expect(workspace.disconnectThread(DEFAULT_BOARD_ID, webhookUrl, none)).rejects.toThrow("read");
-    expect(threads).toEqual([]);
+  it("does not let a read-only agent take over or disconnect a board's thread", async () => {
+    const call = harness();
+    const { workspace, threads } = call;
+    const reader: Caller = { ...writer, instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    await call("connect_thread", { webhookUrl }, writer);
+    await expect(call("connect_thread", { webhookUrl: `${webhookUrl}2` }, reader)).rejects.toThrow("'write' scope");
+    await expect(workspace.connectThread(DEFAULT_BOARD_ID, `${webhookUrl}2`, reader)).rejects.toThrow("write");
+    await expect(workspace.disconnectThread(DEFAULT_BOARD_ID, webhookUrl, reader)).rejects.toThrow("write");
+    expect(threads).toEqual([["main", webhookUrl, writer.instance]]);
   });
 
   it.each([

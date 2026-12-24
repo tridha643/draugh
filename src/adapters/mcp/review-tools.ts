@@ -69,7 +69,7 @@ export const connectThreadTool = defineBoardTool({
   description:
     "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards. A board sends to one thread, so connecting takes over from the last one.",
   hints: OPEN_WORLD,
-  scope: "read",
+  scope: "write",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     webhookUrl: Schema.String.pipe(Schema.check(Schema.isPattern(T3_HOOK_URL))).annotate({
