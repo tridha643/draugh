@@ -25,7 +25,7 @@ export function MarkNoteSendButton({
       type="button"
       className="mark-note__resolve mark-note__send"
       data-mark-send=""
-      data-sent={sendState === "sent" ? "true" : undefined}
+      data-sent={sendState === "sent" || sendState === "answered" ? "true" : undefined}
       data-busy={sending === "busy" || undefined}
       disabled={disabled}
       title={title}

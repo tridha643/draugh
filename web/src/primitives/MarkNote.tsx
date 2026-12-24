@@ -143,7 +143,7 @@ export const MarkNote = memo(function MarkNote({
               sendState={sendState}
               title={unsendable ? "Write the note first" : (send?.title ?? "Send note to agent")}
               sending={sending}
-              disabled={unsendable || sending === "busy"}
+              disabled={unsendable || sending === "busy" || sendState === "answered"}
               onSend={() => {
                 setSending("busy");
                 void onSend(mark.id).then((ok) => {

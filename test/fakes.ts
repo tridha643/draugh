@@ -979,6 +979,7 @@ export interface FakeWorkspaceStore {
   readonly closed: string[];
   readonly dropped: string[];
   readonly threads: ReadonlyArray<readonly [board: string, url: string, instance: string]>;
+  readonly threadSeqs: Map<string, number>;
 }
 
 export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
@@ -988,11 +989,15 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   const closed: string[] = [];
   const dropped: string[] = [];
   const threads: Array<readonly [board: string, url: string, instance: string]> = [];
+  const threadSeqs = new Map<string, number>();
   const keepThreads = (keep: (thread: (typeof threads)[number]) => boolean) =>
     Effect.sync(() => void threads.splice(0, threads.length, ...threads.filter(keep)));
   const shape: WorkspaceStoreShape = {
     threads: {
-      connect: (id, url, instance) => Effect.sync(() => void threads.push([id, url, instance])),
+      connect: (id, url, instance) =>
+        keepThreads(([board]) => board !== id).pipe(Effect.map(() => void threads.push([id, url, instance]))),
+      deliveredSeq: (id) =>
+        Effect.sync(() => (threads.some(([board]) => board === id) ? (threadSeqs.get(id) ?? 0) : null)),
       disconnect: (id, url) => keepThreads((thread) => thread[0] !== id || thread[1] !== url),
       dropAll: (instance) => keepThreads((thread) => thread[2] !== instance),
       deliver: () => Effect.void,
@@ -1030,6 +1035,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     closed,
     dropped,
     threads,
+    threadSeqs,
   };
 };
 

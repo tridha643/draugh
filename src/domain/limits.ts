@@ -9,7 +9,6 @@ export const MAX_CANVAS_SHAPES = 2000;
 export const MAX_CANVAS_FRAMES = 200;
 export const MAX_HOLD_CONNECTIONS = 32;
 export const MAX_WEBHOOKS_PER_BOARD = 32;
-export const MAX_THREADS_PER_BOARD = 8;
 export const MAX_FEEDBACK_CURSORS = 256;
 export const MAX_IDEMPOTENCY_ENTRIES = 1_000;
 export const MAX_STDIO_LINE_BYTES = 4 * 1024 * 1024;
