@@ -41,6 +41,7 @@ export function BoardDrawers({ state, chrome, drawer, onFocusCard }: Pick<BoardH
   const activityOpen = drawer === "activity";
   const timelineOpen = drawer === "timeline";
   const cardIdSet = useMemo(() => new Set(board.cards.map((card) => card.id)), [board.cards]);
+  const cardTitles = useMemo(() => new Map(board.cards.map((card) => [card.id, card.title])), [board.cards]);
   return (
     <>
       {!readonlyBoard && (
@@ -69,6 +70,7 @@ export function BoardDrawers({ state, chrome, drawer, onFocusCard }: Pick<BoardH
               client={client}
               seq={board.seq}
               revision={state.present()}
+              cardTitles={cardTitles}
               onClose={chrome.closeActivity}
               onRestore={chrome.onRestoreSnapshot}
               leaving={leaving}

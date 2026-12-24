@@ -135,9 +135,9 @@ describe("adapters/kyber/store history", () => {
       await run(store.setHumanCanvas([], [], human));
       const head = (await run(store.snapshot())).head ?? "";
       const snapshots = await run(store.boardHistory(40));
-      expect(snapshots.map((s) => [s.message, s.author, s.isHead])).toEqual([
-        ["canvas", human, true],
-        ["create welcome", agent, false],
+      expect(snapshots.map((s) => [s.message, s.author, s.isHead, s.card])).toEqual([
+        ["canvas", human, true, null],
+        ["create welcome", agent, false, "welcome"],
       ]);
       expect(snapshots[0]).toMatchObject({ sha: head, shortSha: head.slice(0, 7) });
       expect(snapshots[1]?.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);

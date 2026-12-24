@@ -9,13 +9,13 @@ describe("activity snapshots", () => {
     expect(
       toSnapshots([
         { sha: SHA, shortSha: "0123456", message: "canvas", author: "tri@mac", at: "2026-01-01T00:00:00Z", isHead: true },
-        { sha: "fedcba9", message: "place a" },
+        { sha: "fedcba9", message: "first version", card: "hero" },
         { sha: "HEAD", message: "bogus" },
         "nope",
       ]),
     ).toEqual([
-      { sha: SHA, shortSha: "0123456", message: "canvas", author: "tri@mac", at: "2026-01-01T00:00:00Z", isHead: true },
-      { sha: "fedcba9", shortSha: "fedcba9", message: "place a", author: "", at: "", isHead: false },
+      { sha: SHA, shortSha: "0123456", message: "canvas", author: "tri@mac", at: "2026-01-01T00:00:00Z", isHead: true, card: null },
+      { sha: "fedcba9", shortSha: "fedcba9", message: "first version", author: "", at: "", isHead: false, card: "hero" },
     ]);
     expect(toSnapshots(null)).toEqual([]);
   });

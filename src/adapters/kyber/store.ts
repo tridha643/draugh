@@ -87,7 +87,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       runDatabaseCall(
         async () =>
           await sql<BoardSnapshotSummary[]>`
-        select sha,left(sha,7) as "shortSha",message,author,at,sha=head as "isHead" from draugh_history join draugh_boards using(board)
+        select sha,left(sha,7) as "shortSha",message,author,at,sha=head as "isHead",card from draugh_history join draugh_boards using(board)
         where board=${key} and author is not null order by ordinal desc limit ${limit}`,
       ),
     restoreBoard: (target, author, eventOf) => mutate((m) => restoreBoard(m, target, author), eventOf),
