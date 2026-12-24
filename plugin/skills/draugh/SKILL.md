@@ -19,7 +19,6 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
    from `read_card`.
 2. **Read the guide.** Call `get_design_guide` once per session before drawing or publishing.
-   It opens with the person's house style.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
    Keep the diagram and explanation together. For editable diagrams, use `mutate_canvas` with Excalidraw
    or tldraw shapes in a named frame. Skip the duplicate card. Create cards with `write_card`,
