@@ -24,13 +24,14 @@ export function pressRigHandle(
     return;
   }
   const world = pointerWorld(run, event);
-  const dom = buildRigDomBindings(worldRef.current, present, selection, inkSelection);
+  const base = run.sectionAnchors.resolvedBoard;
+  const dom = buildRigDomBindings(worldRef.current, base, selection, inkSelection);
   beginGesture({
     kind: "rig",
     handle,
     insertPoint: event.altKey,
     origin: world,
-    base: present,
+    base,
     cardIds: selection,
     inkIds: inkSelection,
     result: null,
@@ -44,10 +45,10 @@ export function pressNoteHead(
   id: string,
   event: ReactPointerEvent<HTMLDivElement>,
 ): void {
-  const { state, targets, spaceHeld, capturePointer, beginGesture, worldRef } = run;
+  const { targets, spaceHeld, capturePointer, beginGesture, worldRef } = run;
   if (event.button !== 0 || spaceHeld) return;
   const gesture = buildNoteMoveGesture(
-    state.present(),
+    run.sectionAnchors.resolvedBoard,
     targets,
     worldRef.current,
     id,

@@ -138,9 +138,10 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
   if (!movingBounds) return null;
 
   const cardBindings = bindMovingCards(world, journal, base, cardIds);
-  const carriedInk =
-    loneLineId === null ? inkIds : new Set([...inkIds].filter((id) => id !== loneLineId));
-  const noteBindings = noteBindingsFor(world, base, {
+  const carriedInk = new Set(inkIds);
+  for (const shape of visualInk) if (ridesCardGroup(shape, groups)) carriedInk.add(shape.id);
+  if (loneLineId) carriedInk.delete(loneLineId);
+  const noteBindings = noteBindingsFor(world, { ...base, ink: visualInk }, {
     cards: cardIds,
     ink: carriedInk,
     frames: new Set(),

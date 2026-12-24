@@ -105,8 +105,15 @@ export function phoneInsets(viewport: Viewport): ViewportInsets | null {
 
 const NOTE_WRITING_ZOOM = 1.2;
 
-// why: a phone keyboard covers the bottom half of the screen.
-export function noteWritingCamera(box: Bounds, cam: Camera, viewport: Viewport): Camera {
+export function noteWritingCamera(box: Bounds, cam: Camera, viewport: Viewport, insets: ViewportInsets = {}): Camera {
+  if (!phoneInsets(viewport)) {
+    const left = 16 - box.x * cam.z;
+    const right = viewport.w - (insets.right ?? 0) - 16 - (box.x + box.w) * cam.z;
+    const top = (insets.top ?? 0) + 16 - box.y * cam.z;
+    const bottom = viewport.h - 84 - (box.y + box.h) * cam.z;
+    return { x: Math.max(left, Math.min(cam.x, right)), y: Math.max(top, Math.min(cam.y, bottom)), z: cam.z };
+  }
+  // why: a phone keyboard covers the bottom half of the screen.
   const z = Math.min(Math.max(cam.z, NOTE_WRITING_ZOOM), (viewport.w - 2 * PHONE_FIT_PADDING) / box.w);
   return { x: viewport.w / 2 - (box.x + box.w / 2) * z, y: viewport.h * 0.22 - box.y * z, z };
 }

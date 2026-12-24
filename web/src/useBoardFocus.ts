@@ -69,11 +69,11 @@ export function useBoardFocus({
       if (visit && isSameCamera(cameraRef.current, visit.to)) glideCamera(visit.from);
       return;
     }
-    if (!phoneInsets(viewport)) return;
     const note = openNoteBoxes(state.board.marks, targets).find(({ key }) => key === editingNote);
     if (!note) return;
-    const to = noteWritingCamera(note.box, cameraRef.current, viewport);
-    noteVisitRef.current = { from: visit?.from ?? cameraRef.current, to };
+    const to = noteWritingCamera(note.box, cameraRef.current, viewport, cameraController.chromeInsetsRef.current);
+    if (isSameCamera(cameraRef.current, to)) return;
+    if (phoneInsets(viewport)) noteVisitRef.current = { from: visit?.from ?? cameraRef.current, to };
     glideCamera(to);
   }, [editingNote]);
 

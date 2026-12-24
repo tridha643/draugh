@@ -5,7 +5,7 @@ import { createSnapIndex, snapMoveIndexed, SNAP_THRESHOLD_PX } from "../engine/a
 import { leaderPath } from "../engine/noteLeader";
 import { noteKey } from "../engine/notes";
 import { noteOffsetAt, noteSizeOf, resizeNote, type NoteResizeEdge } from "../engine/notePlacement";
-import { notePosition, noteTargetBounds, openNoteBoxes, targetLookup, type TargetLookup } from "../engine/noteTargetBounds";
+import { notePosition, noteTargetBounds, openNoteBoxes, type TargetLookup } from "../engine/noteTargetBounds";
 import { isClosedShape } from "../engine/rigShapes";
 import { rotatedShapeBounds } from "../engine/inkShapeBounds";
 import { autoGrow } from "../primitives/MarkNote";
@@ -26,7 +26,6 @@ export function buildNoteMoveGesture(
   const mark = present.marks.find((candidate) => candidate.id === id);
   const position = mark ? notePosition(mark, targets) : null;
   if (!mark || !position) return null;
-  const presentTargets = targetLookup(present);
   const snapBoxes: Bounds[] = [
     ...present.cards.map((card) => card.frame),
     ...present.frames,
@@ -35,16 +34,16 @@ export function buildNoteMoveGesture(
         ? [rotatedShapeBounds(shape)]
         : [],
     ),
-    ...openNoteBoxes(present.marks, presentTargets).flatMap((note) =>
+    ...openNoteBoxes(present.marks, targets).flatMap((note) =>
       note.key === noteKey(mark) ? [] : [note.box],
     ),
   ];
   return {
     kind: "note-move",
-    id,
+    key: noteKey(mark),
     origin,
     start: position,
-    frame: noteTargetBounds(mark, presentTargets),
+    frame: noteTargetBounds(mark, targets),
     size: noteSizeOf(mark.note),
     el: queryNoteEl(worldEl, id),
     leaderEl: queryLeaderEl(worldEl, id),
@@ -98,8 +97,7 @@ export function commitNoteMoveGesture(
 ): void {
   ctx.selectionOverlay?.setGuides([]);
   if (!gesture.moved) {
-    const mark = ctx.state.present().marks.find((candidate) => candidate.id === gesture.id);
-    const key = mark ? noteKey(mark) : gesture.id;
+    const { key } = gesture;
     if (gesture.shift) {
       const next = new Set(ctx.selection.selectionRef.current.selectedNotes);
       if (!next.delete(key)) next.add(key);
@@ -115,7 +113,7 @@ export function commitNoteMoveGesture(
   ctx.state.commitBoard({
     ...present,
     marks: present.marks.map((mark) =>
-      mark.id === gesture.id && mark.note
+      noteKey(mark) === gesture.key && mark.note
         ? { ...mark, note: { ...mark.note, ...offset } }
         : mark,
     ),
@@ -133,7 +131,7 @@ export function buildNoteResizeGesture(
   const element = queryNoteEl(worldEl, id);
   if (!mark?.note || !element) return null;
   const start = { w: mark.note.w ?? element.offsetWidth, h: mark.note.h ?? element.offsetHeight };
-  return { kind: "note-resize", id, edge, origin, start, el: element, size: start };
+  return { kind: "note-resize", key: noteKey(mark), edge, origin, start, el: element, size: start };
 }
 
 export function applyNoteResizeFrame(
@@ -157,7 +155,7 @@ export function commitNoteResize(
   present: Board,
   gesture: Extract<Gesture, { kind: "note-resize" }>,
 ): Board | null {
-  const mark = present.marks.find((candidate) => candidate.id === gesture.id);
+  const mark = present.marks.find((candidate) => noteKey(candidate) === gesture.key);
   if (
     !mark?.note ||
     gesture.size === gesture.start ||
