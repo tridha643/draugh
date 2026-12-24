@@ -5,26 +5,36 @@ import { eventNameOf } from "../../domain/events.ts";
 import { BoardId, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { pollBoardEvents } from "./events.ts";
-import { ReviewPage } from "./review-page.ts";
+import { Review, ReviewPage } from "./review-page.ts";
 import { defineBoardTool, defineTool, OPEN_WORLD, READ_ONLY } from "./tool-definition.ts";
 import { jsonResult } from "./tool-output.ts";
 import { OptionalBoardId } from "./tool-schemas.ts";
 
+const NumberedReviewPage = Schema.Struct({
+  ...ReviewPage.fields,
+  events: Schema.Array(Schema.Struct({ data: Schema.Struct({ ...Review.fields, seq: Schema.Number }) })),
+});
+
 const pageAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardId: BoardId, seq: string | null) => {
   const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor: seq };
-  return Schema.decodeUnknownSync(ReviewPage)(await pollBoardEvents(params, workspace, caller));
+  return Schema.decodeUnknownSync(NumberedReviewPage)(await pollBoardEvents(params, workspace, caller));
 };
 
 const reviewsAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardId: BoardId, cursor: string | null) => {
   const [seq = null, generation] = cursor?.split("@") ?? [];
+  // why: read before the page, so a thread that connects in between cannot hide a review it will not be sent.
+  const deliveredSeq = await workspace.threadDeliveredSeq(boardId);
   const page = await pageAfter(workspace, caller, boardId, seq);
   const current = page.boardGeneration ?? "";
   // why: a board that was deleted and made again counts from the start.
   const { events, cursor: next } =
     seq !== null && generation !== current ? await pageAfter(workspace, caller, boardId, "0") : page;
-  // why: a connected T3 thread already gets these reviews, and the cursor still moves so none repeat later.
-  const isTaken = await workspace.hasThread(boardId);
-  const reviews = (isTaken ? [] : events)
+  if (deliveredSeq !== null) {
+    // why: the cursor waits before a review the thread has not received, so it is heard here if the thread is lost.
+    const waiting = events.find(({ data }) => data.seq > deliveredSeq);
+    return { reviews: [], cursors: { [boardId]: `${waiting ? waiting.data.seq - 1 : next}@${current}` } };
+  }
+  const reviews = events
     .filter(({ data }) => data.authorKind !== "agent")
     .map(({ data }) => reviewNotice(data, boardId, data.markSource === "current"));
   return { reviews, cursors: { [boardId]: `${next}@${current}` } };

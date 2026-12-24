@@ -77,10 +77,10 @@ export const makeReviewThreads = (
             on conflict(board,url) do update set instance=excluded.instance`;
         }),
       ).pipe(Effect.asVoid),
-    isConnected: (id) =>
-      runDatabaseCall(() => sql`select from draugh_review_threads where board=${keyOf(id)}`).pipe(
-        Effect.map(({ count }) => Boolean(count)),
-      ),
+    deliveredSeq: (id) =>
+      runDatabaseCall(
+        () => sql<{ seq: string | null }[]>`select min(seq) as seq from draugh_review_threads where board=${keyOf(id)}`,
+      ).pipe(Effect.map(([row]) => (row?.seq ? Number(row.seq) : null))),
     disconnect: (id, url) =>
       runDatabaseCall(() => sql`delete from draugh_review_threads where board=${keyOf(id)} and url=${url}`).pipe(
         Effect.asVoid,

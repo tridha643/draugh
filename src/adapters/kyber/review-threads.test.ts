@@ -241,19 +241,19 @@ describe("adapters/kyber/review-threads", () => {
     expect(await rows()).toMatchObject([{ url: `${HOOK}2`, seq: "7" }]);
   });
 
-  it("leaves other boards connected, and knows which boards have a thread", async () => {
+  it("leaves other boards connected, and knows the last review each board's thread received", async () => {
     const other = `${key}-other`;
     await sql`insert into draugh_boards(board,seq,normalized) values(${other},1,true)`;
     try {
       const both = makeReviewThreads(sql, key, (id) => (id === main ? key : other), posts.fetchImpl);
       const side = bid("side");
       await run(both.connect(side, HOOK, agent));
-      expect(await run(both.isConnected(main))).toBe(false);
+      expect(await run(both.deliveredSeq(main))).toBeNull();
       await run(both.connect(main, `${HOOK}2`, agent));
-      expect(await run(both.isConnected(main))).toBe(true);
-      expect(await run(both.isConnected(side))).toBe(true);
+      expect(await run(both.deliveredSeq(main))).toBe(5);
+      expect(await run(both.deliveredSeq(side))).toBe(1);
       await run(both.disconnect(main, `${HOOK}2`));
-      expect(await run(both.isConnected(main))).toBe(false);
+      expect(await run(both.deliveredSeq(main))).toBeNull();
     } finally {
       await sql`delete from draugh_boards where board=${other}`;
     }
