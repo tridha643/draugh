@@ -127,6 +127,7 @@ function mountShortcuts(board: Board, opts: { readonly?: boolean } = {}): Harnes
     setHoverCardId: vi.fn(),
     setDrawer: vi.fn(),
     openImagePicker: vi.fn(),
+    sendReview: () => log.push("send"),
     preloadCommandPalette: vi.fn(),
   } as unknown as UseKeyboardShortcutsOptions;
 
@@ -151,6 +152,19 @@ function mountShortcuts(board: Board, opts: { readonly?: boolean } = {}): Harnes
 
   return { log, selectionState, press };
 }
+
+it("sends notes once on Mod+Enter, even when it is held, and never for a viewer", () => {
+  const board: Board = { cards: [], frames: [], ink: [], marks: [], edges: [], seq: 1 };
+  const viewer = mountShortcuts(board, { readonly: true });
+  viewer.press("Enter", { metaKey: true });
+  expect(viewer.log).toEqual([]);
+  const editor = mountShortcuts(board);
+  expect(editor.press("Enter", { metaKey: true }).defaultPrevented).toBe(true);
+  editor.press("Enter", { metaKey: true, repeat: true });
+  expect(editor.log).toEqual(["send"]);
+  editor.press("Enter", { ctrlKey: true });
+  expect(editor.log).toEqual(["send", "send"]);
+});
 
 it("groups, ungroups and locks a selection with Mod shortcuts only for editors", () => {
   const board: Board = { cards: [], frames: [], ink: [], marks: [], edges: [], seq: 1 };

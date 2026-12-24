@@ -249,6 +249,7 @@ export function App({
     setHoverCardId,
     setDrawer,
     openImagePicker,
+    sendReview: noteActions.onSubmitReview,
     preloadCommandPalette,
   });
 

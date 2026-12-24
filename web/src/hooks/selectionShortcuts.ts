@@ -31,6 +31,12 @@ export const handleMetaShortcut = (ctx: UseKeyboardShortcutsOptions, event: Keyb
     runStructureShortcut(ctx, event, lower);
     return;
   }
+  if (lower === "enter") {
+    event.preventDefault();
+    // why: sending closes the note, so a held ⌘Enter keeps repeating here and would send again.
+    if (!event.repeat) void ctx.sendReview();
+    return;
+  }
   const action = META_ACTIONS.get(event.shiftKey ? `shift+${lower}` : lower);
   if (!action) return;
   event.preventDefault();

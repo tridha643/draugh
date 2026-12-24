@@ -1,4 +1,4 @@
-export type NoteCommitVia = "blur" | "tab" | "save" | "cancel";
+export type NoteCommitVia = "blur" | "tab" | "save" | "send" | "cancel";
 
 interface NoteKey {
   readonly key: string;
@@ -13,8 +13,9 @@ export function noteKeyAction(e: NoteKey): Exclude<NoteCommitVia, "blur"> | null
   if (e.isComposing) return null;
   if (e.key === "Escape") return "cancel";
   if (e.key === "Tab" && !e.shiftKey) return e.typed ? "tab" : null;
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) return "save";
-  return null;
+  if (e.key !== "Enter") return null;
+  if (e.metaKey || e.ctrlKey) return "send";
+  return e.shiftKey ? null : "save";
 }
 
 export type NoteEditOutcome = { readonly kind: "keep"; readonly text: string } | { readonly kind: "discard" };
