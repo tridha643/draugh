@@ -82,6 +82,7 @@ export const MarkNote = memo(function MarkNote({
   const h = mark.note?.h;
   const key = noteKey(mark);
   const touchedRef = useRef(false);
+  const typedRef = useRef(false);
   const endedRef = useRef(false);
   const [blank, setBlank] = useState(() => text.trim() === "");
   const [sending, setSending] = useState<NoteSendProgress>("idle");
@@ -107,6 +108,7 @@ export const MarkNote = memo(function MarkNote({
       setBlank(text.trim() === "");
     }
     endedRef.current = true;
+    typedRef.current = false;
     onCommit(mark.id, el.value, via, touchedRef.current);
     if (via !== "tab") el.blur();
   };
@@ -185,6 +187,7 @@ export const MarkNote = memo(function MarkNote({
           spellCheck={false}
           onInput={(e) => {
             touchedRef.current = true;
+            typedRef.current = true;
             endedRef.current = false;
             autoGrow(e.currentTarget);
             setBlank(e.currentTarget.value.trim() === "");
@@ -192,6 +195,7 @@ export const MarkNote = memo(function MarkNote({
           }}
           onFocus={() => {
             endedRef.current = false;
+            typedRef.current = false;
             onEditing?.(key, true);
           }}
           onBlur={(e) => {
@@ -203,7 +207,7 @@ export const MarkNote = memo(function MarkNote({
           onKeyDown={(e) => {
             if (zoomShortcut(e) !== null) return;
             e.stopPropagation();
-            const action = noteKeyAction({ key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing });
+            const action = noteKeyAction({ key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing, typed: typedRef.current });
             if (!action) return;
             e.preventDefault();
             endEdit(e.currentTarget, action);
