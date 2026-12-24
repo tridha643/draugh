@@ -1,0 +1,6 @@
+{
+  "feedback-wait": ["wait", "deliveries"],
+  "web-outbox": ["outbox.length"],
+  "review-receipts": ["handovers.m1", "picked.left.m1"],
+  "card-writes": ["commits", "wasRenamed", "revised"]
+}

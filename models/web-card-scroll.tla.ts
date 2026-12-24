@@ -1,4 +1,4 @@
-// why: a load and its scroll reply are one step here. The two offsets stand for the top and a point that fits in every revision.
+// why: a load and its scroll reply are one step here. The two offsets stand for the top and a point that fits in every revision. Not checked: a scroll while a new revision loads, which the code loses, and waiting for the new page to answer.
 let preview = false;
 let loading = true;
 let top = 0;

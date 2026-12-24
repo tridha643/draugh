@@ -1,9 +1,8 @@
-// why: `writeCard` reads the Board before `commitCard` takes the row lock, so a write is two steps. Content 1 is the base the edit matches. Not checked: edges, kits and forks.
+// why: every check runs under the Board's row lock, so a write is one step. Version 1 is the one both attempts send. Not checked: edges, kits, forks, moves and reverts.
 type Attempt = 1 | 2;
 
-let card = { content: 1, title: "Old" as "Old" | "New", seq: 1 };
+let card = { content: 1, title: "Old" as "Old" | "New", seq: 1, version: 1 };
 let receiptSeq = 0;
-let reads: { 1: number; 2: number } = { 1: 0, 2: 0 };
 let answered = { 1: false, 2: false };
 let wasRenamed = false;
 let revised = false;
@@ -11,22 +10,15 @@ let replies = { 1: 0, 2: 0 };
 let commits = 0;
 let events = 0;
 
-export const readCard = (attempt: Attempt) => {
-  if (reads[attempt] !== 0 || answered[attempt]) return;
-  reads = { ...reads, [attempt]: card.seq };
-};
-
 export const commitEdit = (attempt: Attempt) => {
-  const seenSeq = reads[attempt];
-  if (seenSeq === 0) return;
-  reads = { ...reads, [attempt]: 0 };
+  if (answered[attempt]) return;
   answered = { ...answered, [attempt]: true };
   if (receiptSeq !== 0) {
     replies = { ...replies, [attempt]: receiptSeq };
     return;
   }
-  if (card.content !== 1) return;
-  card = { ...card, content: 2, seq: card.seq + 1 };
+  if (card.version !== 1) return;
+  card = { content: 2, title: "Old", seq: card.seq + 1, version: card.seq + 1 };
   receiptSeq = card.seq;
   replies = { ...replies, [attempt]: receiptSeq };
   commits += 1;
@@ -35,13 +27,13 @@ export const commitEdit = (attempt: Attempt) => {
 
 export const reviseBody = () => {
   if (revised) return;
-  card = { ...card, content: 3, seq: card.seq + 1 };
+  card = { ...card, content: 3, seq: card.seq + 1, version: card.seq + 1 };
   revised = true;
 };
 
 export const renameCard = () => {
   if (wasRenamed) return;
-  card = { ...card, title: "New", seq: card.seq + 1 };
+  card = { ...card, title: "New", seq: card.seq + 1, version: card.seq + 1 };
   wasRenamed = true;
 };
 
