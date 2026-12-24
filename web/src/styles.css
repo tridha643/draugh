@@ -4202,8 +4202,10 @@ button {
   text-overflow: ellipsis;
 }
 .activity__card {
-  flex-shrink: 0.2;
+  grid-column: 1;
   color: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .activity__sha {
   font: 400 11px/1.35 var(--mono);
