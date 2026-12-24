@@ -69,6 +69,7 @@ interface ReviewsResult {
 
 type StructuredResult =
   | ReviewsResult
+  | { readonly boardId: BoardId; readonly connected: boolean }
   | ReturnType<typeof callerIdentity>
   | DesignGuideDoc
   | CardWriteView

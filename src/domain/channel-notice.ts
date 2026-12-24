@@ -101,3 +101,12 @@ export const channelNotice = ({ event, boardId, marks, current }: ChannelInput):
   };
   return { content, meta };
 };
+
+type SubmittedReview = ChannelInput["event"] & {
+  readonly marks?: ReadonlyArray<MarkDigest & { readonly id: string; readonly cardId: string | null }> | undefined;
+};
+
+export const reviewNotice = (review: SubmittedReview, boardId: string, current = false): string => {
+  const marks = (review.marks ?? []).map((mark) => ({ id: mark.id, cardId: mark.cardId, cardTitle: null, mark }));
+  return channelNotice({ event: review, boardId, marks, current }).content;
+};

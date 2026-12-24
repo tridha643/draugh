@@ -126,6 +126,15 @@ const installCardRevisions = async (tx: Sql) => {
     from draugh_restored_cards r join draugh_history h using (board,sha)`;
 };
 
+const installReviewThreads = async (tx: Sql) => {
+  await tx`create table draugh_review_threads (
+    workspace text not null, board text not null references draugh_boards on delete cascade, board_id text not null,
+    url text not null, instance text not null, seq bigint not null, attempts int not null default 0,
+    next_at timestamptz not null default now(), primary key (board, url))`;
+  await tx`create index if not exists draugh_events_reviews on draugh_events(board, seq)
+    where event::json->>'type'='review.submitted'`;
+};
+
 const migrateLegacyBoards = async (tx: Sql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
@@ -160,15 +169,17 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
       // why: repeating ALTER TABLE on reconnect can deadlock with history readers that take the locks in reverse order.
-      const [schema] = await tx<[{ installed: boolean; revisions: boolean }]>`
+      const [schema] = await tx<[{ installed: boolean; revisions: boolean; threads: boolean }]>`
         select to_regclass('draugh_history_keyframes') is not null as installed,
-               to_regclass('draugh_card_revisions') is not null as revisions`;
+               to_regclass('draugh_card_revisions') is not null as revisions,
+               to_regclass('draugh_review_threads') is not null as threads`;
       if (!schema.installed) {
         for (const stmt of CORE_DDL) await tx.unsafe(stmt);
         for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
         await createCanvasTables(tx);
       }
       if (!schema.revisions) await installCardRevisions(tx);
+      if (!schema.threads) await installReviewThreads(tx);
       await migrateLegacyBoards(tx);
     });
     return sql;

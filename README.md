@@ -54,7 +54,7 @@ The demo uses a scripted API call for the revision. Once you’ve connected your
 
 Follow the [setup guide](docs/connecting-agents.md) to enroll Claude Code, Codex, Cursor, Pi, or a plain HTTP client. MCP clients connect to `/mcp`. An agent can start with `board_snapshot`, inspect the feedback with `list_marks`, and update a Card with `write_card`.
 
-For automatic delivery to the owning T3 Code thread, follow the [bridge and relay setup](docs/agent-events.md#t3-code). **Review saved** means the Board stored the review. **Accepted by T3** means the host took the message. **Read by agent** means the thread fetched it. Only a human can resolve a human note.
+In T3 Code, ask the agent to connect its thread and each review wakes it. See [T3 Code](docs/agent-events.md#t3-code). **Review saved** means the Board stored the review. **Accepted by T3** means the host took the message. **Read by agent** means the thread fetched it. Only a human can resolve a human note.
 
 ## On a phone
 
@@ -131,12 +131,12 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 40 tools share one handler contract with the HTTP API.
+The 41 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
-| Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
+| Marks and crops | `list_marks`, `wait_for_feedback`, `connect_thread`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |
 | Assets | `upload_asset` |
@@ -153,7 +153,7 @@ Every write returns a response. Check `userFeedback[]` for unseen human Marks, i
 
 ### Hosting and upgrades
 
-Keep both ports on loopback. For remote access, follow the [Tailscale instructions](docs/connecting-agents.md#tailscale) or the [deployment guide](docs/deploying.md). The [Cloudflare deployment](scripts/cloudflare/README.md) uses Workers, SQLite Durable Objects, and R2. The local T3 relay and Kyber review replay require the Node server.
+Keep both ports on loopback. For remote access, follow the [Tailscale instructions](docs/connecting-agents.md#tailscale) or the [deployment guide](docs/deploying.md). The [Cloudflare deployment](scripts/cloudflare/README.md) uses Workers, SQLite Durable Objects, and R2. T3 Code delivery and Kyber review replay require the Node server.
 
 <details>
 <summary>Upgrade from Git storage</summary>

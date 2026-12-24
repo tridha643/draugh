@@ -854,23 +854,30 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
 };
 
 interface RecordedDelivery {
+  readonly method: string | undefined;
+  readonly redirect: RequestRedirect | undefined;
   readonly url: string;
   readonly body: string;
   readonly headers: Record<string, string>;
 }
 
-export const recordingFetch = (fail = false) => {
+export const recordingFetch = (
+  fail = false,
+  reply: () => Response | Promise<Response> = () => new Response(null, { status: 204 }),
+) => {
   const deliveries: RecordedDelivery[] = [];
   const waiters: Array<() => void> = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     deliveries.push({
       url: String(input),
+      method: init?.method,
+      redirect: init?.redirect,
       body: String(init?.body),
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
     });
     for (const wake of waiters.splice(0)) wake();
     if (fail) throw new TypeError("connection refused");
-    return new Response(null, { status: 204 });
+    return reply();
   };
   const count = async (n: number): Promise<ReadonlyArray<RecordedDelivery>> => {
     while (deliveries.length < n) await new Promise<void>((wake) => waiters.push(wake));
@@ -971,6 +978,7 @@ export interface FakeWorkspaceStore {
   readonly opened: string[];
   readonly closed: string[];
   readonly dropped: string[];
+  readonly threads: ReadonlyArray<readonly [board: string, url: string, instance: string]>;
 }
 
 export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
@@ -979,7 +987,16 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   const opened: string[] = [];
   const closed: string[] = [];
   const dropped: string[] = [];
+  const threads: Array<readonly [board: string, url: string, instance: string]> = [];
+  const keepThreads = (keep: (thread: (typeof threads)[number]) => boolean) =>
+    Effect.sync(() => void threads.splice(0, threads.length, ...threads.filter(keep)));
   const shape: WorkspaceStoreShape = {
+    threads: {
+      connect: (id, url, instance) => Effect.sync(() => void threads.push([id, url, instance])),
+      disconnect: (id, url) => keepThreads((thread) => thread[0] !== id || thread[1] !== url),
+      dropAll: (instance) => keepThreads((thread) => thread[2] !== instance),
+      deliver: () => Effect.void,
+    },
     read: () => Effect.sync(() => registry),
     update: (change) =>
       Effect.tap(change(registry), ([next]) =>
@@ -1012,6 +1029,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     opened,
     closed,
     dropped,
+    threads,
   };
 };
 

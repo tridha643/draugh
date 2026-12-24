@@ -40,8 +40,8 @@ On install it asks for your **Draugh URL** and **Draugh token**; the MCP server 
 `<Draugh URL>/mcp` with them.
 
 There's nothing to subscribe to or approve, and it works in every permission mode. The mod asks every 2 seconds through the
-session's own Draugh connection. It needs Claude Code 2.1.287 or later. In a T3 Code thread connected with `draugh t3-mcp`,
-T3 delivers the reviews instead. The plugin lives in [`../plugin/`](../plugin/).
+session's own Draugh connection. It needs Claude Code 2.1.287 or later. In T3 Code,
+[connect the thread](agent-events.md#t3-code) instead, so reviews also reach it while it sleeps. The plugin lives in [`../plugin/`](../plugin/).
 
 Without the plugin, install the skill alone:
 
@@ -94,7 +94,7 @@ The server sends its usage instructions on `initialize`, so MCP agents need no p
 claude mcp add draugh -- draugh mcp
 ```
 
-With DRAUGH_URL set, stdio forwards to the running server. Otherwise use the same Postgres database and absolute `DESK_BOARD_DIR` as `draugh serve`. For thread-specific delivery use [the T3 relay](agent-events.md#t3-code).
+With DRAUGH_URL set, stdio forwards to the running server. Otherwise use the same Postgres database and absolute `DESK_BOARD_DIR` as `draugh serve`. For T3 Code threads see [T3 Code](agent-events.md#t3-code).
 
 ## Tailscale
 

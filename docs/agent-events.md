@@ -3,6 +3,7 @@
 | Agent | Path | Delivery |
 |---|---|---|
 | Claude Code | [Plugin](connecting-agents.md#claude-code-plugin) (best), MCP events, channel | Into the running session |
+| T3 Code | [`connect_thread`](#t3-code) | Wakes the thread |
 | Codex, Cursor, any MCP client | MCP `events/list` + `events/poll` (SEP-3415) | Poll with a cursor |
 | Grok Bot / Cursor routines, receivers | `POST /v1/webhooks` or MCP `events/subscribe` | Signed HTTPS webhook |
 
@@ -26,16 +27,13 @@ the card's title and kind, so an agent can act without another fetch.
 
 ## T3 Code
 
-Share a private `DRAUGH_RELAY_DIR` across the daemon, `draugh t3-relay` and stdio
-(`draugh t3-mcp`). Set loopback `DRAUGH_URL` and `DRAUGH_TOKEN` (stdio read/write,
-Serve relay read). T3 sets `T3CODE_THREAD_ID`.
+Turn on T3 Connect, sign in to Draugh over MCP and ask the agent to connect its thread. It makes a T3
+webhook task bound to the thread, then calls `connect_thread`. Draugh posts each review there, awake or
+asleep. It needs only outbound HTTPS to `relay.t3.codes`, retries until T3 accepts and survives restarts.
+Revoking the agent disconnects it.
 
-Reviews go to the creating thread. `connect_board` links future submissions, including after
-board recreation. Only the owner can `disconnect_board`. `read_submitted_review` takes board ID
-and seq. Legacy reviews use current marks (`markSource`).
-
-`/v1/feedback/status?board=ID&seq=N` reports saved, accepted by T3, read by the agent,
-checking host history after an interrupted send, or blocked. Check the route if blocked.
+Without T3 Connect, share a private `DRAUGH_RELAY_DIR` across the daemon, `draugh t3-relay` and
+`draugh t3-mcp`, with a loopback `DRAUGH_URL` and `DRAUGH_TOKEN`. `/v1/feedback/status?board=ID&seq=N` reports delivery.
 
 ## 1. Claude Code
 
