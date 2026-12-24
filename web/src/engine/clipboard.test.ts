@@ -10,16 +10,16 @@ describe("writeClipboard", () => {
 
   it("reports false when the browser has no clipboard", async () => {
     vi.stubGlobal("navigator", {});
-    expect(await writeClipboard("x")).toBe(false);
+    expect(await writeClipboard("x", null)).toBe(false);
   });
 
   it("writes a ready string with writeText and reports a refusal as false", async () => {
     const written: string[] = [];
     vi.stubGlobal("navigator", { clipboard: { writeText: async (t: string) => void written.push(t) } });
-    expect(await writeClipboard("hello")).toBe(true);
+    expect(await writeClipboard("hello", null)).toBe(true);
     expect(written).toEqual(["hello"]);
     vi.stubGlobal("navigator", { clipboard: { writeText: async () => Promise.reject(new Error("denied")) } });
-    expect(await writeClipboard("hello")).toBe(false);
+    expect(await writeClipboard("hello", null)).toBe(false);
   });
 
   it("claims pending text synchronously as a promise-valued ClipboardItem", async () => {
@@ -29,7 +29,7 @@ describe("writeClipboard", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText, write: async (list: FakeItem[]) => void items.push(...list) } });
     let resolve = (_: string): void => undefined;
     const pending = new Promise<string>((done) => (resolve = done));
-    const result = writeClipboard(pending);
+    const result = writeClipboard(pending, null);
     expect(items).toHaveLength(1);
     resolve("# Plan");
     expect(await result).toBe(true);
@@ -42,10 +42,10 @@ describe("writeClipboard", () => {
     const writeText = async (t: string): Promise<void> => void written.push(t);
     vi.stubGlobal("ClipboardItem", undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    expect(await writeClipboard(Promise.resolve("one"))).toBe(true);
+    expect(await writeClipboard(Promise.resolve("one"), null)).toBe(true);
     vi.stubGlobal("ClipboardItem", FakeItem);
     vi.stubGlobal("navigator", { clipboard: { writeText, write: async () => Promise.reject(new Error("no promise items")) } });
-    expect(await writeClipboard(Promise.resolve("two"))).toBe(true);
+    expect(await writeClipboard(Promise.resolve("two"), null)).toBe(true);
     expect(written).toEqual(["one", "two"]);
   });
 
@@ -53,13 +53,13 @@ describe("writeClipboard", () => {
     vi.stubGlobal("ClipboardItem", FakeItem);
     const writeText = vi.fn();
     vi.stubGlobal("navigator", { clipboard: { writeText, write: async () => undefined } });
-    expect(await writeClipboard(Promise.reject(new Error("export failed")))).toBe(false);
+    expect(await writeClipboard(Promise.reject(new Error("export failed")), null)).toBe(false);
     expect(writeText).not.toHaveBeenCalled();
   });
 
   it("reports false when the pending text itself fails", async () => {
     vi.stubGlobal("ClipboardItem", undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText: async () => undefined } });
-    expect(await writeClipboard(Promise.reject(new Error("markdown export → 404")))).toBe(false);
+    expect(await writeClipboard(Promise.reject(new Error("markdown export → 404")), null)).toBe(false);
   });
 });

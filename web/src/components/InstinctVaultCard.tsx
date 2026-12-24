@@ -14,7 +14,7 @@ export function InstinctMessage({ url }: { url: string }) {
         <summary>Message for Instinct</summary>
         <pre>{text}</pre>
       </details>
-      <button onClick={() => void writeClipboard(text).then(setCopied)}>Copy message</button>
+      <button onClick={(e) => void writeClipboard(text, e.currentTarget).then(setCopied)}>Copy message</button>
       {copied !== undefined && (
         <p role="status">
           {copied
