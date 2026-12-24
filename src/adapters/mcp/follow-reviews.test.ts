@@ -357,6 +357,30 @@ describe("adapters/mcp/follow-reviews followReviews", () => {
     expect(desk.requests).not.toContain("/v1/board?board=main");
   });
 
+  it("listens as its own session and never takes a board from another one", async () => {
+    const { base, workspaceStore } = await draugh();
+    const polled = async (follower: ReturnType<typeof openFollower>) => {
+      await post(base, "/v1/feedback/submit", { message: "hi" });
+      expect(boardOf(await follower.next())).toBe("main");
+    };
+    const first = openFollower(base, { since: 0 });
+    await polled(first);
+    await first.stop();
+    expect(workspaceStore.receivers.get("main")?.receiver).toMatch(/\/watch-[0-9a-f-]{36}$/);
+
+    workspaceStore.receivers.set("main", { receiver: "claude@mac/a", seq: 0 });
+    let polls = 0;
+    const countPolls: typeof fetch = async (input, init) => {
+      const res = await fetch(input, init);
+      if (String(input).endsWith("/mcp")) polls += 1;
+      return res;
+    };
+    const second = openFollower(base, { since: 0, boardRefreshMs: 5, fetchImpl: countPolls });
+    while (polls < 2) await new Promise((wake) => setImmediate(wake));
+    await second.stop();
+    expect(workspaceStore.receivers.get("main")?.receiver).toBe("claude@mac/a");
+  });
+
   it("sends the bearer token with every request", async () => {
     const seen = new Set<string>();
     const base = await scripted((req, res) => {

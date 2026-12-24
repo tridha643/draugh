@@ -714,9 +714,15 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
     };
     const events = async (h: Harness, caller: Caller, cursor: string | null, session?: object) => {
       const params = { name, arguments: { boardId: "main" }, cursor, ...(session === undefined ? {} : { session }) };
-      const page = (await rpc(h, "events/poll", params, caller))?.result as { events: unknown[]; cursor: string };
+      const page = (await rpc(h, "events/poll", params, caller))?.result as {
+        events: unknown[];
+        cursor: string;
+        hasMore: boolean;
+      };
+      expect(page.hasMore).toBe(false);
       return { count: page.events.length, cursor: page.cursor };
     };
+    const receiverOn = (h: Harness) => h.workspaceStore.receivers.get("main");
     const submit = (h: Harness) => h.workspace.main.submitFeedback({ message: "Make it blue" }, humanCaller);
 
     it("gives a review only to the session that changed the board last", async () => {
@@ -746,6 +752,30 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
       await submit(h);
       expect((await events(h, other, String(seq))).count).toBe(0);
       expect((await events(h, other, null)).count).toBe(0);
+    });
+
+    it("knows an agent that names no session by its instance, and claims for it only on its first poll", async () => {
+      const h = harness();
+      const other = { ...agentCaller, instance: iid("claude@mac") };
+      await events(h, other, null);
+      expect(receiverOn(h)?.receiver).toBe("claude@mac");
+      await events(h, agentCaller, "0");
+      expect(receiverOn(h)?.receiver).toBe("claude@mac");
+    });
+
+    it("starts a session that is not the receiver from now, past a review still waiting for the receiver", async () => {
+      const h = harness();
+      await events(h, agentCaller, null, { id: "a", claims: true });
+      const { seq } = await submit(h);
+      expect(await events(h, agentCaller, null, { id: "b", claims: false })).toEqual({ count: 0, cursor: String(seq) });
+    });
+
+    it("hands nothing over when there are no new reviews", async () => {
+      const h = harness();
+      await events(h, agentCaller, "0");
+      await h.publish([humanMark(1)]);
+      expect(await events(h, agentCaller, "0")).toEqual({ count: 0, cursor: "1" });
+      expect(receiverOn(h)?.seq).toBe(0);
     });
 
     it("hands over nothing when another session claims the board during the poll", async () => {

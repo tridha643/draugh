@@ -136,10 +136,14 @@ const heldCursor = (window: PollWindow, handedSeq: number | null) => {
 };
 
 const batchOf = (window: PollWindow, maxEvents: number | undefined) => {
-  const batch = window.matched.slice(0, Math.min(maxEvents ?? MAX_POLL_EVENTS, MAX_POLL_EVENTS));
-  const last = batch.at(-1);
-  const isCut = last !== undefined && window.matched.length > batch.length;
-  return { batch, cursor: isCut ? last.seq : Math.max(window.since, window.head), hasMore: isCut || window.more };
+  const limit = Math.min(maxEvents ?? MAX_POLL_EVENTS, MAX_POLL_EVENTS);
+  const batch = window.matched.slice(0, limit);
+  const lastBeforeCut = window.matched[limit] === undefined ? undefined : batch.at(-1);
+  return {
+    batch,
+    cursor: lastBeforeCut?.seq ?? Math.max(window.since, window.head),
+    hasMore: lastBeforeCut !== undefined || window.more,
+  };
 };
 
 export const pollBoardEvents = async (
@@ -164,7 +168,7 @@ export const pollBoardEvents = async (
 
   const { batch, cursor, hasMore } = batchOf(window, req.maxEvents);
   // why: another session can connect after `listen`, so handing over checks again and only one of them gets the batch.
-  if (isReview && batch.length > 0 && !(await workspace.handOverReviews(boardId, receiver, cursor)))
+  if (isReview && batch[0] !== undefined && !(await workspace.handOverReviews(boardId, receiver, cursor)))
     return hold(window.since);
   const events = await occurrencesOf(batch, name, boardId, handlers, caller);
   return pageOf(handlers.boardGeneration, { events, cursor, truncated, hasMore });

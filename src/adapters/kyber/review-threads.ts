@@ -129,7 +129,7 @@ export const makeReviewThreads = (
       runDatabaseCall(
         () => sql`update draugh_review_receivers set seq=greatest(seq, ${seq}), seen_at=now()
           where board=${keyOf(id)} and receiver=${receiver} returning board`,
-      ).pipe(Effect.map((rows) => rows.length > 0)),
+      ).pipe(Effect.map(([row]) => row !== undefined)),
     disconnect: (id, url) =>
       runDatabaseCall(() => sql`delete from draugh_review_threads where board=${keyOf(id)} and url=${url}`).pipe(
         Effect.asVoid,

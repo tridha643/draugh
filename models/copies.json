@@ -120,8 +120,8 @@
   "review-poll": {
     "src/adapters/kyber/events.ts#reviews": "f691eab99e74",
     "src/adapters/mcp/events.ts#pollWindow": "ae39cd6caac7",
-    "src/adapters/mcp/events.ts#pollBoardEvents": "349234770d83",
-    "src/adapters/mcp/events.ts#batchOf": "8c456533de08"
+    "src/adapters/mcp/events.ts#pollBoardEvents": "c28a7a122878",
+    "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76"
   },
   "review-receipts": {
     "src/control/submit-feedback.ts#submitFeedback": "de8b8f50b0b2",
@@ -130,9 +130,9 @@
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90"
   },
   "review-receivers": {
-    "src/adapters/kyber/review-threads.ts#makeReviewThreads": "31f5df8e7d81",
+    "src/adapters/kyber/review-threads.ts#makeReviewThreads": "bf6fd5c12242",
     "src/adapters/kyber/review-threads.ts#turnOf": "d83324fcdf34",
-    "src/adapters/mcp/events.ts#pollBoardEvents": "349234770d83",
+    "src/adapters/mcp/events.ts#pollBoardEvents": "c28a7a122878",
     "src/adapters/mcp/events.ts#heldCursor": "62e302972cb7",
     "src/adapters/kyber/review-threads.ts#resumeSeq": "643b41330820"
   },
