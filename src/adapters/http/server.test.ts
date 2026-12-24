@@ -305,7 +305,9 @@ describe("adapters/http/server public routes", () => {
     expect(await llms.text()).toContain("Trust boundary");
     const guide = await call(base, "/guide/");
     expect(guide.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-    expect(await guide.text()).toContain("## Built-in kit");
+    const open = await guide.text();
+    expect(open).toContain("## Built-in kit");
+    expect(open).toContain("`GET /v1/cards/design-guide` before publishing");
     expect(await body(await call(base, "/v1/openapi.json"))).toMatchObject({ openapi: "3.1.0" });
     const kits = await call(base, "/v1/kits");
     expect(kits.headers.get("content-type")).toContain("application/json");

@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Read once before publishing. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
+    "description": "Read once before publishing. Starts with the person's own house style, or how to set one up. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false

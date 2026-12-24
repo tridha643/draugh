@@ -1643,6 +1643,20 @@ describe("Cloudflare access rules", () => {
     assert.match(await (await h.req("/guide")).text(), /Light, Cream Peach, Black, Night, and Claude/);
   });
 
+  it("puts the saved house style in the MCP guide and only points to it on the open one", async () => {
+    const h = setup();
+    const mcp = async (name, args) => {
+      const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+      return JSON.stringify(await (await h.req("/mcp", { method: "POST", body })).json());
+    };
+    assert.match(await mcp("get_design_guide", {}), /It starts empty/);
+    await mcp("write_card", { id: "design-guide", kind: "md", title: "House style", content: "Warm and dense.", baseVersion: null, idempotencyKey: "style" });
+    assert.match(await mcp("get_design_guide", {}), /> Warm and dense\./);
+    const open = await (await h.req("/guide")).text();
+    assert.match(open, /cards\/design-guide/);
+    assert.doesNotMatch(open, /Warm and dense/);
+  });
+
   it("serves agent guides from the backend and the sign-in page elsewhere", async () => {
     const h = setup();
     const owner = { authorization: `Bearer ${h.ownerToken}` };

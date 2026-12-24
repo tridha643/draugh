@@ -564,10 +564,10 @@ describe("domain/api", () => {
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("# draugh — design guide for agents");
     const sections = [
+      "## House style",
       "## Start with one idea",
       "### Choose the medium",
       "### A Markdown flow",
-      "## Style",
       "## HTML contract",
       "### A complete visual card",
       "## Editable diagrams",

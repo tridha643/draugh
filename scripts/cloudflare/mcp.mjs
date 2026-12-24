@@ -1,4 +1,5 @@
 import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
+import { WORKER_HOUSE_STYLE, workerDesignGuide } from "../../src/adapters/cloudflare/house-style.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
 import { PALETTES, StorageError } from "./board-storage.mjs";
@@ -7,6 +8,10 @@ import { decodeBase64 } from "./r2-assets.mjs";
 const PROTOCOL_VERSION = "2025-03-26";
 
 export const CF_DESIGN_GUIDE = `# Draugh Design Guide (Cloudflare Edition)
+
+${WORKER_HOUSE_STYLE}
+
+## Cards
 
 - **Write clean, focused cards** (\`html\`, \`md\`, \`diff\`, \`code\`, \`json\`, \`terminal\`, \`shader\`, \`trace\`).
 - **Use theme CSS variables** (\`--desk-ground\`, \`--desk-surface\`, \`--desk-ink\`, \`--desk-soft\`, \`--desk-rule\`, \`--desk-accent\`) so cards re-theme cleanly across Light, Cream Peach, Black, Night, and Claude.
@@ -91,7 +96,10 @@ const TOOL_HANDLERS = {
       return callerIdentity(c.caller);
     },
   },
-  get_design_guide: { scope: "read", run: () => ({ markdown: CF_DESIGN_GUIDE }) },
+  get_design_guide: {
+    scope: "read",
+    run: (c) => ({ markdown: workerDesignGuide(CF_DESIGN_GUIDE, c.store.getCard) }),
+  },
   board_snapshot: { scope: "read", run: (c, b) => c.store.boardView(b, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken }) },
   read_card: {
     scope: "read",
