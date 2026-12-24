@@ -18,7 +18,7 @@ export interface BoardVersion {
 
 export interface ReviewThreads {
   readonly connect: (id: BoardId, url: string, instance: InstanceId) => Effect.Effect<void, InternalError>;
-  readonly isConnected: (id: BoardId) => Effect.Effect<boolean, InternalError>;
+  readonly deliveredSeq: (id: BoardId) => Effect.Effect<number | null, InternalError>;
   readonly disconnect: (id: BoardId, url: string) => Effect.Effect<void, InternalError>;
   readonly dropAll: (instance: InstanceId) => Effect.Effect<void, InternalError>;
   readonly deliver: () => Effect.Effect<void, InternalError>;

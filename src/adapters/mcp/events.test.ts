@@ -655,6 +655,7 @@ describe("adapters/mcp/events outcomeOf", () => {
 });
 
 describe("adapters/mcp/review-tools poll_reviews", () => {
+  const T3_HOOK = "https://relay.t3.codes/v1/hooks/a/b/c";
   const pollReviews = async (h: Harness, cursors: Record<string, string | null>, caller?: Caller) => {
     const res = await rpc(h, "tools/call", { name: "poll_reviews", arguments: { cursors } }, caller);
     return res?.result as { structuredContent: { reviews: string[]; cursors: Record<string, string> } };
@@ -676,19 +677,30 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
     expect((await pollReviews(h, next.cursors)).structuredContent).toEqual({ reviews: [], cursors: next.cursors });
   });
 
-  it("leaves a review to the board's connected thread and does not repeat it after a disconnect", async () => {
+  it("leaves reviews to the board's connected thread, and does not repeat a delivered one after a disconnect", async () => {
     const h = harness();
-    const url = "https://relay.t3.codes/v1/hooks/a/b/c";
     const start = (await pollReviews(h, { main: null })).structuredContent;
-    await h.workspace.connectThread(bid("main"), url, humanCaller);
-    await h.workspace.main.submitFeedback({ message: "For the thread" }, humanCaller);
+    await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
+    const { seq } = await h.workspace.main.submitFeedback({ message: "For the thread" }, humanCaller);
+    h.workspaceStore.threadSeqs.set("main", seq);
     const taken = (await pollReviews(h, start.cursors)).structuredContent;
-    expect(taken.reviews).toEqual([]);
-    expect(taken.cursors).not.toEqual(start.cursors);
-    await h.workspace.disconnectThread(bid("main"), url, humanCaller);
+    expect(taken).toEqual({ reviews: [], cursors: { main: `${seq}@` } });
+    await h.workspace.disconnectThread(bid("main"), T3_HOOK, humanCaller);
     expect((await pollReviews(h, taken.cursors)).structuredContent.reviews).toEqual([]);
-    await h.workspace.main.submitFeedback({ message: "For the poller" }, humanCaller);
-    expect((await pollReviews(h, taken.cursors)).structuredContent.reviews).toHaveLength(1);
+  });
+
+  it("hands over a review the thread never received once that thread is gone", async () => {
+    const h = harness();
+    await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
+    const { seq } = await h.workspace.main.submitFeedback({ message: "Delivered" }, humanCaller);
+    h.workspaceStore.threadSeqs.set("main", seq);
+    const lost = await h.workspace.main.submitFeedback({ message: "Lost with the thread" }, humanCaller);
+    const held = (await pollReviews(h, { main: "0@" })).structuredContent;
+    expect(held).toEqual({ reviews: [], cursors: { main: `${lost.seq - 1}@` } });
+    await h.workspace.disconnectThread(bid("main"), T3_HOOK, humanCaller);
+    const { reviews } = (await pollReviews(h, held.cursors)).structuredContent;
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toContain("Lost with the thread");
   });
 
   it("says when mark details come from the board as it is now", async () => {
