@@ -2206,7 +2206,7 @@ button {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   opacity: 1;
-  transition: opacity var(--dur-panel) var(--ease-out);
+  transition: opacity 200ms var(--ease-out);
 
   @starting-style {
     opacity: 0;
@@ -2228,7 +2228,7 @@ button {
   opacity: 1;
   transform: none;
   transform-origin: center;
-  transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 
   @starting-style {
     opacity: 0;
@@ -4209,7 +4209,6 @@ button {
   transition-duration: var(--dur-exit);
   transition-timing-function: var(--ease-exit);
 }
-.activity__item,
 .timeline__turn,
 .feed__list > li {
   animation: row-rise var(--dur-panel) var(--ease-out) backwards;
@@ -5256,7 +5255,6 @@ button.trace-step__row:hover {
   .dock-pill:hover:not(:active) {
     transform: none;
   }
-  .activity__item,
   .timeline__turn,
   .feed__list > li,
   .icon-morph__spinner {
@@ -6212,4 +6210,9 @@ button.trace-step__row:hover {
   .card-props label[data-type="range"] > span:first-child { flex: 0 0 34%; }
   .card-props input[type="range"] { flex: 1 1 0; min-width: 0; }
   .card-props input[type="number"] { order: 1; }
+}
+
+/* why: a panel opened or closed from the keyboard appears at once, like the tools and the palette. */
+:root[data-instant] :is(.activity, .ws-rail, .ws-scrim, .dive-backdrop, .dive-panel, .shortcuts__scrim, .shortcuts__panel) {
+  transition: none;
 }
