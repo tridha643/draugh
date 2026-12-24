@@ -207,7 +207,6 @@ export function CanvasStage({
                 cards={board.cards}
                 states={agentStates}
                 ranks={ranks}
-                palette={palette}
               />
             </Suspense>
           )}
