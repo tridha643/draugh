@@ -23,7 +23,7 @@ const reviewsAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardI
   const { events, cursor: next } =
     seq !== null && generation !== current ? await pageAfter(workspace, caller, boardId, "0") : page;
   // why: a connected T3 thread already gets these reviews, and the cursor still moves so none repeat later.
-  const isTaken = events.length > 0 && (await workspace.hasThread(boardId));
+  const isTaken = await workspace.hasThread(boardId);
   const reviews = (isTaken ? [] : events)
     .filter(({ data }) => data.authorKind !== "agent")
     .map(({ data }) => reviewNotice(data, boardId, data.markSource === "current"));

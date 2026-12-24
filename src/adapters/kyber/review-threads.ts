@@ -79,7 +79,7 @@ export const makeReviewThreads = (
       ).pipe(Effect.asVoid),
     isConnected: (id) =>
       runDatabaseCall(() => sql`select from draugh_review_threads where board=${keyOf(id)}`).pipe(
-        Effect.map(({ count }) => count > 0),
+        Effect.map(({ count }) => Boolean(count)),
       ),
     disconnect: (id, url) =>
       runDatabaseCall(() => sql`delete from draugh_review_threads where board=${keyOf(id)} and url=${url}`).pipe(
