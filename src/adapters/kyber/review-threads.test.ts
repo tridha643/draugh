@@ -151,6 +151,15 @@ describe("adapters/kyber/review-threads", () => {
     expect(await rows()).toEqual([]);
   });
 
+  it("disconnects a missing hook whose count is already past the limit", async () => {
+    await run(threads.connect(main, HOOK, agent));
+    await sql`update draugh_review_threads set missing=9 where board=${key}`;
+    await send(6);
+    status = 404;
+    await deliver();
+    expect(await rows()).toEqual([]);
+  });
+
   it.each([202, 404, 500])("ignores a late %s for a thread that has reconnected since", async (code) => {
     await run(threads.connect(main, HOOK, agent));
     await sql`update draugh_review_threads set missing=5 where board=${key}`;
