@@ -711,8 +711,9 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
   it("fails on a bad cursor or a refusal instead of forgetting the board", async () => {
     const h = harness();
     expect(await pollReviews(h, { main: "x@" })).toMatchObject({ isError: true });
-    const board = () => Promise.reject(new UnauthorizedError({ message: "who" }));
+    const board: typeof h.workspace.board = (id) =>
+      id === "side" ? Promise.reject(new UnauthorizedError({ message: "who" })) : h.workspace.board(id);
     const refusing = { ...h, workspace: { ...h.workspace, board } };
-    expect(await pollReviews(refusing, { main: null })).toMatchObject({ isError: true });
+    expect(await pollReviews(refusing, { side: null })).toMatchObject({ isError: true });
   });
 });
