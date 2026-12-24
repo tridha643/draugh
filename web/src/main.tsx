@@ -1,5 +1,6 @@
 import { logToServer, startBrowserLog } from "./browserLog";
 import { LoginGate } from "./components/LoginGate";
+import { trackInstantUi } from "./engine/device";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Desk } from "./Desk";
@@ -13,6 +14,7 @@ reloadOnStaleBuild(() => {
   location.reload();
 });
 trackSoftKeyboard();
+trackInstantUi();
 
 const root = document.getElementById("root");
 if (root) {
