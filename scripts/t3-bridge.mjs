@@ -158,7 +158,11 @@ export function createBridge({ thread, url, token, routes }) {
 
   async function handle(line) {
     const req = JSON.parse(line);
+    // This bridge adapts results of the older protocol only, so clients must fall back to it.
+    if (req.method === "server/discover") return JSON.stringify(rpcError(req.id, -32601, "Method not found"));
     const name = req.method === "tools/call" ? req.params?.name : undefined;
+    // T3 already brings reviews to this thread, so the Claude Code mod must not bring them a second time.
+    if (name === "poll_reviews") return reply(req.id, { reviews: [], cursors: {} });
     await prepareTarget(req, name);
     const call = localCalls.get(name);
     if (call) return runLocal(req, call);

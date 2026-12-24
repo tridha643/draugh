@@ -1,4 +1,6 @@
-export async function writeClipboard(text: string | Promise<string>): Promise<boolean> {
+import { type CopySurface, playCopySweep } from "./copySweep";
+
+async function write(text: string | Promise<string>): Promise<boolean> {
   const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (!clipboard) return false;
   try {
@@ -20,4 +22,10 @@ export async function writeClipboard(text: string | Promise<string>): Promise<bo
   } catch {
     return false;
   }
+}
+
+export async function writeClipboard(text: string | Promise<string>, surface: CopySurface): Promise<boolean> {
+  const ok = await write(text);
+  if (ok && surface) playCopySweep(surface);
+  return ok;
 }

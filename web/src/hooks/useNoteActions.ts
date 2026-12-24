@@ -1,20 +1,18 @@
 import { useCallback, useMemo } from "react";
 import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
-import { arrowNoteSpot, clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
+import { clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
 import { findNote, isLocalNoteId } from "../engine/notes";
 import { isUnsentNote } from "../engine/sentNotes";
 import { toneField } from "../engine/noteTone";
 import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
 import { notePosition, noteTargetBounds, targetLookup } from "../engine/noteTargetBounds";
 import { noteTargetAt } from "../engine/noteTargets";
-import { isLineShape } from "../engine/rigShapes";
-import type { Board, Mark } from "../types";
-import type { Bounds, Point } from "../../../src/domain/geo";
+import type { Board, InkShape, Mark } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import { queryNoteEl } from "./canvasElements";
 import { NO_NOTES } from "./emptyCollections";
-import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, noteSpotBeside, PICKED_NOTE_DX } from "./newNotes";
-import { visibleInk } from "./visibleInk";
+import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, newNoteSpot, PICKED_NOTE_DX } from "./newNotes";
 import type { SelectionController } from "./useSelectionState";
 import type { BoardStateHandle } from "./boardStateHandle";
 import { useNoteTone, type NoteToneController } from "./useNoteTone";
@@ -25,7 +23,6 @@ export interface UseNoteActionsOptions {
   readonly stateRef: React.RefObject<BoardStateHandle>;
   readonly worldRef: React.RefObject<HTMLDivElement | null>;
   readonly cameraRef: React.RefObject<Camera>;
-  readonly revealFrame: (bounds: Bounds) => void;
   readonly selectionState: SelectionController;
   readonly afterCreate: () => boolean;
   readonly showToast: (text: string) => void;
@@ -34,7 +31,7 @@ export interface UseNoteActionsOptions {
 export interface NoteActionsController
   extends Omit<NoteToneController, "noteToneRef">, AgentFeedback {
   readonly unsubmittedMarks: readonly Mark[];
-  readonly startNote: (world: Point) => void;
+  readonly startNote: (world: Point, ink: readonly InkShape[]) => void;
   readonly onNoteInput: (id: string, text: string) => void;
   readonly onNoteCommit: (id: string, raw: string, via: NoteCommitVia, touched: boolean) => void;
   readonly onNoteEditing: (key: string, editing: boolean) => void;
@@ -44,36 +41,24 @@ export interface NoteActionsController
 }
 
 export function useNoteActions(options: UseNoteActionsOptions): NoteActionsController {
-  const { board, stateRef, worldRef, cameraRef, revealFrame, selectionState, afterCreate, showToast } = options;
-  const { setEditingNote, setFocusMark, setInspectId, setSelectedNotes, selectionRef } = selectionState;
+  const { board, stateRef, worldRef, cameraRef, selectionState, afterCreate, showToast } = options;
+  const { clearAllSelections, setEditingNote, setFocusMark, setInspectId, setSelectedNotes, selectionRef } = selectionState;
 
   const { noteToneRef, ...noteToneState } = useNoteTone(stateRef, selectionRef);
 
-  const agentFeedback = useAgentFeedback(stateRef, showToast);
+  const agentFeedback = useAgentFeedback(stateRef, worldRef, showToast);
 
   const unsubmittedMarks = useMemo(() => board.marks.filter(isUnsentNote), [board.marks]);
 
   const startNote = useCallback(
-    (world: Point) => {
+    (world: Point, ink: readonly InkShape[]) => {
       const boardState = stateRef.current;
       const present = boardState.present();
-      const targetRef = noteTargetAt(
-        { ...present, ink: visibleInk(present) },
-        world,
-        NOTE_SNAP_PX / cameraRef.current.z,
-      );
-      const targetBox = targetRef ? targetLookup(present)(targetRef) : null;
-      const shape =
-        targetRef?.kind === "shape"
-          ? present.ink.find((candidate) => candidate.id === targetRef.id)
-          : undefined;
-      const obstacles = noteObstacles(present);
-      let spot = world;
-      if (shape && isLineShape(shape) && shape.kind === "arrow") {
-        spot = arrowNoteSpot(shape, obstacles);
-      } else if (targetBox) {
-        spot = noteSpotBeside(targetBox, world, obstacles);
-      }
+      const visual = { ...present, ink };
+      const targetRef = noteTargetAt(visual, world, NOTE_SNAP_PX / cameraRef.current.z);
+      const targetBox = targetRef ? targetLookup(visual)(targetRef) : null;
+      const shape = targetRef?.kind === "shape" ? ink.find((s) => s.id === targetRef.id) : undefined;
+      const spot = newNoteSpot(visual, world, shape, targetBox);
 
       const mark: Mark = {
         ...openNoteMark(present.marks, targetRef?.kind === "card" ? targetRef.id : null, {
@@ -84,11 +69,11 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         ...(targetBox && targetRef ? { targetRef } : {}),
       };
       boardState.commitBoard(withNoteMark(present, mark));
-      setSelectedNotes(NO_NOTES);
+      clearAllSelections({ includeEngaged: true });
       setFocusMark(mark.id);
       afterCreate();
     },
-    [afterCreate, cameraRef, noteToneRef, setFocusMark, setSelectedNotes, stateRef],
+    [afterCreate, cameraRef, clearAllSelections, noteToneRef, setFocusMark, stateRef],
   );
 
   const onNoteInput = useCallback(
@@ -196,9 +181,8 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       boardState.commitBoard(withNoteMark(present, mark));
       setFocusMark(mark.id);
       boardState.persistNoteNow(mark.id);
-      revealFrame({ ...spot, ...noteSizeOf(mark.note) });
     },
-    [revealFrame, setFocusMark, setInspectId, stateRef],
+    [setFocusMark, setInspectId, stateRef],
   );
 
   return {
@@ -233,7 +217,7 @@ function spawnTabFollowerNote(
     position,
     height,
     noteObstacles({ ...present, marks }),
-    noteSizeOf(sourceMark.note).w,
+    noteSizeOf(sourceMark).w,
   );
   return {
     ...openNoteMark(marks, targetFrame ? sourceMark.cardId : null, {

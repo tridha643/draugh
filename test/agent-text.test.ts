@@ -14,7 +14,7 @@ const read = (path: string): string => readFileSync(resolve(root, path), "utf8")
 
 const SKILL = "skills/draugh/SKILL.md";
 const PLUGIN_SKILL = "plugin/skills/draugh/SKILL.md";
-const TOOL_NAMES = TOOL_LIST.map((tool) => tool.name);
+const TOOL_NAMES = TOOL_LIST.filter((tool) => !tool._meta).map((tool) => tool.name);
 
 const backticked = (text: string): ReadonlyArray<string> => [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] ?? "");
 const toolMentions = (text: string): ReadonlyArray<string> =>

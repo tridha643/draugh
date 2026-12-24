@@ -20,7 +20,7 @@ const box = (id: string, y: number) => ({ id, seed: 1, kind: "rect", x1: 100, y1
 const toasts = new ToastStore();
 let root: Root;
 let host: HTMLElement;
-let server: { seq: number; cards: WireCard[]; ink: { id: string }[]; frames: { id: string; x: number }[]; edges: { bend?: unknown }[] };
+let server: { seq: number; marks?: object[]; cards: WireCard[]; ink: { id: string }[]; frames: { id: string; x: number }[]; edges: { bend?: unknown }[] };
 
 const find = (selector: string): Element => {
   const element = host.querySelector(selector);
@@ -174,6 +174,99 @@ it("keeps an agent's edits when the tree is tidied", async () => {
   await agentEdits();
   await vi.waitFor(() => expect(toasts.snapshot().at(-1)?.text).toBe("Tidied into tree"));
   await expectAgentEditsKept(40);
+});
+
+it.each(["move", "resize"])("keeps a note %s when autosave assigns its server id during the drag", async (gesture) => {
+  press("n");
+  point(".canvas", "pointerdown", 800, 400);
+  point(".canvas", "pointerup", 800, 400);
+  const text = find(".mark-note textarea") as HTMLTextAreaElement;
+  text.value = "Try again";
+  flushSync(() => text.dispatchEvent(new Event("input", { bubbles: true })));
+  const note = find(".mark-note") as HTMLElement;
+  point(gesture === "move" ? "[data-note-handle]" : '[data-note-resize="se"]', "pointerdown", 810, 410);
+  point(".canvas", "pointermove", 1070, 510);
+  vi.stubGlobal("fetch", async () => Response.json({ id: "m1", text: text.value, status: "open" }));
+  window.dispatchEvent(new Event("pagehide"));
+  await vi.waitFor(() => expect(note.dataset.markId).toBe("m1"));
+  point(".canvas", "pointerup", 1070, 510);
+  if (gesture === "move") expect(note.style.transform).toBe("translate(1060px, 500px)");
+  else expect(note.style.width).toBe("260px");
+});
+
+it("keeps the default height when only a note's width is dragged", async () => {
+  press("n");
+  point(".canvas", "pointerdown", 800, 400);
+  point(".canvas", "pointerup", 800, 400);
+  const note = find(".mark-note") as HTMLElement;
+  vi.spyOn(note, "offsetHeight", "get").mockReturnValue(900);
+  point('[data-note-resize="e"]', "pointerdown", 810, 410);
+  point(".canvas", "pointermove", 1070, 510);
+  expect(note.style.minHeight).toBe("");
+  point(".canvas", "pointerup", 1070, 510);
+  expect(note.style.minHeight).toBe("72px");
+});
+
+it("pins a note inside the displayed highlight and opens it beside the card", async () => {
+  const sectionAnchor = { selector: "body", offsetX: 20, offsetY: 20, fallbackDocX: 20, fallbackDocY: 20 };
+  const shape = { ...box("highlight", 320), x1: 120, x2: 220, cardId: "a", sectionAnchor };
+  server = { ...server, seq: 2, cards: [card("a", 100, 100)], ink: [shape] };
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => find('[data-ink-id="highlight"]'));
+  press("n");
+  point(".canvas", "pointerdown", 170, 150);
+  point(".canvas", "pointerup", 170, 150);
+  const note = find(".mark-note") as HTMLElement;
+  expect(note.dataset.targetKind).toBe("shape");
+  expect(note.style.transform).toBe("translate(332px, 150px)");
+  expect(find("[data-leader-mark]").getAttribute("d")).toMatch(/^M 220 150 /);
+
+  point("[data-note-handle]", "pointerdown", 340, 160);
+  point(".canvas", "pointermove", 390, 190);
+  point(".canvas", "pointerup", 390, 190);
+  expect(note.style.transform).toBe("translate(382px, 180px)");
+});
+
+it("uses the left margin when another card blocks the right margin", () => {
+  press("n");
+  point(".canvas", "pointerdown", 150, 150);
+  point(".canvas", "pointerup", 150, 150);
+  expect((find(".mark-note") as HTMLElement).style.transform).toBe("translate(-140px, 150px)");
+});
+
+it.each([false, true])("keeps a highlighted section and note in place after resize (include card: %s)", async (includeCard) => {
+  const sectionAnchor = { selector: "body", offsetX: 20, offsetY: 20, fallbackDocX: 20, fallbackDocY: 20 };
+  const shape = { ...box("highlight", 120), x1: 120, x2: 220, cardId: "a", sectionAnchor };
+  const mark = { id: "m1", text: "check", target: { ref: { kind: "shape", id: shape.id }, x: 120, y: 120, w: 100, h: 60 }, anchor: { x: 332, y: 130 } };
+  server = { ...server, seq: 2, ink: [shape], marks: [mark] };
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => find('[data-ink-id="highlight"]'));
+  if (includeCard) {
+    point(".canvas", "pointerdown", 80, 80);
+    point(".canvas", "pointermove", 320, 270);
+    point(".canvas", "pointerup", 320, 270);
+  } else {
+    point(".canvas", "pointerdown", 120, 150);
+    point(".canvas", "pointerup", 120, 150);
+  }
+  await vi.waitFor(() => find('[data-rig-handle="nw"]'));
+  point('[data-rig-handle="nw"]', "pointerdown", 120, 120);
+  point(".canvas", "pointermove", 140, 130);
+  point(".canvas", "pointerup", 140, 130);
+  if (includeCard) {
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(server.ink[0]).toMatchObject({
+      x1: 138, x2: 228, sectionAnchor: { offsetX: 18, fallbackDocX: 18 },
+    }));
+    expect((find(".mark-note") as HTMLElement).style.transform).toMatch(/^translate\(340px,/);
+    return;
+  }
+  expect((find(".mark-note") as HTMLElement).style.transform).toBe("translate(332px, 140px)");
+  window.dispatchEvent(new Event("pagehide"));
+  await vi.waitFor(() => expect(server.ink[0]).toMatchObject({
+    x1: 140, y1: 130, x2: 220, y2: 180,
+    sectionAnchor: { offsetX: 40, offsetY: 30, fallbackDocX: 40, fallbackDocY: 30 },
+  }));
 });
 
 it("anchors a moved shape to the card's answer unless the move was undone first", async () => {

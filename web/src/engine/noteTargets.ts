@@ -13,8 +13,12 @@ import { inkShapeBounds } from "./inkShapeBounds";
 const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): InkShape | undefined =>
   ink.findLast((sh) => hitTestShape(sh, p, tolerance));
 
-const shapeAround = (ink: readonly InkShape[], p: Point): InkShape | undefined =>
-  ink.findLast((sh) => (sh.kind === "text" || isClosedShape(sh)) && containsPoint(inkShapeBounds(sh), p));
+const shapeAround = (ink: readonly InkShape[], p: Point, card?: Card | null): InkShape | undefined =>
+  ink.findLast((sh) => {
+    if (card && sh.cardId !== card.id) return false;
+    if (sh.kind === "text") return containsPoint(inkShapeBounds(sh), p);
+    return isClosedShape(sh) && hitTestShape({ ...sh, fillStyle: "solid" }, p, 0);
+  });
 
 const encloses = (outer: Bounds, inner: Bounds): boolean =>
   containsPoint(outer, inner) && containsPoint(outer, { x: inner.x + inner.w, y: inner.y + inner.h });
@@ -51,10 +55,9 @@ export function noteTargetAt(board: TargetBoard, p: Point, tolerance: number): M
   const stroke = shapeOnStroke(board.ink, p, tolerance / 2);
   if (stroke) return { kind: "shape", id: stroke.id };
   const card = cardAt(board.cards, p);
-  if (card) return { kind: "card", id: card.id };
-  const inside = shapeAround(board.ink, p);
+  const inside = shapeAround(board.ink, p, card);
   if (inside) return { kind: "shape", id: inside.id };
-  const near = cardNear(board.cards, p, tolerance);
+  const near = card ?? cardNear(board.cards, p, tolerance);
   if (near) return { kind: "card", id: near.id };
   const edge = edgeAt(new Map(board.cards.map((c) => [c.id, c.frame])), board.edges, p, tolerance);
   if (edge) return { kind: "edge", id: edge };

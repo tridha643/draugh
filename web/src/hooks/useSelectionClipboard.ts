@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
+import { playCopySweep } from "../engine/copySweep";
 import type { Card } from "../types";
+import { inkElementsOf, queryCardEl, queryFrameEl } from "./canvasElements";
 import { isEditableTarget } from "./editableTarget";
 import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
 import type { BoardStateHandle } from "./boardStateHandle";
@@ -62,7 +64,7 @@ function pastedSnapshot({ cards, ink, selectedFrame }: SelectionCopies): Selecti
 export function useSelectionClipboard(
   options: CardInsertionOptions,
 ): (source: PastedSelection | null) => Promise<void> {
-  const { stateRef, readonlyRef, client, cameraController, selectionState, showToast } = options;
+  const { stateRef, worldRef, readonlyRef, client, cameraController, selectionState, showToast } = options;
   const { viewportWorld, revealFrame } = cameraController;
   const { selectionRef, restoreSelectionSnapshot, setEngaged } = selectionState;
 
@@ -101,10 +103,16 @@ export function useSelectionClipboard(
         ...source.ink.map((s) => s.kind === "text" ? s.text : "label" in s ? s.label : ""),
       ].filter(Boolean).join("\n") || "Draugh selection");
       event.preventDefault();
+      const world = worldRef.current;
+      playCopySweep(
+        ...source.cards.map((c) => queryCardEl(world, c.id)),
+        ...source.frames.map((f) => queryFrameEl(world, f.id)),
+        ...inkElementsOf(world, source.ink.map((s) => s.id)),
+      );
     };
     window.addEventListener("copy", onCopy);
     return () => window.removeEventListener("copy", onCopy);
-  }, [client, selectionRef, stateRef]);
+  }, [client, selectionRef, stateRef, worldRef]);
 
   return pasteSelection;
 }

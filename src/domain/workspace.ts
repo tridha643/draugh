@@ -224,6 +224,10 @@ export interface WorkspaceHandlers {
   readonly createBoard: (req: CreateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
+  readonly connectThread: (id: BoardId, url: string, caller: Caller) => Promise<void>;
+  readonly threadDeliveredSeq: (id: BoardId) => Promise<number | null>;
+  readonly disconnectThread: (id: BoardId, url: string, caller: Caller) => Promise<void>;
+  readonly deliverReviews: () => Promise<void>;
   readonly dropWebhooks: (instance: InstanceId) => Promise<void>;
   readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
   readonly readAsset: (name: string) => Promise<Uint8Array | null>;

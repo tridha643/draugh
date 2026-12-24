@@ -11,6 +11,8 @@ export const JsonRpcRequestSchema = Schema.Struct({
   params: Schema.optional(Schema.Unknown),
 });
 
+export type JsonRpcRequest = typeof JsonRpcRequestSchema.Type;
+
 export const decodeJsonRpcRequest = Schema.decodeUnknownOption(JsonRpcRequestSchema);
 
 interface JsonRpcError {

@@ -88,7 +88,7 @@ describe("openLink bridge messages", () => {
     expect(yes.confirms[0]).toContain("\n\nhttps://example.com/");
     expect(yes.opened).toEqual([["https://example.com/", "_blank", "noopener,noreferrer"]]);
     const no = stubWindow(false);
-    runBridgeMessage({ kind: "open", href: "https://example.com/" }, () => undefined);
+    runBridgeMessage({ kind: "open", href: "https://example.com/" }, null, () => undefined);
     expect(no.confirms).toHaveLength(1);
     expect(no.opened).toEqual([]);
   });
@@ -96,9 +96,30 @@ describe("openLink bridge messages", () => {
   it("still routes height reports without a confirm", () => {
     const quiet = stubWindow(true);
     const heights: number[] = [];
-    runBridgeMessage({ kind: "height", height: 320 }, (h) => heights.push(h));
+    runBridgeMessage({ kind: "height", height: 320 }, null, (h) => heights.push(h));
     expect(heights).toEqual([320]);
     expect(quiet.confirms).toEqual([]);
+  });
+});
+
+describe("copy from a card", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sweeps the card only once the copy worked", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.stubGlobal("SVGElement", class {});
+    vi.stubGlobal("innerWidth", 800);
+    vi.stubGlobal("innerHeight", 600);
+    const animate = vi.fn();
+    const frame = { animate, getBoundingClientRect: () => ({ left: 0, top: 0, right: 100, bottom: 100 }) } as unknown as HTMLIFrameElement;
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    runBridgeMessage({ kind: "copy", text: "a" }, frame, () => undefined);
+    await new Promise((done) => setTimeout(done));
+    expect(animate).not.toHaveBeenCalled();
+    runBridgeMessage({ kind: "copy", text: "b" }, frame, () => undefined);
+    await vi.waitFor(() => expect(animate).toHaveBeenCalledOnce());
+    expect(writeText).toHaveBeenLastCalledWith("b");
   });
 });
 

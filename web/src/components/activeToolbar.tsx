@@ -112,7 +112,7 @@ function noteToolbar(input: ActiveToolbarInput, editingMark: Mark | undefined): 
   const { camera, viewport, interacting, selection: sel, notes } = input;
   return (
     <SelectionToolbar
-      anchor={worldToScreenBox({ ...noteAt, ...noteSizeOf(noteSel.note) }, camera)}
+      anchor={worldToScreenBox({ ...noteAt, ...noteSizeOf(noteSel) }, camera)}
       viewport={viewport}
       interacting={interacting}
       cardCount={0}

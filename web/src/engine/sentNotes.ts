@@ -22,11 +22,13 @@ export function saveSentTexts(boardId: string, sent: ReadonlyMap<string, string>
 
 const isText = (v: unknown): v is string => typeof v === "string";
 
-export type NoteSendState = "draft" | "sent" | "edited";
+export type NoteSendState = "draft" | "sent" | "edited" | "answered";
 
-export function noteSendState(mark: Pick<Mark, "submittedAt" | "note">, sentText: string | undefined): NoteSendState {
+export function noteSendState(mark: Pick<Mark, "submittedAt" | "note" | "status">, sentText: string | undefined): NoteSendState {
   if (!mark.submittedAt) return "draft";
-  return sentText !== undefined && sentText.trim() !== (mark.note?.text ?? "").trim() ? "edited" : "sent";
+  if (sentText === undefined) return "sent";
+  if (sentText.trim() !== (mark.note?.text ?? "").trim()) return "edited";
+  return mark.status === "addressed" ? "answered" : "sent";
 }
 
 export type SubmitScope = { readonly kind: "all" } | { readonly kind: "marks"; readonly ids: readonly string[] } | { readonly kind: "none" };

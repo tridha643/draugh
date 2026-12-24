@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
 import { authRequest, type Identity } from "./accountApi";
 import { AgentTokens } from "./AgentTokens";
+import { CopyItem } from "./CopyItem";
 import { ConnectedAgentsSection } from "./ConnectedAgents";
 import { PendingSection } from "./PendingRequests";
 import { type PendingRequest, type AgentGrant, type GrantRequest, type IssuedGrant, type RunAction, isValidIssuedGrant } from "./agentGrants";
@@ -13,10 +14,7 @@ function HostIntegrationDetails({ provider }: { provider: string }) {
     <details>
       <summary>Host integration · request_access</summary>
       <p>For a host with its own Draugh enrollment client. Point it at</p>
-      <pre>
-        {location.origin}
-        {apiBase()}/mcp/enroll
-      </pre>
+      <CopyItem text={`${location.origin}${apiBase()}/mcp/enroll`} label="enrollment URL" />
       {provider === "cloudflare" && <p>Enable CF_ALLOW_ENROLLMENT on the Worker during enrollment.</p>}
       <p>
         Call request_access. Check the code below and choose permissions. The client calls claim_access once approved,

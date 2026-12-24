@@ -62,7 +62,14 @@ export interface MarkCropResult {
   readonly currentCardRev: number | null;
 }
 
+interface ReviewsResult {
+  readonly reviews: ReadonlyArray<string>;
+  readonly cursors: Readonly<Record<string, string>>;
+}
+
 type StructuredResult =
+  | ReviewsResult
+  | { readonly boardId: BoardId; readonly connected: boolean }
   | ReturnType<typeof callerIdentity>
   | DesignGuideDoc
   | CardWriteView

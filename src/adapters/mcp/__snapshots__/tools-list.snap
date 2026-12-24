@@ -719,6 +719,88 @@
     }
   },
   {
+    "name": "poll_reviews",
+    "title": "Poll reviews",
+    "description": "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A deleted board has no next cursor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cursors": {
+          "type": "object",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Board ID to the cursor from the last call, or null."
+        }
+      },
+      "required": [
+        "cursors"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Poll reviews",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "connect_thread",
+    "title": "Connect T3 Code thread",
+    "description": "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards. A board sends to one thread, so connecting takes over from the last one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "webhookUrl": {
+          "type": "string",
+          "pattern": "^https:\\/\\/relay\\.t3\\.codes\\/v1\\/hooks(\\/[\\w%-]+){3}$",
+          "description": "The webhookUrl from schedule_task, on relay.t3.codes. Keep it private."
+        },
+        "disconnect": {
+          "type": "boolean",
+          "description": "True stops sending reviews there."
+        }
+      },
+      "required": [
+        "webhookUrl"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Connect T3 Code thread",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "get_mark_crop",
     "title": "Get mark crop",
     "description": "Inspect marks as PNGs with the current target and strokes. Pass ids to fetch a whole review in one call before editing any card: each note is followed by its crop, and a note says when its card changed since the mark was drawn. Pass id for one mark. The metadata may be null for marks beyond the scan limit. Use the submitted review for the original text.",

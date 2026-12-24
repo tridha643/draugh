@@ -10,7 +10,7 @@ import { eventLookups, optionalDetail, plainDigest, reviewMarksOf } from "./even
 
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
-const DEFAULT_POLL_EVENTS = 50;
+const MAX_POLL_EVENTS = 50;
 const NEXT_POLL_MS = 5_000;
 const DEFAULT_TTL_MS = 3_600_000;
 const MIN_TTL_MS = 60_000;
@@ -108,13 +108,17 @@ const pollWindow = async (
   };
 };
 
-const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Caller): Promise<EventsResult> => {
+export const pollBoardEvents = async (
+  params: unknown,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+): Promise<EventsResult> => {
   const req = decodeParams(PollParams, "events/poll", params);
   const name = requireEvent(req.name);
   const boardId = req.arguments?.boardId ?? DEFAULT_BOARD_ID;
   const handlers = await workspace.board(boardId);
   const window = await pollWindow(handlers, req, name, caller);
-  const limit = req.maxEvents ?? DEFAULT_POLL_EVENTS;
+  const limit = Math.min(req.maxEvents ?? MAX_POLL_EVENTS, MAX_POLL_EVENTS);
   const batch = window.matched.slice(0, limit);
   const hasMore = window.matched.length > limit;
   const found = await eventLookups(handlers, batch, caller);
@@ -204,7 +208,7 @@ export const EVENTS_METHODS: ReadonlyMap<
   string,
   (params: unknown, workspace: WorkspaceHandlers, caller: Caller) => Promise<EventsOutcome>
 > = new Map([
-  ["events/poll", settle(poll)],
+  ["events/poll", settle(pollBoardEvents)],
   ["events/subscribe", settle(subscribe)],
   ["events/unsubscribe", settle(unsubscribe)],
 ]);

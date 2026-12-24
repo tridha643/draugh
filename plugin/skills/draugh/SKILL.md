@@ -12,6 +12,7 @@ Publish cards on Draugh and reply to human marks in place.
 The monitor runs `draugh watch --marks` with the session’s DRAUGH_URL, DRAUGH_TOKEN and optional
 DRAUGH_BOARD. Set them to match the MCP connection. If notifications are unavailable, inspect
 `list_marks` on request. Check the Board ID because Mark IDs repeat across Boards.
+In T3 Code, call `connect_thread` once per Board. Reviews wake the last to connect.
 
 ## Steps
 

@@ -18,6 +18,7 @@ import {
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
+import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { TEXT_FONT_FAMILIES } from "../../domain/text-fonts.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { UnauthorizedError } from "../../ports/errors.ts";
@@ -30,12 +31,13 @@ const harness = (
   capture: Parameters<typeof makeFakeCapture>[0] = "ready",
   bus: Layer.Layer<EventBus> = makeFakeEventBus().layer,
 ) => {
+  const workspaceStore = makeFakeWorkspaceStore();
   const layer = Layer.mergeAll(
     makeFakeBoardStore(seed).layer,
     makeFakeCapture(capture).layer,
     bus,
     makeFakeAuthStore().layer,
-    makeFakeWorkspaceStore().layer,
+    workspaceStore.layer,
   );
   const { workspace } = runWorkspace(layer);
   const call = (name: string, args: unknown, caller: Caller = agentCaller) => {
@@ -43,7 +45,7 @@ const harness = (
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool.call(args, workspace, caller);
   };
-  return Object.assign(call, { workspace });
+  return Object.assign(call, { workspace, threads: workspaceStore.threads });
 };
 
 const writer: Caller = {
@@ -80,7 +82,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 40 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -92,6 +94,8 @@ describe("adapters/mcp/tools TOOLS", () => {
       "revert_card",
       "list_marks",
       "wait_for_feedback",
+      "poll_reviews",
+      "connect_thread",
       "get_mark_crop",
       "get_canvas_shot",
       "ack_mark",
@@ -1295,5 +1299,61 @@ describe("adapters/mcp/tools HTTP parity", () => {
     expect((await call("delete_webhook", { id }, hooker)).structured).toEqual({ deleted: true });
     await expect(call("delete_webhook", { id }, hooker)).rejects.toThrow(missing);
     await expect(call("delete_webhook", { id }, writer)).rejects.toThrow("delete_webhook needs the 'webhooks' scope");
+  });
+});
+
+describe("adapters/mcp/review-tools connect_thread", () => {
+  const webhookUrl = "https://relay.t3.codes/v1/hooks/906e9ed6/scheduled-task%3Aabc-1/tok_en";
+
+  it("connects and disconnects a thread for a caller who can write, and drops it with the agent", async () => {
+    const call = harness();
+    const connect = async (disconnect?: boolean) =>
+      (await call("connect_thread", { webhookUrl, ...(disconnect === undefined ? {} : { disconnect }) }, writer))
+        .structured;
+    expect(await connect()).toEqual({ boardId: "main", connected: true });
+    expect(call.threads).toEqual([["main", webhookUrl, "codex@vps-1"]]);
+    expect(await connect(true)).toEqual({ boardId: "main", connected: false });
+    expect(call.threads).toEqual([]);
+    await connect(false);
+    await call.workspace.dropWebhooks(iid("claude@mac"));
+    expect(call.threads).toHaveLength(1);
+    await call.workspace.dropWebhooks(writer.instance);
+    expect(call.threads).toEqual([]);
+  });
+
+  it("does not connect once the agent's call has been cut off", async () => {
+    const { workspace, threads } = harness();
+    const tool = TOOLS.find(({ name }) => name === "connect_thread");
+    const cut = tool?.call({ webhookUrl }, workspace, writer, { signal: AbortSignal.abort() });
+    await expect(cut).rejects.toThrow("aborted");
+    expect(threads).toEqual([]);
+  });
+
+  it("does not let a read-only agent take over or disconnect a board's thread", async () => {
+    const call = harness();
+    const { workspace, threads } = call;
+    const reader: Caller = { ...writer, instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    await call("connect_thread", { webhookUrl }, writer);
+    await expect(call("connect_thread", { webhookUrl: `${webhookUrl}2` }, reader)).rejects.toThrow("'write' scope");
+    await expect(workspace.connectThread(DEFAULT_BOARD_ID, `${webhookUrl}2`, reader)).rejects.toThrow("write");
+    await expect(workspace.disconnectThread(DEFAULT_BOARD_ID, webhookUrl, reader)).rejects.toThrow("write");
+    expect(threads).toEqual([["main", webhookUrl, writer.instance]]);
+  });
+
+  it.each([
+    "http://relay.t3.codes/v1/hooks/a/b/c",
+    "https://relay.t3.codes.evil.example/v1/hooks/a/b/c",
+    "https://relay-t3.codes/v1/hooks/a/b/c",
+    "https://relay.t3-codes/v1/hooks/a/b/c",
+    "https://relay.t3.codes/v1/other/a/b/c",
+    "https://relay.t3.codes/v1/hooks/a/b",
+    "https://relay.t3.codes/v1/hooks/a/b/c/d",
+    "https://relay.t3.codes/v1/hooks/a/../c",
+    "https://relay.t3.codes/v1/hooks/a/b/c?next=1",
+    "see https://relay.t3.codes/v1/hooks/a/b/c",
+  ])("refuses %s", async (url) => {
+    const call = harness();
+    await expect(call("connect_thread", { webhookUrl: url })).rejects.toThrow("Invalid arguments");
+    expect(call.threads).toEqual([]);
   });
 });

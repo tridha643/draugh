@@ -48,6 +48,7 @@ it.each([false, true])("pastes mixed selections twice and leaves text inputs alo
       },
     },
     stateRef: { current: { present: () => current, refresh: vi.fn(), commitBoard: (next: Board) => { current = next; } } },
+    worldRef: { current: null },
     readonlyRef: { current: false },
     selectionState: { selectionRef: { current: selection }, restoreSelectionSnapshot, setEngaged: vi.fn() },
     cameraController: { viewportWorld: () => view },
@@ -107,6 +108,7 @@ it("copies a frame across editor remounts and centers it in the destination with
         present: () => id === "source" ? board : dest,
         refresh: vi.fn(), commitBoard: (next: Board) => { dest = next; },
       } },
+      worldRef: { current: null },
       readonlyRef: { current: readonly },
       selectionState: {
         selectionRef: { current: { ...selection, selectedFrame: "f" } },
@@ -226,6 +228,7 @@ it.each<[string, Record<string, string>, File[], boolean, string[]]>([
   let current: Board = { ...board, ink: [], frames: [] };
   const options = {
     client: { online: false, uploadAsset: async (file: File) => (log.push(`upload ${file.name}`), null) },
+    worldRef: { current: null },
     readonlyRef: { current: false },
     showToast: (text: string) => log.push(`toast ${text}`),
     stateRef: { current: { loaded: true, present: () => current, commitBoard: (next: Board) => {

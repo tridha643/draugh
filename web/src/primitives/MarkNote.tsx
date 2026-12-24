@@ -1,16 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { Icon } from "./icons";
 import { zoomShortcut } from "../engine/shortcuts";
 import { isLocalNoteId, markRef, noteKey } from "../engine/notes";
 import { noteKeyAction, type NoteCommitVia } from "../engine/noteEditing";
-import type { NoteResizeEdge } from "../engine/notePlacement";
+import { noteSizeOf, type NoteResizeEdge } from "../engine/notePlacement";
 import type { NoteSendState } from "../engine/sentNotes";
-import { type NoteSendProgress, MarkNoteSendButton, MarkNoteCopyButton } from "./MarkNoteAgentButtons";
-import { NOTE_SEND_TEXT, MarkNoteBadges } from "./MarkNoteBadges";
+import { MarkNoteHead } from "./MarkNoteHead";
 import { MarkNoteReplies } from "./MarkNoteReplies";
-import { useNoteConfirmTimers } from "./useNoteConfirmTimers";
+import { MarkNoteResizeHandles } from "./MarkNoteResizeHandles";
 
 const panPassesThrough = (e: ReactPointerEvent<HTMLElement>): boolean =>
   e.button === 1 || e.button === 2 || e.currentTarget.closest('.canvas[data-tool="hand"]') !== null;
@@ -30,9 +28,6 @@ interface MarkNoteProps {
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onResizePointerDown: (id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => void;
 }
-
-const RESIZE_EDGES: readonly NoteResizeEdge[] = ["e", "s", "se"];
-const RESIZE_LABEL: Record<NoteResizeEdge, string> = { e: "Resize width", s: "Resize height", se: "Resize note" };
 
 const nativeSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
 export function autoGrow(el: HTMLTextAreaElement): void {
@@ -78,15 +73,12 @@ export const MarkNote = memo(function MarkNote({
   const textRef = useRef<HTMLTextAreaElement>(null);
   const text = mark.note?.text ?? "";
   const tone = mark.note?.tone ?? "default";
-  const w = mark.note?.w;
+  const w = mark.replies ? noteSizeOf(mark).w : mark.note?.w;
   const h = mark.note?.h;
   const key = noteKey(mark);
   const touchedRef = useRef(false);
   const endedRef = useRef(false);
   const [blank, setBlank] = useState(() => text.trim() === "");
-  const [sending, setSending] = useState<NoteSendProgress>("idle");
-  const [copied, setCopied] = useState(false);
-  const afterConfirm = useNoteConfirmTimers();
 
   useEffect(() => {
     if (autoFocus) textRef.current?.focus({ preventScroll: true });
@@ -111,15 +103,13 @@ export const MarkNote = memo(function MarkNote({
     if (via !== "tab") el.blur();
   };
 
-  const unsendable = blank && isLocalNoteId(mark.id);
   const human = mark.authorKind !== "agent";
-  const send = human && sendState ? NOTE_SEND_TEXT[sendState] : undefined;
 
   if (!mark.note || mark.status === "resolved") return null;
   return (
     <div
       className="mark-note"
-      style={{ transform: `translate(${at.x}px, ${at.y}px)`, width: w, minHeight: h }}
+      style={{ transform: `translate(${at.x}px, ${at.y}px)`, width: w, minHeight: mark.replies ? undefined : h }}
       data-mark-id={mark.id}
       data-status={mark.status}
       data-tone={tone}
@@ -135,46 +125,15 @@ export const MarkNote = memo(function MarkNote({
       }}
     >
       <div className="mark-note__inner">
-        <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>
-          <MarkNoteBadges mark={mark} send={send} />
-          {human && onSend && (
-            <MarkNoteSendButton
-              label={mark.label}
-              sendState={sendState}
-              title={unsendable ? "Write the note first" : (send?.title ?? "Send note to agent")}
-              sending={sending}
-              disabled={unsendable || sending === "busy"}
-              onSend={() => {
-                setSending("busy");
-                void onSend(mark.id).then((ok) => {
-                  setSending(ok ? "done" : "idle");
-                  if (ok) afterConfirm(() => setSending("idle"));
-                });
-              }}
-            />
-          )}
-          <MarkNoteCopyButton
-            label={mark.label}
-            copied={copied}
-            disabled={unsendable}
-            onCopy={() => {
-              void onCopyForAgent(mark.id).then((ok) => {
-                setCopied(ok);
-                if (ok) afterConfirm(() => setCopied(false));
-              });
-            }}
-          />
-          <button
-            type="button"
-            className="mark-note__resolve mark-note__done"
-            title={mark.status === "addressed" ? "Accept & resolve mark" : "Resolve mark"}
-            aria-label={`Resolve ${mark.label}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onResolve(mark.id)}
-          >
-            <Icon name="check" size={16} />
-          </button>
-        </div>
+        <MarkNoteHead
+          mark={mark}
+          sendState={sendState}
+          unsendable={blank && isLocalNoteId(mark.id)}
+          onResolve={onResolve}
+          onCopyForAgent={onCopyForAgent}
+          onSend={onSend}
+          onPointerDown={onHeadPointerDown}
+        />
         <textarea
           ref={textRef}
           className="mark-note__text"
@@ -209,18 +168,9 @@ export const MarkNote = memo(function MarkNote({
             endEdit(e.currentTarget, action);
           }}
         />
-        {mark.replies && <MarkNoteReplies label={mark.label} replies={mark.replies} />}
+        {mark.replies && <MarkNoteReplies label={mark.label} status={mark.status} replies={mark.replies} />}
       </div>
-      {RESIZE_EDGES.map((edge) => (
-        <div
-          key={edge}
-          className="mark-note__resize"
-          data-note-resize={edge}
-          role="separator"
-          aria-label={RESIZE_LABEL[edge]}
-          onPointerDown={(e) => onResizePointerDown(mark.id, edge, e)}
-        />
-      ))}
+      <MarkNoteResizeHandles id={mark.id} isWidthOnly={mark.replies !== undefined} onPointerDown={onResizePointerDown} />
     </div>
   );
 }, markNotePropsEqual);

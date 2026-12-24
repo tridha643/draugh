@@ -191,7 +191,9 @@ describe("adapters/http/client httpBoardClient", () => {
   it("labels JSON request bodies as application/json", async () => {
     const types: Array<string | null> = [];
     const recording = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      types.push(new Headers(init?.headers).get("content-type"));
+      const headers = new Headers(init?.headers);
+      types.push(headers.get("content-type"));
+      expect(headers.has("mcp-protocol-version")).toBe(false);
       return Response.json({ id: "notes" });
     };
     const opts = options("http://draugh.invalid", { fetchImpl: recording });
@@ -246,6 +248,25 @@ describe("adapters/http/client forwardMcpLine", () => {
     const listed = JSON.parse((await forward('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')) ?? "null");
     expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toContain("upload_asset");
     expect(await forward('{"jsonrpc":"2.0","method":"notifications/initialized"}')).toBeNull();
+  });
+
+  it("adds the headers the stateless protocol requires and passes its refusals on", async () => {
+    const { url } = await serve();
+    const forward = forwardMcpLine(options(url));
+    const ask = async (method: string, version: string, params = {}) => {
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientCapabilities": {},
+      };
+      return JSON.parse(
+        (await forward(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta } }))) ?? "null",
+      );
+    };
+    const poll = await ask("events/poll", "2026-07-28", { name: "draugh.review.submitted" });
+    expect(poll.result.resultType).toBe("complete");
+    const accented = await ask("tools/call", "2026-07-28", { name: "café " });
+    expect(accented.error.message).toMatch(/^Unknown tool "café "/);
+    expect((await ask("tools/list", "2099-01-01")).error.code).toBe(-32022);
   });
 
   it("ends a cancelled wait on the server, so the next wait gets the mark", async () => {

@@ -111,7 +111,7 @@ function useOwnFrameMessages({
       } else if (msg.kind === "prompt") {
         onPromptRef.current(msg.text);
       } else {
-        runBridgeMessage(msg, () => undefined);
+        runBridgeMessage(msg, ownRef.current, () => undefined);
       }
     };
     window.addEventListener("message", onMessage);

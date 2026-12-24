@@ -1,12 +1,14 @@
 import { Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import type { WorkspaceHandlers } from "../../domain/workspace.ts";
+import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
 import { EVENTS_LIST_RESULT, EVENTS_METHODS } from "./events.ts";
-import { TOOLS } from "./tools.ts";
+import { SERVER_INSTRUCTIONS, TOOLS } from "./tools.ts";
 import { ToolError, type ContentBlock, type ToolOutput } from "./tool-output.ts";
 import type { McpCallContext, McpTool } from "./tool-definition.ts";
 import {
   type JsonRpcId,
+  type JsonRpcRequest,
   rpcError,
   wrapOkJson,
   parseLine,
@@ -15,7 +17,15 @@ import {
   INVALID_REQUEST_JSON,
   fromOutcome,
 } from "./json-rpc.ts";
-import { initializeResultJson } from "./initialize.ts";
+import { EVENTS_SETTINGS, initializeResultJson } from "./initialize.ts";
+import {
+  isStateless,
+  type McpHeaders,
+  refusalOf,
+  STATELESS_STAMP,
+  STATELESS_VERSION,
+  wrapStatelessJson,
+} from "./stateless.ts";
 import { type McpLineHandler, serveLines } from "./line-reader.ts";
 import type { ToolListEntry, ToolCallResult } from "./mcp-results.ts";
 
@@ -27,7 +37,15 @@ const TOOLS_BY_NAME = new Map<string, McpTool>(TOOLS.map((tool) => [tool.name, t
 const TOOL_NAMES_LIST = TOOLS.map((t) => t.name).join(", ");
 
 export const TOOL_LIST: ReadonlyArray<ToolListEntry> = TOOLS.map(
-  ({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }),
+  ({ name, title, description, inputSchema, annotations, appOnly }) => ({
+    name,
+    title,
+    description,
+    inputSchema,
+    annotations,
+    // why: MCP hosts keep tools with this visibility away from the model.
+    ...(appOnly ? { _meta: { ui: { visibility: ["app"] } } } : {}),
+  }),
 );
 
 const TOOL_LIST_RESULT_JSON = JSON.stringify({ tools: TOOL_LIST });
@@ -83,6 +101,7 @@ const resolveToolCall = (params: unknown) => {
 
 const handleToolCallJson = async (
   id: JsonRpcId,
+  wrap: typeof wrapOkJson,
   params: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
@@ -90,7 +109,7 @@ const handleToolCallJson = async (
 ): Promise<string> => {
   const resolved = resolveToolCall(params);
   if ("error" in resolved) return JSON.stringify(rpcError(id, -32602, resolved.error));
-  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, workspace, caller, callCtx));
+  return wrap(id, await runToolJson(resolved.tool, resolved.args, workspace, caller, callCtx));
 };
 
 const EVENTS_LIST_RESULT_JSON = JSON.stringify(EVENTS_LIST_RESULT);
@@ -102,24 +121,76 @@ const SIMPLE_METHODS_JSON = new Map<string, (params: unknown) => string>([
   ["events/list", () => EVENTS_LIST_RESULT_JSON],
 ]);
 
+const FRESH = { ttlMs: 300_000, cacheScope: "private" };
+
+const STATELESS_METHODS_JSON = new Map<string, string>([
+  [
+    "server/discover",
+    JSON.stringify({
+      supportedVersions: [STATELESS_VERSION],
+      capabilities: { tools: {}, extensions: EVENTS_SETTINGS },
+      instructions: SERVER_INSTRUCTIONS,
+      ...FRESH,
+    }),
+  ],
+  ["tools/list", JSON.stringify({ tools: TOOL_LIST, ...FRESH })],
+  ["events/list", JSON.stringify({ events: EVENT_CATALOG })],
+]);
+
+const STATELESS_METHODS = new Set([...STATELESS_METHODS_JSON.keys(), "tools/call", ...EVENTS_METHODS.keys()]);
+
+interface McpLineContext extends McpCallContext {
+  readonly headers?: McpHeaders;
+  readonly onRefused?: (status: number) => void;
+}
+
+const answerStateless = async (
+  request: JsonRpcRequest,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+  callCtx?: McpLineContext,
+): Promise<string> => {
+  const { id, method, params } = request;
+  const refusal = refusalOf(request, callCtx?.headers, STATELESS_METHODS);
+  if (refusal !== null) {
+    callCtx?.onRefused?.(refusal.status);
+    return JSON.stringify({ jsonrpc: "2.0", id, error: refusal.error });
+  }
+  const fixed = STATELESS_METHODS_JSON.get(method);
+  if (fixed !== undefined) return wrapStatelessJson(id, fixed);
+  const outcome = await EVENTS_METHODS.get(method)?.(params, workspace, caller);
+  if (outcome === undefined) return handleToolCallJson(id, wrapStatelessJson, params, workspace, caller, callCtx);
+  const stamped = "result" in outcome ? { result: { ...outcome.result, ...STATELESS_STAMP } } : outcome;
+  return JSON.stringify(fromOutcome(id, stamped));
+};
+
+const answerSession = async (
+  { id, method, params }: JsonRpcRequest,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+  callCtx?: McpCallContext,
+): Promise<string | null> => {
+  const simple = SIMPLE_METHODS_JSON.get(method);
+  if (simple !== undefined) return wrapOkJson(id, simple(params));
+  if (method === "tools/call") return handleToolCallJson(id, wrapOkJson, params, workspace, caller, callCtx);
+  const events = EVENTS_METHODS.get(method);
+  if (events !== undefined) return JSON.stringify(fromOutcome(id, await events(params, workspace, caller)));
+  return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
+};
+
 export const handleMcpLineJson = async (
   line: string,
   workspace: WorkspaceHandlers,
   caller: Caller,
-  callCtx?: McpCallContext,
+  callCtx?: McpLineContext,
 ): Promise<string | null> => {
   const parsed = parseLine(line);
   if (Option.isNone(parsed)) return PARSE_ERROR_JSON;
   const request = decodeJsonRpcRequest(parsed.value);
   if (Option.isNone(request)) return INVALID_REQUEST_JSON;
-  const { id, method, params } = request.value;
-  if (method.startsWith("notifications/")) return null;
-  const simple = SIMPLE_METHODS_JSON.get(method);
-  if (simple !== undefined) return wrapOkJson(id, simple(params));
-  if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller, callCtx);
-  const events = EVENTS_METHODS.get(method);
-  if (events !== undefined) return JSON.stringify(fromOutcome(id, await events(params, workspace, caller)));
-  return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
+  if (request.value.method.startsWith("notifications/")) return null;
+  const answer = isStateless(request.value, callCtx?.headers) ? answerStateless : answerSession;
+  return answer(request.value, workspace, caller, callCtx);
 };
 
 export const localMcpHandler =

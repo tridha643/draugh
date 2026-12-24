@@ -1,5 +1,7 @@
 import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
+import { parseLine } from "../mcp/json-rpc.ts";
+import { statelessHeaders } from "../mcp/stateless.ts";
 import { splitSseChunk } from "../../domain/sse-chunks.ts";
 import type { CreateBoardRequest } from "../../domain/workspace.ts";
 import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
@@ -120,6 +122,10 @@ export const httpBoardClient = (opts: HttpClientOptions): BoardClient => {
   };
 };
 
+const decodeRpcReply = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ jsonrpc: Schema.Literal("2.0") })),
+);
+
 const RpcId = Schema.fromJsonString(Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]) }));
 
 export const forwardMcpLine = (
@@ -128,11 +134,12 @@ export const forwardMcpLine = (
   const send = makeSend(opts);
   return async (line, signal) => {
     try {
-      const headers = { "content-type": "application/json" };
+      const headers = { "content-type": "application/json", ...statelessHeaders(line) };
       const res = await send("/mcp", { method: "POST", headers, body: line, signal: signal ?? null });
       if (res.status === 202) return null;
-      if (!res.ok) throw await failure(res);
-      return await res.text();
+      const answer = await res.text();
+      if (res.ok || Option.isSome(decodeRpcReply(answer))) return answer;
+      throw new Error(failureMessage(res.status, Option.getOrNull(parseLine(answer))));
     } catch (err) {
       return Option.match(Schema.decodeUnknownOption(RpcId)(line), {
         onNone: () => null,

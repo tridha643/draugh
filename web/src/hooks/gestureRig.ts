@@ -9,12 +9,14 @@ import {
   type LineInk,
 } from "../engine/lineBindings";
 import { editWaypoint, moveEndpoint } from "../engine/lineHandles";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
+import { shiftSectionAnchor } from "../engine/sectionAnchor";
 import { resizeSelection } from "../engine/resizeSelection";
 import { isWaypoint, type EndpointHandle, type RigHandle } from "../engine/rigHandles";
 import { rotateSelection } from "../engine/rotateSelection";
 import { lockResizedHeights } from "../engine/sizing";
 import { findSnapIndexed, SNAP_RADIUS_PX, type SnapTargetIndex } from "../engine/snap";
-import type { Board, Card, Frame } from "../types";
+import type { Board, Card, Frame, InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { withRig } from "./carriedItems";
 import { flushEdgeBindingsDom } from "./dragEdges";
@@ -175,17 +177,36 @@ export function applyRigFrame(
   ctx.rig?.setLive({ cards: nextSelectedCards, shapes: nextSelectedShapes, readout });
 }
 
+function resizedShape(before: InkShape, after: InkShape, cardShift: Point | undefined): InkShape {
+  if (!after.sectionAnchor) return after;
+  const start = inkShapeBounds(before);
+  const end = inkShapeBounds(after);
+  const dx = end.x - start.x - (cardShift?.x ?? 0);
+  const dy = end.y - start.y - (cardShift?.y ?? 0);
+  return { ...after, sectionAnchor: shiftSectionAnchor(after.sectionAnchor, dx, dy) };
+}
+
 export function commitRigGesture(
   ctx: GestureContext,
-  { cardIds, inkIds, result }: Extract<Gesture, { kind: "rig" }>,
+  { base, cardIds, inkIds, result }: Extract<Gesture, { kind: "rig" }>,
 ): void {
   if (!result) return;
   const present = ctx.state.present();
   const frames = new Map(result.cards.map((card) => [card.id, card.frame]));
-  const shapes = new Map(result.ink.map((shape) => [shape.id, shape]));
+  const shifts = new Map<string, Point>();
+  for (const { id, frame } of base.cards) {
+    const next = frames.get(id);
+    if (next && cardIds.has(id)) shifts.set(id, { x: next.x - frame.x, y: next.y - frame.y });
+  }
+  const shapes = new Map<string, InkShape>();
+  for (const [index, shape] of result.ink.entries()) {
+    if (!inkIds.has(shape.id)) continue;
+    const shift = shape.cardId ? shifts.get(shape.cardId) : undefined;
+    shapes.set(shape.id, resizedShape(base.ink[index]!, shape, shift));
+  }
   ctx.state.commitBoard({
     ...present,
     cards: present.cards.map((card) => (cardIds.has(card.id) ? { ...card, frame: frames.get(card.id) ?? card.frame } : card)),
-    ink: present.ink.map((shape) => (inkIds.has(shape.id) ? (shapes.get(shape.id) ?? shape) : shape)),
+    ink: present.ink.map((shape) => shapes.get(shape.id) ?? shape),
   });
 }

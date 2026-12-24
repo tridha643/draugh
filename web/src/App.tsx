@@ -135,13 +135,13 @@ export function App({
     stateRef,
     worldRef,
     cameraRef: cameraController.cameraRef,
-    revealFrame: cameraController.revealFrame,
     selectionState,
     afterCreate,
     showToast,
   });
   const cardInsertions = useCardInsertions({
     stateRef,
+    worldRef,
     readonlyRef,
     client,
     cameraController,

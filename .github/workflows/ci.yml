@@ -54,14 +54,15 @@ jobs:
           done
           exit "$rc"
 
+  # The 16 test shards can start alongside static checks, TLA+, the web build and mutation planning.
   test:
-    name: Backend tests (${{ matrix.shard }}/3)
+    name: Backend tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -69,7 +70,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           postgres: fast
-      - run: pnpm test --shard=${{ matrix.shard }}/3
+      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   tla:
     name: TLA+ models
@@ -106,13 +107,13 @@ jobs:
           key: tla-${{ github.run_id }}-${{ github.run_attempt }}
 
   web-test:
-    name: Web tests (${{ matrix.shard }}/2)
+    name: Web tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -120,7 +121,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           dir: web
-      - run: pnpm --dir web test --shard=${{ matrix.shard }}/2
+      - run: pnpm --dir web test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   web-build:
     name: Web build
@@ -207,6 +208,7 @@ jobs:
         shard: ${{ fromJson(needs.mutate-plan.outputs.shards) }}
     env:
       SHARD_JSON: ${{ toJson(matrix.shard) }}
+      FALLOW_TYPE_AWARE_BACKEND: tsrs
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

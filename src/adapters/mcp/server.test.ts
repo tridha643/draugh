@@ -146,6 +146,59 @@ describe("adapters/mcp/server handleMcpLineJson", () => {
   });
 });
 
+describe("adapters/mcp/server stateless protocol", () => {
+  const meta = (version = "2026-07-28") => ({
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  });
+  const ask = (method: string, params = {}) => rpc(method, { ...params, _meta: meta() });
+  const stamp = {
+    resultType: "complete",
+    _meta: { "io.modelcontextprotocol/serverInfo": { name: "desk", title: "Draugh", version: "1.0.0" } },
+  };
+
+  it("offers events without a handshake", async () => {
+    expect((await ask("server/discover"))?.result).toEqual({
+      ...stamp,
+      supportedVersions: ["2026-07-28"],
+      capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/events": {} } },
+      instructions: SERVER_INSTRUCTIONS,
+      ttlMs: 300_000,
+      cacheScope: "private",
+    });
+    expect((await ask("events/list"))?.result).toMatchObject({ ...stamp, events: { length: 6 } });
+    const polled = await ask("events/poll", { name: "draugh.review.submitted", cursor: null });
+    expect(polled?.result).toMatchObject({ ...stamp, events: [], hasMore: false });
+    expect((await ask("events/poll", { name: "nope" }))?.error?.code).toBe(-32023);
+  });
+
+  it("marks tool results as complete and tool lists as cacheable", async () => {
+    expect((await ask("tools/list"))?.result).toMatchObject({ ...stamp, ttlMs: 300_000, tools: TOOL_LIST });
+    const called = await ask("tools/call", { name: "get_identity", arguments: {} });
+    expect(called?.result).toMatchObject({ ...stamp, content: [{ type: "text" }] });
+  });
+
+  it("refuses other versions, missing capabilities and methods the protocol dropped", async () => {
+    expect((await rpc("tools/list", { _meta: meta("2099-01-01") }))?.error).toEqual({
+      code: -32022,
+      message: "Unsupported protocol version",
+      data: { supported: ["2026-07-28"], requested: "2099-01-01" },
+    });
+    const bare = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
+    expect((await rpc("tools/list", { _meta: bare }))?.error?.code).toBe(-32602);
+    for (const method of ["initialize", "ping"]) expect((await ask(method))?.error?.code).toBe(-32601);
+  });
+
+  it("stays silent for notifications", async () => {
+    expect(await send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { _meta: meta() } })).toBeNull();
+  });
+
+  it("leaves older clients' results as they were", async () => {
+    expect((await rpc("tools/list"))?.result).toEqual({ tools: TOOL_LIST });
+    expect((await rpc("server/discover"))?.error?.code).toBe(-32601);
+  });
+});
+
 describe("adapters/mcp/server runStdioMcp", () => {
   it("answers newline-delimited requests split across chunks and skips notifications", async () => {
     const input = new PassThrough();

@@ -11,6 +11,7 @@ import type { Sql } from "postgres";
 import { boardKey } from "./database.ts";
 import { eventLog } from "./events.ts";
 import { readContainedText } from "./import.ts";
+import { makeReviewThreads } from "./review-threads.ts";
 import { makeBoardStore } from "./store.ts";
 
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceRegistry));
@@ -41,6 +42,7 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
     return computed;
   };
   return {
+    threads: makeReviewThreads(sql, key, keyOf, opts.fetchImpl),
     read: () =>
       Effect.tryPromise({
         try: async () => {

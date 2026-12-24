@@ -45,7 +45,7 @@ export interface UseCanvasGesturesOptions {
   readonly setTextDraft: React.Dispatch<React.SetStateAction<TextDraft | null>>;
   readonly textDraft: TextDraft | null;
   readonly afterCreate: () => boolean;
-  readonly startNote: (world: Point) => void;
+  readonly startNote: (world: Point, ink: readonly InkShape[]) => void;
   readonly connectCards: (from: string, to: string) => void;
   readonly openCard: (id: string) => void;
 }

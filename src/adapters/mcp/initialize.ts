@@ -22,12 +22,14 @@ export interface InitializeResult {
   readonly instructions: string;
 }
 
-const EVENTS_SETTINGS = { [EVENTS_EXTENSION]: {} } satisfies ExtensionSettings;
+export const EVENTS_SETTINGS = { [EVENTS_EXTENSION]: {} } satisfies ExtensionSettings;
+
+export const SERVER_INFO = { name: "desk", title: "Draugh", version: "1.0.0" };
 
 const makeInitResult = (protocolVersion: string): InitializeResult => ({
   protocolVersion,
   capabilities: { tools: { listChanged: false }, extensions: EVENTS_SETTINGS, experimental: EVENTS_SETTINGS },
-  serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
+  serverInfo: SERVER_INFO,
   instructions: SERVER_INSTRUCTIONS,
 });
 

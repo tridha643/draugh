@@ -116,10 +116,24 @@ describe("adapters/mcp/channel answerLine", () => {
     );
   });
 
+  it("keeps Claude Code on the older protocol, the only one that carries channel messages", async () => {
+    const { base } = await draugh();
+    const _meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const probe = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "server/discover", params: { _meta } });
+    expect(JSON.parse((await answerLine(options(base), probe)) ?? "")).toEqual({
+      jsonrpc: "2.0",
+      id: 3,
+      error: { code: -32601, message: "Method not found: server/discover" },
+    });
+  });
+
   it("relays every other message to the daemon's /mcp and stays silent on notifications", async () => {
     const { base } = await draugh();
     const listed = await answerLine(options(base), '{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
-    expect(JSON.parse(listed ?? "").result.tools).toHaveLength(40);
+    expect(JSON.parse(listed ?? "").result.tools).toHaveLength(42);
     expect(await answerLine(options(base), '{"jsonrpc":"2.0","method":"notifications/initialized"}')).toBeNull();
     expect(JSON.parse((await answerLine(options(base), "{nope")) ?? "")).toMatchObject({ error: { code: -32700 } });
   });

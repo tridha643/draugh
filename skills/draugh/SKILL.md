@@ -16,6 +16,7 @@ curl -fsS "${DRAUGH_URL:-http://127.0.0.1:4242}/llms.txt"
 ```
 
 Use the session Board unless the user specifies another. Pass its boardId on every related call.
+In T3 Code, call `connect_thread` once per Board. Reviews wake the last to connect.
 
 ## Steps
 

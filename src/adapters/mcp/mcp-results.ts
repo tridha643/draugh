@@ -14,6 +14,7 @@ export interface ToolListEntry {
   readonly description: string;
   readonly inputSchema: McpTool["inputSchema"];
   readonly annotations: McpTool["annotations"];
+  readonly _meta?: { readonly ui: { readonly visibility: ReadonlyArray<"app"> } };
 }
 
 export type McpResult =

@@ -488,8 +488,10 @@ describe("adapters/mcp/events events/poll", () => {
       code: -32602,
       message: expect.stringContaining("Invalid events/poll params: "),
     });
-    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 51 }))).toBe(-32602);
-    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 50 }))?.result).toBeDefined();
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 0 }))).toBe(-32602);
+    await h.publish(Array.from({ length: 51 }, (_, index) => humanMark(index + 1)));
+    const capped = await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "0", maxEvents: 100 });
+    expect(capped?.result).toMatchObject({ cursor: "50", hasMore: true, events: { length: 50 } });
     expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxAgeMs: -1 }))).toBe(-32602);
     expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "x1" }))?.error).toEqual({
       code: -32602,
@@ -649,5 +651,97 @@ describe("adapters/mcp/events outcomeOf", () => {
     });
     expect(outcomeOf(new Error("disk"))).toEqual({ error: { code: -32603, message: "disk" } });
     expect(outcomeOf("boom")).toEqual({ error: { code: -32603, message: "boom" } });
+  });
+});
+
+describe("adapters/mcp/review-tools poll_reviews", () => {
+  const T3_HOOK = "https://relay.t3.codes/v1/hooks/a/b/c";
+  const pollReviews = async (h: Harness, cursors: Record<string, string | null>, caller?: Caller) => {
+    const res = await rpc(h, "tools/call", { name: "poll_reviews", arguments: { cursors } }, caller);
+    return res?.result as { structuredContent: { reviews: string[]; cursors: Record<string, string> } };
+  };
+
+  it("returns each review once, written out for the agent, and leaves out agents' own", async () => {
+    const h = harness();
+    const start = (await pollReviews(h, { main: null })).structuredContent;
+    expect(start).toEqual({ reviews: [], cursors: { main: expect.stringMatching(/^\d+@$/) } });
+    const { seq } = await h.workspace.main.submitFeedback({ message: "Shorter please" }, humanCaller);
+    await h.publish([humanMark(seq + 1, { type: "review.submitted", authorKind: "agent", message: "from an agent" })]);
+    const next = (await pollReviews(h, start.cursors)).structuredContent;
+    expect(next.reviews).toHaveLength(1);
+    expect(next.reviews[0]).toContain("on board main (1 mark):");
+    expect(next.reviews[0]).toContain('"Shorter please"');
+    expect(next.reviews[0]).toContain("- m1 (on card hero)");
+    expect(next.reviews[0]).not.toContain("Legacy review");
+    expect(next.cursors).toEqual({ main: `${seq + 1}@` });
+    expect((await pollReviews(h, next.cursors)).structuredContent).toEqual({ reviews: [], cursors: next.cursors });
+  });
+
+  it("leaves reviews to the board's connected thread, and does not repeat a delivered one after a disconnect", async () => {
+    const h = harness();
+    const start = (await pollReviews(h, { main: null })).structuredContent;
+    await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
+    const { seq } = await h.workspace.main.submitFeedback({ message: "For the thread" }, humanCaller);
+    h.workspaceStore.threadSeqs.set("main", seq);
+    const taken = (await pollReviews(h, start.cursors)).structuredContent;
+    expect(taken).toEqual({ reviews: [], cursors: { main: `${seq}@` } });
+    await h.workspace.disconnectThread(bid("main"), T3_HOOK, humanCaller);
+    expect((await pollReviews(h, taken.cursors)).structuredContent.reviews).toEqual([]);
+  });
+
+  it("hands over a review the thread never received once that thread is gone", async () => {
+    const h = harness();
+    await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
+    await h.workspace.main.submitFeedback({ message: "Delivered first" }, humanCaller);
+    const { seq } = await h.workspace.main.submitFeedback({ message: "Delivered next" }, humanCaller);
+    h.workspaceStore.threadSeqs.set("main", seq);
+    const lost = await h.workspace.main.submitFeedback({ message: "Lost with the thread" }, humanCaller);
+    const held = (await pollReviews(h, { main: "0@" })).structuredContent;
+    expect(held).toEqual({ reviews: [], cursors: { main: `${lost.seq - 1}@` } });
+    await h.workspace.disconnectThread(bid("main"), T3_HOOK, humanCaller);
+    const { reviews } = (await pollReviews(h, held.cursors)).structuredContent;
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toContain("Lost with the thread");
+  });
+
+  it("says when mark details come from the board as it is now", async () => {
+    const h = harness();
+    await h.publish([humanMark(1, { type: "review.submitted", markIds: [mark.id] })]);
+    expect((await pollReviews(h, { main: "0@" })).structuredContent.reviews[0]).toContain("Legacy review");
+  });
+
+  it("starts a recreated board from its first review and drops a deleted one", async () => {
+    const h = harness();
+    const review = { type: "review.submitted", markId: null, cardId: null } as const;
+    const create = () => h.workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
+    const send = (seq: number, message: string) =>
+      Effect.runPromise(
+        h.workspaceStore.boards.get(bid("side"))?.bus.publish(humanMark(seq, { ...review, message })) ?? Effect.void,
+      );
+    const first = await create();
+    await send(5, "old");
+    const before = (await pollReviews(h, { side: "0@old" })).structuredContent;
+    expect(before.reviews).toHaveLength(1);
+    expect(before.cursors).toEqual({ side: `5@${first.generation}` });
+    await h.workspace.deleteBoard(first.id, humanCaller);
+    expect((await pollReviews(h, { ...before.cursors, main: null })).structuredContent).toEqual({
+      reviews: [],
+      cursors: { main: expect.any(String) },
+    });
+    await create();
+    await send(1, "new");
+    const after = (await pollReviews(h, before.cursors)).structuredContent;
+    expect(after.reviews).toHaveLength(1);
+    expect(after.reviews[0]).toContain('"new"');
+    expect((await pollReviews(h, { side: null })).structuredContent).toEqual({ reviews: [], cursors: after.cursors });
+  });
+
+  it("fails on a bad cursor or a refusal instead of forgetting the board", async () => {
+    const h = harness();
+    expect(await pollReviews(h, { main: "x@" })).toMatchObject({ isError: true });
+    const board: typeof h.workspace.board = (id) =>
+      id === "side" ? Promise.reject(new UnauthorizedError({ message: "who" })) : h.workspace.board(id);
+    const refusing = { ...h, workspace: { ...h.workspace, board } };
+    expect(await pollReviews(refusing, { side: null })).toMatchObject({ isError: true });
   });
 });
