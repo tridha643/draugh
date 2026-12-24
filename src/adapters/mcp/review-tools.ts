@@ -22,7 +22,9 @@ const reviewsAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardI
   // why: a board that was deleted and made again counts from the start.
   const { events, cursor: next } =
     seq !== null && generation !== current ? await pageAfter(workspace, caller, boardId, "0") : page;
-  const reviews = events
+  // why: a connected T3 thread already gets these reviews, and the cursor still moves so none repeat later.
+  const isTaken = events.length > 0 && (await workspace.hasThread(boardId));
+  const reviews = (isTaken ? [] : events)
     .filter(({ data }) => data.authorKind !== "agent")
     .map(({ data }) => reviewNotice(data, boardId, data.markSource === "current"));
   return { reviews, cursors: { [boardId]: `${next}@${current}` } };
@@ -65,7 +67,7 @@ export const connectThreadTool = defineBoardTool({
   name: "connect_thread",
   title: "Connect T3 Code thread",
   description:
-    "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards.",
+    "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards. A board sends to one thread, so connecting takes over from the last one.",
   hints: OPEN_WORLD,
   scope: "read",
   input: Schema.Struct({

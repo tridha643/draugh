@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agent, human, sql } from "../../../test/board-store.ts";
 import { bid, iid, recordingFetch } from "../../../test/fakes.ts";
-import { MAX_THREADS_PER_BOARD } from "../../domain/limits.ts";
 import type { ReviewThreads } from "../../ports/workspace.ts";
 import { boardKey, connectDatabase } from "./database.ts";
 import { makeReviewThreads } from "./review-threads.ts";
@@ -218,28 +217,64 @@ describe("adapters/kyber/review-threads", () => {
     expect(seqs()).toEqual([]);
   });
 
-  it("reconnects without losing its place, and caps threads per board", async () => {
+  it("reconnects without losing its place", async () => {
     await run(threads.connect(main, HOOK, agent));
     await sql`update draugh_boards set seq=9 where board=${key}`;
-    for (let i = 1; i < MAX_THREADS_PER_BOARD; i++) await run(threads.connect(main, HOOK + i, agent));
     await run(threads.connect(main, HOOK, iid("claude@mac")));
-    expect((await rows())[0]).toMatchObject({ url: HOOK, seq: "5" });
-    expect(await run(Effect.flip(threads.connect(main, `${HOOK}-extra`, agent)))).toMatchObject({
-      _tag: "BadRequestError",
-      message: "board main already sends reviews to 8 threads",
-    });
+    expect(await rows()).toMatchObject([{ url: HOOK, seq: "5" }]);
   });
 
-  it("disconnects one thread, or every thread of a revoked agent in this workspace", async () => {
-    const other = iid("claude@mac");
+  it("sends to the last thread that connected, with any review the one before never got", async () => {
     await run(threads.connect(main, HOOK, agent));
+    await send(6);
+    await deliver();
+    await send(7);
+    status = "offline";
+    await deliver();
+    status = 202;
+    await sql`update draugh_boards set seq=7 where board=${key}`;
     await run(threads.connect(main, `${HOOK}2`, agent));
-    await run(threads.connect(main, `${HOOK}3`, other));
+    await deliver();
+    await deliver();
+    expect(posts.deliveries.map(({ url }) => url)).toEqual([HOOK, HOOK, `${HOOK}2`]);
+    expect(seqs()).toEqual([6, 7, 7]);
+    expect(await rows()).toMatchObject([{ url: `${HOOK}2`, seq: "7" }]);
+  });
+
+  it("leaves other boards connected, and knows which boards have a thread", async () => {
+    const other = `${key}-other`;
+    await sql`insert into draugh_boards(board,seq,normalized) values(${other},1,true)`;
+    try {
+      const both = makeReviewThreads(sql, key, (id) => (id === main ? key : other), posts.fetchImpl);
+      const side = bid("side");
+      await run(both.connect(side, HOOK, agent));
+      expect(await run(both.isConnected(main))).toBe(false);
+      await run(both.connect(main, `${HOOK}2`, agent));
+      expect(await run(both.isConnected(main))).toBe(true);
+      expect(await run(both.isConnected(side))).toBe(true);
+      await run(both.disconnect(main, `${HOOK}2`));
+      expect(await run(both.isConnected(main))).toBe(false);
+    } finally {
+      await sql`delete from draugh_boards where board=${other}`;
+    }
+  });
+
+  it("keeps one thread when two connect at once", async () => {
+    await Promise.all([1, 2, 3, 4].map((n) => run(threads.connect(main, HOOK + n, agent))));
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it("disconnects one thread, or a revoked agent's threads in this workspace", async () => {
+    await run(threads.connect(main, HOOK, agent));
+    await run(threads.disconnect(main, `${HOOK}2`));
+    expect(await rows()).toHaveLength(1);
     await run(threads.disconnect(main, HOOK));
-    expect((await rows()).map((row) => row.url)).toEqual([`${HOOK}2`, `${HOOK}3`]);
+    expect(await rows()).toEqual([]);
+    await run(threads.connect(main, HOOK, agent));
     await run(makeReviewThreads(sql, "another", () => key, posts.fetchImpl).dropAll(agent));
-    expect(await rows()).toHaveLength(2);
+    await run(threads.dropAll(iid("claude@mac")));
+    expect(await rows()).toHaveLength(1);
     await run(threads.dropAll(agent));
-    expect((await rows()).map((row) => row.url)).toEqual([`${HOOK}3`]);
+    expect(await rows()).toEqual([]);
   });
 });

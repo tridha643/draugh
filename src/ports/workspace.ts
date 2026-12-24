@@ -2,7 +2,7 @@ import { Context, type Effect, type Scope } from "effect";
 import type { Palette } from "../domain/board.ts";
 import type { InstanceId } from "../domain/board-ids.ts";
 import type { BoardId, WorkspaceRegistry } from "../domain/workspace.ts";
-import type { BadRequestError, InternalError } from "./errors.ts";
+import type { InternalError } from "./errors.ts";
 import type { EventBusShape } from "./events.ts";
 import type { BoardStoreShape } from "./board-store.ts";
 
@@ -17,11 +17,8 @@ export interface BoardVersion {
 }
 
 export interface ReviewThreads {
-  readonly connect: (
-    id: BoardId,
-    url: string,
-    instance: InstanceId,
-  ) => Effect.Effect<void, BadRequestError | InternalError>;
+  readonly connect: (id: BoardId, url: string, instance: InstanceId) => Effect.Effect<void, InternalError>;
+  readonly isConnected: (id: BoardId) => Effect.Effect<boolean, InternalError>;
   readonly disconnect: (id: BoardId, url: string) => Effect.Effect<void, InternalError>;
   readonly dropAll: (instance: InstanceId) => Effect.Effect<void, InternalError>;
   readonly deliver: () => Effect.Effect<void, InternalError>;

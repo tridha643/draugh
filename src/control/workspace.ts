@@ -195,6 +195,7 @@ export const makeWorkspaceHandlers = (
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
       connectThread: (id, url, caller) =>
         runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.connect(id, url, caller.instance))),
+      hasThread: (id) => runPromise(storage.threads.isConnected(id)),
       disconnectThread: (id, url, caller) =>
         runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.disconnect(id, url))),
       deliverReviews: () => runPromise(storage.threads.deliver()),

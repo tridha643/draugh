@@ -2,9 +2,7 @@ import type { Sql } from "postgres";
 import { Effect, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 import { reviewNotice } from "../../domain/channel-notice.ts";
-import { MAX_THREADS_PER_BOARD } from "../../domain/limits.ts";
 import type { BoardId } from "../../domain/workspace.ts";
-import { BadRequestError } from "../../ports/errors.ts";
 import type { ReviewThreads } from "../../ports/workspace.ts";
 import { runDatabaseCall } from "./database.ts";
 
@@ -67,23 +65,21 @@ export const makeReviewThreads = (
 
   return {
     connect: (id, url, instance) =>
-      runDatabaseCall(
-        () => sql`insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)
-          select ${workspace},b.board,${id},${url},${instance},b.seq from draugh_boards b
-          where b.board=${keyOf(id)} and (select count(*) from draugh_review_threads t
-            where t.board=b.board and t.url<>${url}) < ${MAX_THREADS_PER_BOARD}
-          on conflict(board,url) do update set instance=excluded.instance`,
-      ).pipe(
-        Effect.flatMap(({ count }) =>
-          count === 1
-            ? Effect.void
-            : Effect.fail(
-                new BadRequestError({
-                  message: `board ${id} already sends reviews to ${MAX_THREADS_PER_BOARD} threads`,
-                  issues: [],
-                }),
-              ),
-        ),
+      runDatabaseCall(() =>
+        sql.begin(async (tx) => {
+          const board = keyOf(id);
+          await tx`select from draugh_boards where board=${board} for update`;
+          // why: starting where the last thread stopped keeps a review it never received.
+          await tx`with last as (delete from draugh_review_threads where board=${board} and url<>${url} returning seq)
+            insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)
+            select ${workspace},b.board,${id},${url},${instance},coalesce((select min(seq) from last),b.seq)
+            from draugh_boards b where b.board=${board}
+            on conflict(board,url) do update set instance=excluded.instance`;
+        }),
+      ).pipe(Effect.asVoid),
+    isConnected: (id) =>
+      runDatabaseCall(() => sql`select from draugh_review_threads where board=${keyOf(id)}`).pipe(
+        Effect.map(({ count }) => count > 0),
       ),
     disconnect: (id, url) =>
       runDatabaseCall(() => sql`delete from draugh_review_threads where board=${keyOf(id)} and url=${url}`).pipe(

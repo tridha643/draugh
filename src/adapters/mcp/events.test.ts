@@ -676,6 +676,21 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
     expect((await pollReviews(h, next.cursors)).structuredContent).toEqual({ reviews: [], cursors: next.cursors });
   });
 
+  it("leaves a review to the board's connected thread and does not repeat it after a disconnect", async () => {
+    const h = harness();
+    const url = "https://relay.t3.codes/v1/hooks/a/b/c";
+    const start = (await pollReviews(h, { main: null })).structuredContent;
+    await h.workspace.connectThread(bid("main"), url, humanCaller);
+    await h.workspace.main.submitFeedback({ message: "For the thread" }, humanCaller);
+    const taken = (await pollReviews(h, start.cursors)).structuredContent;
+    expect(taken.reviews).toEqual([]);
+    expect(taken.cursors).not.toEqual(start.cursors);
+    await h.workspace.disconnectThread(bid("main"), url, humanCaller);
+    expect((await pollReviews(h, taken.cursors)).structuredContent.reviews).toEqual([]);
+    await h.workspace.main.submitFeedback({ message: "For the poller" }, humanCaller);
+    expect((await pollReviews(h, taken.cursors)).structuredContent.reviews).toHaveLength(1);
+  });
+
   it("says when mark details come from the board as it is now", async () => {
     const h = harness();
     await h.publish([humanMark(1, { type: "review.submitted", markIds: [mark.id] })]);

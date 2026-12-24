@@ -162,16 +162,24 @@ describe("draft, sent, edited", () => {
   const note = { text: "tighten the hero", dx: 0, dy: 0 };
 
   it("reads a note with no submittedAt as a draft whatever was remembered", () => {
-    expect(noteSendState({ note }, undefined)).toBe("draft");
-    expect(noteSendState({ note, submittedAt: null }, "tighten the hero")).toBe("draft");
+    expect(noteSendState({ note, status: "open" }, undefined)).toBe("draft");
+    expect(noteSendState({ note, status: "addressed", submittedAt: null }, "tighten the hero")).toBe("draft");
   });
 
   it("reads a submitted note as sent until its text differs from what was sent", () => {
-    const sent = { note, submittedAt: "2026-12-09T10:00:00.000Z" };
+    const sent = { note, status: "open", submittedAt: "2026-12-09T10:00:00.000Z" } as const;
     expect(noteSendState(sent, undefined)).toBe("sent");
     expect(noteSendState(sent, "tighten the hero ")).toBe("sent");
     expect(noteSendState(sent, "tighten the header")).toBe("edited");
-    expect(noteSendState({ submittedAt: sent.submittedAt }, "had text")).toBe("edited");
+    expect(noteSendState({ status: "open", submittedAt: sent.submittedAt }, "had text")).toBe("edited");
+  });
+
+  it("reads a sent note as answered once an agent addressed it, until its text is edited", () => {
+    const addressed = { note, status: "addressed", submittedAt: "2026-12-09T10:00:00.000Z" } as const;
+    expect(noteSendState(addressed, "tighten the hero")).toBe("answered");
+    expect(noteSendState(addressed, "tighten the header")).toBe("edited");
+    expect(noteSendState(addressed, undefined)).toBe("sent");
+    expect(noteSendState({ ...addressed, status: "working" }, "tighten the hero")).toBe("sent");
   });
 
   it("remembers sent texts per board and survives malformed or blocked storage", () => {

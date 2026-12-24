@@ -15,6 +15,7 @@ export const NOTE_SEND_TEXT: Record<NoteSendState, { readonly chip: string; read
   draft: { chip: "Draft", title: "Draft · not sent to an agent yet" },
   sent: { chip: "Sent", title: "Sent to agent · click to send again" },
   edited: { chip: "Edited", title: "Edited since it was sent · click to send the new text" },
+  answered: { chip: "Sent", title: "Answered · edit the note to send it again" },
 };
 
 export function MarkNoteBadges({ mark, send }: { readonly mark: Mark; readonly send: (typeof NOTE_SEND_TEXT)[NoteSendState] | undefined }): ReactElement {

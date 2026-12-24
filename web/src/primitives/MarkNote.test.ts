@@ -186,6 +186,14 @@ describe("sticky note send state", () => {
     expect(note.send()?.disabled).toBe(true);
   });
 
+  it("disables Send once the agent has answered, until the note is edited", () => {
+    const answered = { ...SAVED, status: "addressed" as const };
+    const note = mount(answered, { sendState: "answered" });
+    expect(note.send()?.disabled).toBe(true);
+    expect(note.send()?.title).toBe("Answered · edit the note to send it again");
+    expect(mount(answered, { sendState: "edited" }).send()?.disabled).toBe(false);
+  });
+
   it("keeps Send enabled on a saved note with no text, such as a red-pen mark's margin note", () => {
     const note = mount({ ...SAVED, note: { text: "", dx: 0, dy: 0 } });
     expect(note.send()?.disabled).toBe(false);

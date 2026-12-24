@@ -992,7 +992,9 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     Effect.sync(() => void threads.splice(0, threads.length, ...threads.filter(keep)));
   const shape: WorkspaceStoreShape = {
     threads: {
-      connect: (id, url, instance) => Effect.sync(() => void threads.push([id, url, instance])),
+      connect: (id, url, instance) =>
+        keepThreads(([board]) => board !== id).pipe(Effect.map(() => void threads.push([id, url, instance]))),
+      isConnected: (id) => Effect.sync(() => threads.some(([board]) => board === id)),
       disconnect: (id, url) => keepThreads((thread) => thread[0] !== id || thread[1] !== url),
       dropAll: (instance) => keepThreads((thread) => thread[2] !== instance),
       deliver: () => Effect.void,
