@@ -1055,7 +1055,7 @@ button {
   cursor: grabbing;
 }
 .mark-note__label {
-  color: var(--mark-human);
+  color: color-mix(in srgb, var(--mark-human) 92%, var(--ink));
   font: 500 12px/1.2 var(--hand);
 }
 .mark-note[data-author-kind="agent"] .mark-note__inner {
@@ -2230,6 +2230,9 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ws-project__name {
+  color: color-mix(in srgb, var(--faint) 92%, var(--ink));
+}
 .dive-title-btn__count {
   flex: none;
   color: var(--soft);
@@ -2840,22 +2843,19 @@ button {
 
 .dock-key {
   position: absolute;
-  right: 3px;
-  bottom: 2px;
-  font: 400 8.5px/1 var(--sans);
+  right: 1px;
+  bottom: 0;
+  font: 400 10px/1 var(--sans);
   color: var(--faint);
-  opacity: 0.75;
   pointer-events: none;
   user-select: none;
-  transition: opacity 120ms ease, color 120ms ease;
+  transition: color 120ms ease;
 }
 .dock-slot:has(.icon-btn[data-active]) .dock-key {
-  opacity: 1;
   color: var(--soft);
 }
 @media (hover: hover) {
   .dock-slot:hover .dock-key {
-    opacity: 1;
     color: var(--soft);
   }
 }
@@ -3776,7 +3776,7 @@ button {
   padding: 2px 5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--mark-human) 16%, transparent);
-  color: var(--mark-human);
+  color: color-mix(in srgb, var(--mark-human) 65%, var(--ink));
   text-align: center;
 }
 .ws-board__more {
