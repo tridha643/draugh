@@ -692,7 +692,8 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
   it("hands over a review the thread never received once that thread is gone", async () => {
     const h = harness();
     await h.workspace.connectThread(bid("main"), T3_HOOK, humanCaller);
-    const { seq } = await h.workspace.main.submitFeedback({ message: "Delivered" }, humanCaller);
+    await h.workspace.main.submitFeedback({ message: "Delivered first" }, humanCaller);
+    const { seq } = await h.workspace.main.submitFeedback({ message: "Delivered next" }, humanCaller);
     h.workspaceStore.threadSeqs.set("main", seq);
     const lost = await h.workspace.main.submitFeedback({ message: "Lost with the thread" }, humanCaller);
     const held = (await pollReviews(h, { main: "0@" })).structuredContent;
