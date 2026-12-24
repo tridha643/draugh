@@ -4845,9 +4845,20 @@ button.trace-step__row:hover {
     position: absolute;
     top: 100%;
     right: 0;
+    display: grid;
+    width: 36px;
+    height: 36px;
     margin: 0;
+    padding: 0;
     background: var(--note-paper);
     transform-origin: 100% 0;
+  }
+  /* why: the row is laid out in 36px steps, so a wide note's button labels would cover the next button. */
+  .notes-layer[data-zoom-far] .mark-note .mark-note__action {
+    display: none;
+  }
+  .notes-layer[data-zoom-far] .mark-note .mark-note__send:has(.mark-note__action) {
+    background: var(--blue);
   }
   /* why: --z lags a moving camera, so scaling mid-glide would balloon the buttons. */
   .world:not([data-moving]) .notes-layer[data-zoom-far] .mark-note .mark-note__resolve {
