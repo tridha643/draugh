@@ -80,13 +80,13 @@ const isEscape = (decl) => decl.kind === "axiom" || decl.extern || Boolean(decl.
 // why: a sorry's source uses it directly, not through another project declaration.
 const sorrySources = (byName, decls) =>
   decls
-    .filter((decl) => decl.usesSorry && !usesOf(decl).some((dep) => byName.get(dep)?.usesSorry))
+    .filter((decl) => decl.usesSorry && !usesOf(decl).some((dep) => byName.get(dep).usesSorry))
     .map((decl) => decl.name);
 
 function trustOf(byName, decl) {
   const decls = reachable(byName, decl.name);
   const custom = decl.axioms.filter((axiom) => !STANDARD_AXIOMS.has(axiom));
-  const escapes = decls.filter((dep) => dep !== decl && isEscape(dep)).map((dep) => dep.name);
+  const escapes = decls.filter(isEscape).map((dep) => dep.name);
   return { unfinished: sorrySources(byName, decls), assumes: [...new Set([...custom, ...escapes])] };
 }
 
@@ -179,7 +179,7 @@ function relianceMap(decls, blocks) {
   const byId = new Map(blocks.map((block) => [block.id, block]));
   const nodes = decls.map((decl) => {
     const { id, title, kind, tone } = byId.get(`lean:${decl.name}`);
-    return { id: decl.name, text: title, shape: kind === "Theorem" ? "box" : "round", tone };
+    return { id: decl.name, text: title, isRound: kind !== "Theorem", tone };
   });
   const edges = decls.flatMap((decl) =>
     [...usesOf(decl), decl.implementedBy].filter(Boolean).map((used) => [decl.name, used]),
@@ -193,7 +193,7 @@ function relianceMap(decls, blocks) {
   const shown = colors.filter(([tone]) => tones.has(tone)).map(([, meaning]) => meaning);
   const legend = shown.length ? ` ${capitalized(shown.join(", "))}.` : "";
   const note = `An arrow means “relies on”. Square boxes are theorems.${legend}`;
-  return `<h3>What relies on what</h3>${flowDiagram("lean:map", nodes, edges, { direction: "TD", note })}`;
+  return `<h3>What relies on what</h3>${flowDiagram("lean:map", nodes, edges, { note })}`;
 }
 
 function headline(blocks) {

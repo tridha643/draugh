@@ -63,16 +63,16 @@ export function stateDiagram(target, { by, groups, moves, actions: shown }, acti
 /**
  * Draws boxes joined by arrows, coloring those with a tone.
  * @param {string} target
- * @param {{ id: string, text: string, shape?: "round" | "box", tone?: string }[]} nodes
+ * @param {{ id: string, text: string, isRound?: boolean, tone?: string }[]} nodes
  * @param {[from: string, to: string][]} edges
- * @param {{ direction: "LR" | "TD", note: string }} options
+ * @param {{ direction?: "LR", note: string }} options runs top-down without a `direction`
  */
-export function flowDiagram(target, nodes, edges, { direction, note }) {
+export function flowDiagram(target, nodes, edges, { direction = "", note }) {
   const ids = new Map(nodes.map(({ id }, index) => [id, `n${index}`]));
   const targets = new Map(nodes.map(({ id }, index) => [`n${index}`, `${target}:${id}`]));
   const lines = [`flowchart ${direction}`];
-  for (const { id, text, shape, tone } of nodes) {
-    const [open, close] = shape === "round" ? ['(["', '"])'] : ['["', '"]'];
+  for (const { id, text, isRound, tone } of nodes) {
+    const [open, close] = isRound ? ['(["', '"])'] : ['["', '"]'];
     lines.push(`${ids.get(id)}${open}${label(text)}${close}${tone ? `:::${tone}` : ""}`);
   }
   for (const [from, to] of edges) if (ids.has(from) && ids.has(to)) lines.push(`${ids.get(from)} --> ${ids.get(to)}`);

@@ -19,7 +19,7 @@ afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive
 
 test("shows the proven eviction rule, theorems before definitions", () => {
   const card = extractCard(eviction, { source: FIXTURE });
-  expect(card).toContain("All 4 theorems are proven");
+  expect(card).toContain('<h2 class="">All 4 theorems are proven</h2>');
   expect(card).toContain("Lean checked the proofs. A person must still check");
   expect(blocksInCard(card).map((block) => [block.id, block.status])).toEqual([
     ["lean:freedBytes_succ", "Proven"],
@@ -72,10 +72,31 @@ test("warns on custom axioms and compiler escapes, and lists who uses them", () 
   expect(blockOf(card, "slowHash").kind).toBe("Definition");
 });
 
+test("warns on an axiom from another package, but not on Lean's own", () => {
+  const edited = trust
+    .split("\n")
+    .map((line) =>
+      line.includes('"name":"half_lt"') ? line.replace('["propext"]', '["Classical.choice","Other.clock"]') : line,
+    )
+    .join("\n");
+  const block = blockOf(extractCard(edited, { source: FIXTURE }), "half_lt");
+  expect(block).toMatchObject({ status: "Rests on assumptions", tone: "warn" });
+  expect(rowOf(block, "Assumes")).toEqual(["Other.clock"]);
+});
+
 test("never shows proven when the kernel recheck is missing", () => {
   const card = extractCard(eviction.replace(/\{"kernelChecked":\d+\}/, ""), { source: FIXTURE });
   expect(card).not.toContain("Proven");
+  expect(card).toContain('<h2 class="warn">0 of 4 theorems are proven</h2>');
+  expect(blockOf(card, "evictCount_fits")).toMatchObject({ status: "Not rechecked", tone: "warn" });
   expect(card).toContain("Lean's kernel did not recheck");
+});
+
+test("says when a project proves nothing, and leaves out the colors it doesn't use", () => {
+  const definitions = eviction.split("\n").filter((line) => !line.includes('"kind":"theorem"'));
+  const card = extractCard(definitions.join("\n"), { source: FIXTURE });
+  expect(card).toContain('<h2 class="warn">No theorems to review</h2>');
+  expect(card).toContain("Square boxes are theorems.</p>");
 });
 
 test("keeps Lean text as text", () => {

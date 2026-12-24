@@ -150,7 +150,7 @@ function effectsMap(target, blocks) {
   const reads = rules.flatMap((block) => valuesOf(block, "Reads").map((name) => [`state:${name}`, idOf(block)]));
   const state = [...new Set([...writes.map(([, id]) => id), ...reads.map(([id]) => id)])];
   const nodes = [
-    ...actions.map((block) => ({ id: idOf(block), text: block.title, shape: "round" })),
+    ...actions.map((block) => ({ id: idOf(block), text: block.title, isRound: true })),
     ...state.map((id) => ({ id, text: id.slice("state:".length) })),
     ...rules.map((block) => ({ id: idOf(block), text: block.title, tone: block.tone })),
   ];
