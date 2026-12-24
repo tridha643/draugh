@@ -132,7 +132,7 @@ export function BoardHud({
         </Suspense>
       )}
 
-      {!readonlyBoard && <SendReviewButton notes={notes} />}
+      <SendReviewButton notes={notes} readonly={readonlyBoard} status={status} />
 
       <BoardDrawers state={state} chrome={chrome} drawer={drawer} onFocusCard={onFocusCard} />
 

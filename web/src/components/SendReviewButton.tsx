@@ -1,8 +1,17 @@
 import type { ReactElement } from "react";
 import type { NoteActionsController } from "../hooks/useNoteActions";
 import { MorphIcon } from "../primitives/icons";
+import type { ConnectionStatus } from "../types";
 
-export function SendReviewButton({ notes }: { readonly notes: NoteActionsController }): ReactElement {
+interface SendReviewButtonProps {
+  readonly notes: NoteActionsController;
+  readonly readonly: boolean;
+  readonly status: ConnectionStatus;
+}
+
+export function SendReviewButton({ notes, readonly, status }: SendReviewButtonProps): ReactElement | null {
+  // why: a denied visitor can't send, so a working-looking button would only lead to an error.
+  if (readonly || status === "denied") return null;
   const unsubmittedCount = notes.unsubmittedMarks.length;
   return (
     <>

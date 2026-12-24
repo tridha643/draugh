@@ -7,6 +7,7 @@ import { clearNoteSpot, noteOffsetAt } from "../engine/notePlacement";
 import { findNote } from "../engine/notes";
 import { openNoteMark, withNoteMark, noteObstacles, PICKED_NOTE_DX } from "./newNotes";
 import type { BoardStateHandle } from "./boardStateHandle";
+import { NO_ACCESS_TEXT } from "../engine/chrome";
 
 export interface AgentFeedback {
   readonly sendingReview: boolean;
@@ -15,6 +16,11 @@ export interface AgentFeedback {
   readonly onSubmitReview: () => Promise<void>;
   readonly onSendMark: (id: string) => Promise<boolean>;
   readonly onCopyForAgent: (id: string) => Promise<boolean>;
+}
+
+// why: a denied visitor reached the server but lacks access, so "Offline" points them the wrong way.
+function notSentText(boardState: BoardStateHandle, offline: string): string {
+  return boardState.status === "denied" ? NO_ACCESS_TEXT : offline;
 }
 
 export function useAgentFeedback(
@@ -57,7 +63,7 @@ export function useAgentFeedback(
     async (id: string, message?: string): Promise<boolean> => {
       const boardState = stateRef.current;
       if (!boardState.client.online) {
-        showToast("Offline — note stays local until reconnected");
+        showToast(notSentText(boardState, "Offline — note stays local until reconnected"));
         return false;
       }
       const result = await boardState.submitFeedback({ markIds: [id], message });
@@ -98,7 +104,7 @@ export function useAgentFeedback(
   const onSubmitReview = useCallback(async () => {
     const boardState = stateRef.current;
     if (!boardState.client.online) {
-      showToast("Offline — notes stay local until reconnected");
+      showToast(notSentText(boardState, "Offline — notes stay local until reconnected"));
       return;
     }
     setSendingReview(true);

@@ -62,7 +62,7 @@ describe("connectionNotice", () => {
   });
 
   it("tells a refused reader about access, not the network", () => {
-    expect(connectionNotice("denied", 0)?.text).toContain("No access");
+    expect(connectionNotice("denied", 0)?.text).toBe("No access · sign in with an allowed account");
   });
 
   it("says plainly when the board never loaded", () => {

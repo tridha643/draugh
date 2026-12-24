@@ -1,12 +1,13 @@
 import type { ReactElement } from "react";
 import type { ConnectionStatus } from "../types";
+import { NO_ACCESS_TEXT } from "../engine/chrome";
 
 const STATUS_LABELS: Record<ConnectionStatus, string> = {
   live: "Live — synced with Draugh",
   connecting: "Connecting to Draugh…",
   reconnecting: "Reconnecting to Draugh…",
   offline: "Offline — local sample board",
-  denied: "No access — sign in with an account this server allows",
+  denied: NO_ACCESS_TEXT,
 };
 const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", reconnecting: "Retrying", offline: "Offline", denied: "No access" };
 
