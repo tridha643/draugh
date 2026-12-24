@@ -71,7 +71,7 @@ export function notePosition(mark: Pick<Mark, "cardId" | "targetRef" | "note">, 
 export function openNoteBoxes(marks: readonly Mark[], targets: TargetLookup): { readonly key: string; readonly box: Bounds }[] {
   return marks.flatMap((m) => {
     const at = m.status === "resolved" ? null : notePosition(m, targets);
-    return at ? [{ key: noteKey(m), box: { ...at, ...noteSizeOf(m.note) } }] : [];
+    return at ? [{ key: noteKey(m), box: { ...at, ...noteSizeOf(m) } }] : [];
   });
 }
 

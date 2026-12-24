@@ -3,6 +3,7 @@ import { memo, useId, useMemo, type ReactElement } from "react";
 import { isSafari, isTouchScreen } from "../engine/device";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/noteLeader";
+import { noteSizeOf } from "../engine/notePlacement";
 import { noteTargetBounds, type TargetLookup } from "../engine/noteTargetBounds";
 import type { Bounds } from "../../../src/domain/geo";
 import type { AgentPrimitive, CanvasFrame, Frame, InkShape, Mark } from "../types";
@@ -101,7 +102,7 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
       {marks.map((m) => {
         const box = m.note && m.status !== "resolved" ? noteTargetBounds(m, targets) : null;
         if (!box || !m.note) return null;
-        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} data-author-kind={m.authorKind} className="note-leader" d={leaderPath(box, m.note)} />;
+        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} data-author-kind={m.authorKind} className="note-leader" d={leaderPath(box, { ...m.note, ...noteSizeOf(m) })} />;
       })}
       {[...byCard.entries()].map(([cardId, shapes]) => (
         <g key={`card-ink-${cardId}`} data-card-ink-group={cardId}>

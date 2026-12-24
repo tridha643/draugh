@@ -13,7 +13,7 @@ export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
 
 export function leaderPath(box: Bounds, note: Pick<MarkNoteData, "dx" | "dy" | "w" | "h">): string {
   const { from, to } = noteLeader(box, note);
-  const { w, h } = noteSizeOf(note);
+  const { w, h } = noteSizeOf({ note });
   if (to.x >= box.x + box.w) return sidewaysLeader(from, { x: to.x, y: to.y + LEADER_DROP });
   if (to.x + w <= box.x) {
     const start = { x: box.x, y: clampBetween(to.y + LEADER_DROP, box.y, box.y + box.h) };

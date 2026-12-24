@@ -363,8 +363,14 @@ describe("sticky-note resize", () => {
   });
 
   it("reports a note's footprint and its wire / local size fields", () => {
-    expect(noteSizeOf(undefined)).toEqual(start);
-    expect(noteSizeOf({ w: 340, h: 180 })).toEqual({ w: 340, h: 180 });
+    expect(noteSizeOf({})).toEqual(start);
+    expect(noteSizeOf({ note: { w: 300, h: 180 } })).toEqual({ w: 300, h: 180 });
+  });
+
+  it("makes a note with replies wider and drops its saved height", () => {
+    const replies = [{ instance: "claude@mac", body: "Done" }];
+    expect(noteSizeOf({ replies })).toEqual({ w: 340, h: NOTE_H });
+    expect(noteSizeOf({ note: { w: 484, h: 900 }, replies })).toEqual({ w: 484, h: NOTE_H });
     expect(noteSizeField(null)).toEqual({});
     expect(noteSizeField({ w: 340, h: 180 })).toEqual({ w: 340, h: 180 });
     expect(noteSizeWire({})).toBeNull();

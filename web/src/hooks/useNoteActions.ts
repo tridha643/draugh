@@ -217,7 +217,7 @@ function spawnTabFollowerNote(
     position,
     height,
     noteObstacles({ ...present, marks }),
-    noteSizeOf(sourceMark.note).w,
+    noteSizeOf(sourceMark).w,
   );
   return {
     ...openNoteMark(marks, targetFrame ? sourceMark.cardId : null, {

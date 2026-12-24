@@ -11,7 +11,7 @@ export function boardBounds(board: Board): Bounds | null {
   const targets = targetLookup(board);
   const notes = board.marks.flatMap((mark) => {
     const position = mark.status === "resolved" ? null : notePosition(mark, targets);
-    return position ? [{ ...position, ...noteSizeOf(mark.note) }] : [];
+    return position ? [{ ...position, ...noteSizeOf(mark) }] : [];
   });
   const primitives = board.primitives ?? NO_PRIMITIVES;
   const agentBounds: Bounds[] = [
