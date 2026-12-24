@@ -92,6 +92,9 @@ const relay = async (
 export const answerLine = async (opts: ChannelOptions, line: string, signal?: AbortSignal): Promise<string | null> => {
   const request = requestOf(line);
   if (request?.method === "initialize") return JSON.stringify(rpcResult(request.id, channelInitResult(request.params)));
+  // why: Claude Code takes no channel messages from a server that answers on the stateless protocol.
+  if (request?.method === "server/discover")
+    return JSON.stringify(rpcError(request.id, -32601, "Method not found: server/discover"));
   return withMcpBoard((body) => relay(opts, body, request?.id, signal), opts.boardId)(line);
 };
 

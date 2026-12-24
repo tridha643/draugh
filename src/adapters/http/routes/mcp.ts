@@ -42,14 +42,19 @@ export const answerMcpRequest = async (
   if (ctx.caller.apiOnly) throw new ForbiddenError({ message: "This token is for the HTTP API only" });
   if (ctx.opts.exeDev && ctx.caller.kind === "human")
     throw new ForbiddenError({ message: "An exe.dev sign-in acts as you. Connect agents with a Draugh token." });
+  let status = 200;
   const handle = (line: string) =>
     handleMcpLineJson(line, ctx.opts.workspace, ctx.caller, {
       acquireHold: ctx.gate.acquire,
       signal: abandoned.signal,
+      headers: ctx.req.headers,
+      onRefused: (refused) => {
+        status = refused;
+      },
     });
   const run = withMcpBoard(handle, ctx.boardId);
   const response = await run(await readBodyText(ctx.req));
-  if (response !== null) return sendJsonRaw(ctx.res, 200, response);
+  if (response !== null) return sendJsonRaw(ctx.res, status, response);
   ctx.res.writeHead(202, DEFAULT_SECURITY_HEADERS);
   ctx.res.end();
 };

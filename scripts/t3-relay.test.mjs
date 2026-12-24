@@ -319,6 +319,12 @@ test("poll scopes authenticated reads and rejects inconsistent event IDs", async
   );
 });
 
+test("keeps clients on the older protocol, whose results it adapts", async (t) => {
+  const { rpc } = fixture(t);
+  const refused = await rpc("server/discover");
+  assert.deepEqual(refused.error, { code: -32601, message: "Method not found" });
+});
+
 test("tools/list advertises the current board schema and the three thread tools", async (t) => {
   const { rpc } = fixture(t);
   fetch.mockResolvedValueOnce(Response.json({ result: {} }));
