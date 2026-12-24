@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { writeClipboard } from "../engine/clipboard";
+import type { CopySurface } from "../engine/copySweep";
 import type { ConnectorKind } from "./ConnectorTokenForm";
+import { CopyItem } from "./CopyItem";
 import { InstinctMessage } from "./InstinctVaultCard";
 import type { IssuedGrant } from "./agentGrants";
 
@@ -37,23 +39,12 @@ function HandoffInstructions({ connector, named, vault, url }: { connector: Conn
   );
 }
 
-function TokenEndpointBlock({
-  url,
-  vault,
-  copy,
-}: {
-  url?: string;
-  vault: boolean;
-  copy: (value: string, label: string) => Promise<void>;
-}) {
+function TokenEndpointBlock({ url, vault }: { url?: string; vault: boolean }) {
   if (!url) return <p>Use this token on the VM. Keep your exe.dev credentials private.</p>;
   return (
     <>
-      <header>
-        <span>{vault ? "Username · API URL" : "MCP URL"}</span>
-        <button onClick={() => void copy(url, "URL")}>Copy URL</button>
-      </header>
-      <pre>{url}</pre>
+      <span>{vault ? "Username · API URL" : "MCP URL"}</span>
+      <CopyItem text={url} label="URL" />
     </>
   );
 }
@@ -75,7 +66,7 @@ function TokenVerification({
       {named && (
         <>
           <p>Verify the connection before using it.</p>
-          <pre>{check}</pre>
+          <CopyItem text={check} label="check prompt" />
           {connector === "grok" && (
             <a href={`grokbot://app/v1/prompt?text=${encodeURIComponent(check)}`}>
               Open a draft in your primary Grok Bot
@@ -104,17 +95,19 @@ function TokenSecretField({
   vault: boolean;
   showRawCopy: boolean;
   showAuthCopy: boolean;
-  copy: (value: string, label: string) => Promise<void>;
+  copy: (value: string, label: string, surface: CopySurface) => Promise<void>;
 }) {
   const [show, setShow] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   return (
     <>
       <header>
         <span>{vault ? "Password · bearer token" : "Bearer token"}</span>
         <button onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
-        {showRawCopy && <button onClick={() => void copy(token, "Token")}>Copy token</button>}
+        {showRawCopy && <button onClick={() => void copy(token, "Token", field.current)}>Copy token</button>}
       </header>
       <input
+        ref={field}
         aria-label="Agent token"
         type={show ? "text" : "password"}
         autoComplete="off"
@@ -123,7 +116,7 @@ function TokenSecretField({
         onFocus={(e) => e.target.select()}
       />
       {showAuthCopy && (
-        <button onClick={() => void copy("Bearer " + token, "Authorization value")}>Copy Authorization value</button>
+        <button onClick={() => void copy("Bearer " + token, "Authorization value", field.current)}>Copy Authorization value</button>
       )}
     </>
   );
@@ -143,15 +136,15 @@ export function TokenHandoff({
   const [message, setMessage] = useState("");
   const vault = issued.apiOnly ? url : undefined;
   const named = !issued.apiOnly && connector !== "other";
-  const copy = async (value: string, label: string) => {
-    const ok = await writeClipboard(value);
+  const copy = async (value: string, label: string, surface: CopySurface) => {
+    const ok = await writeClipboard(value, surface);
     setMessage(ok ? label + " copied." : "Clipboard unavailable. Select the value and copy it manually.");
   };
   return (
     <article>
       <strong>{named ? `Draugh ${issued.instance}` : issued.instance}</strong>
       <HandoffInstructions connector={connector} named={named} vault={Boolean(vault)} url={url} />
-      <TokenEndpointBlock url={url} vault={Boolean(vault)} copy={copy} />
+      <TokenEndpointBlock url={url} vault={Boolean(vault)} />
       <TokenSecretField
         token={issued.token}
         vault={Boolean(vault)}

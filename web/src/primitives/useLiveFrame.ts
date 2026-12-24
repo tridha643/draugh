@@ -62,7 +62,7 @@ function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handler
     case "prompt":
       return handlers.onPrompt(msg.text);
     default:
-      runBridgeMessage(msg, (h) => {
+      runBridgeMessage(msg, frame, (h) => {
         frame.removeAttribute("data-loading");
         handlers.onHeight(h);
       });

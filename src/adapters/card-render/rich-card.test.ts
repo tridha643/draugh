@@ -244,6 +244,8 @@ describe("adapters/card-render/rich-card renderCodeCard", () => {
     expect(html).toContain('document.querySelector(".desk-code__copy")');
     expect(html).toContain("window.desk.copyToClipboard(code)");
     expect(html).toContain('button.textContent = "Copied"');
+    expect(html).toContain('button.parentElement.addEventListener("click"');
+    expect(html).toContain("if (event.target !== button && getSelection().toString()) return;");
     expect(html.match(/<\/script>/g)).toHaveLength(1);
   });
 });

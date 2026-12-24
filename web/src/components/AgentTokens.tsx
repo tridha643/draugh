@@ -1,22 +1,17 @@
 import { useEffect, useState } from "react";
-import { writeClipboard } from "../engine/clipboard";
 import { apiBase } from "../host";
 import type { Identity } from "./accountApi";
 import { type ConnectorKind, ConnectorTokenForm } from "./ConnectorTokenForm";
+import { CopyItem } from "./CopyItem";
 import { InstinctVaultCard, instinctPhone } from "./InstinctVaultCard";
 import { TokenHandoff } from "./TokenHandoff";
 import type { IssuedGrant, AgentGrant, GrantRequest, GrantPermissions } from "./agentGrants";
 
 function ConnectOAuth({ url }: { url: string }) {
-  const [copied, setCopied] = useState<boolean>();
   return (
     <article>
-      <header>
-        <strong>Connect with OAuth</strong>
-        <button onClick={() => void writeClipboard(url).then(setCopied)}>Copy MCP URL</button>
-      </header>
-      <pre>{url}</pre>
-      {copied !== undefined && <p role="status">{copied ? "URL copied." : "Select and copy the URL above."}</p>}
+      <strong>Connect with OAuth</strong>
+      <CopyItem text={url} label="MCP URL" />
       <details>
         <summary>Grok Bot</summary>
         <ol>
@@ -27,12 +22,12 @@ function ConnectOAuth({ url }: { url: string }) {
       </details>
       <details>
         <summary>Claude Code</summary>
-        <pre>claude mcp add --transport http draugh {url}</pre>
-        <pre>claude mcp login draugh</pre>
+        <CopyItem text={`claude mcp add --transport http draugh ${url}`} label="add command" />
+        <CopyItem text="claude mcp login draugh" label="login command" />
       </details>
       <details>
         <summary>Codex</summary>
-        <pre>codex mcp add draugh --url {url}</pre>
+        <CopyItem text={`codex mcp add draugh --url ${url}`} label="add command" />
       </details>
       <p>Draugh asks you to name the client and choose its permissions. Have it call get_identity to check.</p>
     </article>

@@ -165,7 +165,7 @@ Reload systemd, restart Draugh and run `sudo tailscale funnel --bg --https=8443 
 
 Open **Account → Agent tokens**. Give each harness a unique identity like `codex@laptop`. Tokens cover this workspace, read-only by default. Rotate or revoke each separately. The two VM routes share grants. A Worker issues its own tokens with enrollment off.
 
-MCP clients with OAuth need only the URL from **Account → Copy MCP URL**. For [Grok Bot](https://docs.grok.com/grok-bot/mcp), add a custom Remote HTTPS connector in Connect apps, then authenticate. All Bots on the account can use that connector. Check the return address, choose a unique identity like `grok@review` and approve. In T3 Code, use a distinct server entry per bot. Check any client with `get_identity`.
+MCP clients with OAuth need only the URL from **Account → Connect with OAuth**. For [Grok Bot](https://docs.grok.com/grok-bot/mcp), add a custom Remote HTTPS connector in Connect apps, then authenticate. All Bots on the account can use that connector. Check the return address, choose a unique identity like `grok@review` and approve. In T3 Code, use a distinct server entry per bot. Check any client with `get_identity`.
 
 OAuth requires a stable random `DESK_OAUTH_SECRET` (32+ characters). A VM also needs `DESK_APPROVE_URL` and the remote listener. On a Worker, store it with `wrangler secret put`. Clients register HTTPS or loopback callbacks and exchange a one-use code via S256 PKCE. OAuth tokens work only on MCP until revoked. An abandoned approval expires. To reconnect under the same name, authenticate again and confirm the replacement.
 

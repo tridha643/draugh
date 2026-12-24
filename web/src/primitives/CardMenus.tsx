@@ -59,7 +59,8 @@ export const ShareMenu = memo(function ShareMenu({ card, client, getShareUrl, ur
   const { ref, open, toggle, close } = usePopover();
   const copy = (text: string | Promise<string>, what: string): void => {
     close();
-    void writeClipboard(text).then((ok) => onNotify(ok ? `Copied ${what}` : `Couldn’t copy ${what}`));
+    const dive = ref.current?.closest(".dive-panel")?.querySelector(".dive-stage");
+    void writeClipboard(text, dive ?? ref.current?.closest(".card")).then((ok) => onNotify(ok ? `Copied ${what}` : `Couldn’t copy ${what}`));
   };
   const openTab = (url: string): void => {
     close();

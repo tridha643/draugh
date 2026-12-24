@@ -11,13 +11,13 @@ const MONO = "var(--font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)";
 
 const SURFACE_CSS = `
 .desk-code{box-sizing:border-box;overflow:hidden;background:var(--desk-surface)}
-.desk-code__head{display:flex;align-items:center;gap:10px;padding:7px 10px 7px 14px;border-bottom:1px solid var(--desk-rule);font:500 12px/1.4 var(--desk-font);color:var(--desk-soft)}
+.desk-code__head{display:flex;align-items:center;gap:10px;padding:7px 10px 7px 14px;border-bottom:1px solid var(--desk-rule);font:500 12px/1.4 var(--desk-font);color:var(--desk-soft);cursor:pointer}
 .desk-code__file{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--desk-ink);font-family:${MONO}}
 .desk-code__range{color:var(--desk-soft);font-family:${MONO}}
 .desk-code__head>.desk-code__range{flex:1}
 .desk-code__lang{padding:1px 7px;border:1px solid var(--desk-rule);border-radius:4px;font-size:11px;letter-spacing:0.02em;text-transform:lowercase}
 .desk-code__copy{font:500 12px/1.4 var(--desk-font);color:var(--desk-soft);background:transparent;border:1px solid var(--desk-rule);border-radius:5px;padding:2px 10px;cursor:pointer}
-.desk-code__copy:hover{color:var(--desk-ink);border-color:var(--desk-soft)}
+.desk-code__head:hover .desk-code__copy{color:var(--desk-ink);border-color:var(--desk-soft)}
 .desk-code__body{margin:0;padding:12px 0;overflow-x:auto;font:400 13px/20px ${MONO};font-variant-ligatures:none;tab-size:2;color:var(--desk-ink)}
 .desk-code__body code{display:block;min-width:max-content;font:inherit}
 .desk-code__row{display:grid;grid-template-columns:calc(var(--desk-code-gutter) + 28px) 1fr}

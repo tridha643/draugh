@@ -49,7 +49,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
 
   const { noteToneRef, ...noteToneState } = useNoteTone(stateRef, selectionRef);
 
-  const agentFeedback = useAgentFeedback(stateRef, showToast);
+  const agentFeedback = useAgentFeedback(stateRef, worldRef, showToast);
 
   const unsubmittedMarks = useMemo(() => board.marks.filter(isUnsentNote), [board.marks]);
 
