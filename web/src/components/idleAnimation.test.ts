@@ -38,14 +38,7 @@ it("spins the spinner only while its icon shows", () => {
   expect(spinner("spinner")).toContain("send-spin");
 });
 
-it("stops drawing a working Card while it is outside the view", () => {
-  const frames = new Set<number>();
-  let nextFrame = 0;
-  vi.stubGlobal("requestAnimationFrame", () => {
-    frames.add(++nextFrame);
-    return nextFrame;
-  });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+it.each([false, true])("pauses a working Card's dither only while it is outside the view (Safari: %s)", (safari) => {
   let report: (entries: readonly { readonly isIntersecting: boolean }[]) => void = () => undefined;
   const disconnect = vi.fn();
   vi.stubGlobal("IntersectionObserver", class {
@@ -55,30 +48,26 @@ it("stops drawing a working Card while it is outside the view", () => {
       report = callback;
     }
   });
-  // why: happy-dom has no WebGL, and the drawing loop starts only once a context compiles.
-  const deleteProgram = vi.fn();
-  const gl = new Proxy({}, { get: (_, name) => (name === "deleteProgram" ? deleteProgram : () => ({})) });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(gl as never);
+  host.className = "world";
+  host.toggleAttribute("data-safari", safari);
   const card: Card = { id: "a", kind: "html", title: "A", rev: 1, order: 0, frame: { x: 0, y: 0, w: 400, h: 300 } };
   flushSync(() =>
-    root.render(createElement(AgentWorkingLayer, { cards: [card], states: new Map([["a", "working" as const]]), ranks: new Map(), palette: "night" })),
+    root.render(createElement(AgentWorkingLayer, { cards: [card], states: new Map([["a", "working" as const]]), ranks: new Map() })),
   );
   const layer = host.querySelector<HTMLElement>("[data-agent-working=a]")!;
   const dot = host.querySelector<HTMLElement>(".agent-working__dot")!;
+  const dither = host.querySelector<HTMLElement>(".agent-working__dither")!;
   const playState = (element: HTMLElement): string => getComputedStyle(element).getPropertyValue("animation-play-state");
-  expect(frames.size).toBe(1);
+  expect(getComputedStyle(dither).animation).toContain("agent-working-dither");
+  expect(playState(dither)).not.toBe("paused");
 
   flushSync(() => report([{ isIntersecting: true }, { isIntersecting: false }]));
-  expect(frames.size).toBe(0);
-  expect([layer, dot].map(playState)).toEqual(["paused", "paused"]);
+  expect([layer, dot, dither].map(playState)).toEqual(["paused", "paused", "paused"]);
 
   flushSync(() => report([{ isIntersecting: true }]));
-  expect(frames.size).toBe(1);
   expect(layer.hasAttribute("data-offscreen")).toBe(false);
-  expect(deleteProgram).not.toHaveBeenCalled();
+  expect(playState(dither)).not.toBe("paused");
 
   flushSync(() => root.render(null));
-  expect(frames.size).toBe(0);
   expect(disconnect).toHaveBeenCalledOnce();
-  expect(deleteProgram).toHaveBeenCalledOnce();
 });
