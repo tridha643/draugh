@@ -17,6 +17,7 @@
   max-width: calc(100% - 24px);
   max-height: calc(100% - 48px);
   border-radius: var(--overlay-radius);
+  pointer-events: auto;
 }
 .account-dialog::backdrop {
   background: var(--scrim);

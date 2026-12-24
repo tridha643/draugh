@@ -91,29 +91,18 @@ export function LoginGate({ children }: { children: ReactNode }) {
   );
 }
 
-export function AccountButton(props: ThemePickerProps) {
+export const hasAccount = () => document.querySelector('meta[name="draugh-login"]') !== null;
+
+export function AccountDialog({ label, theme, trigger }: { label: string; theme?: ReactNode; trigger: (show: () => void) => ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const label = document.querySelector('meta[name="draugh-login"]') ? "Account" : "Theme";
   const close = () => dialog.current?.close();
-  const theme = (
-    <Suspense fallback={null}>
-      {label === "Account" && <h2>Theme</h2>}
-      <ThemePicker {...props} />
-    </Suspense>
-  );
   return (
     <>
-      <button
-        type="button"
-        className="ws-foot__new account-button"
-        onClick={() => {
-          setOpen(true);
-          dialog.current?.showModal();
-        }}
-      >
-        {label}
-      </button>
+      {trigger(() => {
+        setOpen(true);
+        dialog.current?.showModal();
+      })}
       <dialog
         aria-label={label}
         ref={dialog}
@@ -138,5 +127,26 @@ export function AccountButton(props: ThemePickerProps) {
         )}
       </dialog>
     </>
+  );
+}
+
+export function AccountButton(props: ThemePickerProps) {
+  const label = hasAccount() ? "Account" : "Theme";
+  const theme = (
+    <Suspense fallback={null}>
+      {label === "Account" && <h2>Theme</h2>}
+      <ThemePicker {...props} />
+    </Suspense>
+  );
+  return (
+    <AccountDialog
+      label={label}
+      theme={theme}
+      trigger={(show) => (
+        <button type="button" className="ws-foot__new account-button" onClick={show}>
+          {label}
+        </button>
+      )}
+    />
   );
 }
