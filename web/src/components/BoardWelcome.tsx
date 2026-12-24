@@ -1,7 +1,7 @@
 import { memo, type ReactElement } from "react";
 import { Icon } from "../primitives/icons";
 import { Logo } from "./Logo";
-import { AccountDialog, hasAccount } from "./LoginGate";
+import { hasAccount } from "./LoginGate";
 import type { IconName } from "../engine/iconPaths";
 import type { WelcomeAction } from "../hooks/boardPanels";
 
@@ -11,6 +11,8 @@ interface Starter {
   readonly label: string;
   readonly key: string;
 }
+
+const CONNECT: Starter = { action: "account", icon: "send", label: "Connect an agent", key: "" };
 
 const STARTERS: readonly Starter[] = [
   { action: "note", icon: "note", label: "Add a note", key: "N" },
@@ -26,6 +28,7 @@ interface BoardWelcomeProps {
 }
 
 export const BoardWelcome = memo(function BoardWelcome({ readonly, mod, onAction }: BoardWelcomeProps): ReactElement {
+  const starters = hasAccount() ? [CONNECT, ...STARTERS] : STARTERS;
   return (
     <div className="board-welcome" data-board-welcome="">
       <div className="board-welcome__panel">
@@ -38,18 +41,7 @@ export const BoardWelcome = memo(function BoardWelcome({ readonly, mod, onAction
         </div>
         {!readonly && (
           <div className="board-welcome__starters">
-            {hasAccount() && (
-              <AccountDialog
-                label="Account"
-                trigger={(show) => (
-                  <button type="button" className="board-welcome__starter" data-welcome-action="agent" onPointerDown={(e) => e.stopPropagation()} onClick={show}>
-                    <Icon name="send" size={16} />
-                    <span>Connect an agent</span>
-                  </button>
-                )}
-              />
-            )}
-            {STARTERS.map((s) => (
+            {starters.map((s) => (
               <button key={s.action} type="button" className="board-welcome__starter" data-welcome-action={s.action} onPointerDown={(e) => e.stopPropagation()} onClick={() => onAction(s.action)}>
                 <Icon name={s.icon} size={16} />
                 <span>{s.label}</span>

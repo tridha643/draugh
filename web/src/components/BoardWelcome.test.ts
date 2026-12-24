@@ -12,7 +12,9 @@ function render(readonly: boolean, login: boolean) {
   if (login) document.head.append(Object.assign(document.createElement("meta"), { name: "draugh-login" }));
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root.render(createElement(BoardWelcome, { readonly, mod: "Ctrl", onAction: vi.fn() })));
+  const onAction = vi.fn();
+  flushSync(() => root.render(createElement(BoardWelcome, { readonly, mod: "Ctrl", onAction })));
+  return onAction;
 }
 
 const starters = () => [...host.querySelectorAll<HTMLElement>(".board-welcome__starter")].map((b) => b.textContent);
@@ -21,19 +23,13 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   document.head.querySelector('meta[name="draugh-login"]')?.remove();
-  vi.unstubAllGlobals();
 });
 
-it("leads with connecting an agent and opens the Account dialog", async () => {
-  vi.stubGlobal("fetch", async (path: string) =>
-    path === "/auth/me"
-      ? Response.json({ instance: "tri@desk", kind: "human", provider: "tailscale" })
-      : Response.json({ pending: [], grants: [] }),
-  );
-  render(false, true);
+it("leads with connecting an agent", () => {
+  const onAction = render(false, true);
   expect(starters()[0]).toBe("Connect an agent");
-  host.querySelector<HTMLButtonElement>('[data-welcome-action="agent"]')!.click();
-  await vi.waitFor(() => expect(host.querySelector("dialog.account-dialog")?.textContent).toContain("No connected agents."));
+  host.querySelector<HTMLButtonElement>('[data-welcome-action="account"]')!.click();
+  expect(onAction).toHaveBeenCalledWith("account");
 });
 
 it.each([
