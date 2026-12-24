@@ -1,22 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import { channelNotice, type ChannelNotice } from "../../domain/channel-notice.ts";
+import { formatReview } from "../../domain/review-notice.ts";
 import { eventNameOf } from "../../domain/events.ts";
 import { splitSseChunk } from "../../domain/sse-chunks.ts";
 import { BoardId } from "../../domain/workspace.ts";
-import { decodeJsonRpcRequest, rpcError, rpcResult } from "./json-rpc.ts";
-import { initializeResult } from "./initialize.ts";
-import { serveLines } from "./line-reader.ts";
 import { type Review, ReviewPage } from "./review-page.ts";
-import { withMcpBoard } from "./board-calls.ts";
-import { SERVER_INSTRUCTIONS } from "./tools.ts";
-
-const CLAUDE_CHANNEL = "claude/channel";
-const CHANNEL_METHOD = "notifications/claude/channel";
-
-export const CHANNEL_INSTRUCTIONS =
-  'Draugh pushes one batched review into this session when the human clicks Send to agent (or sends a note or card prompt), as <channel source="draugh" event="review_submitted" board_id=... mark_ids=... count=...>. Drafting stays silent until then. Handle each batch as one turn: answer every mark in mark_ids on board board_id, then ack_mark each with status addressed.';
 
 const DEFAULT_RECONNECT_MS = 3_000;
 const DEFAULT_BOARD_REFRESH_MS = 5_000;
@@ -32,72 +22,16 @@ interface FollowOptions {
   readonly boardRefreshMs?: number;
 }
 
-export interface ChannelOptions extends FollowOptions {
-  readonly input: NodeJS.ReadableStream;
-  readonly output: NodeJS.WritableStream;
-}
-
 const authHeaders = (token: string | null): Record<string, string> =>
   token === null ? {} : { Authorization: `Bearer ${token}` };
 
-const channelInitResult = (params: unknown) => {
-  const base = initializeResult(params);
-  return {
-    ...base,
-    capabilities: { ...base.capabilities, experimental: { ...base.capabilities.experimental, [CLAUDE_CHANNEL]: {} } },
-    instructions: `${SERVER_INSTRUCTIONS} ${CHANNEL_INSTRUCTIONS}`,
-  };
-};
-
-const requestOf = (line: string) => {
-  try {
-    return Option.getOrUndefined(decodeJsonRpcRequest(JSON.parse(line)));
-  } catch {
-    return undefined;
-  }
-};
-
-const ErrorBody = Schema.Struct({ error: Schema.Struct({ message: Schema.String }) });
-
-const failureText = async (res: Response): Promise<string> => {
-  const body = Schema.decodeUnknownOption(ErrorBody)(await res.json().catch(() => null));
-  return Option.match(body, { onNone: () => `HTTP ${res.status}`, onSome: ({ error }) => error.message });
-};
-
-const postMcp = (opts: FollowOptions, body: string, signal: AbortSignal | null = null): Promise<Response> =>
+const postMcp = (opts: FollowOptions, body: string): Promise<Response> =>
   opts.fetchImpl(`${opts.baseUrl}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(opts.token) },
     body,
-    signal,
+    signal: opts.signal,
   });
-
-const relay = async (
-  opts: FollowOptions,
-  line: string,
-  id: string | number | null | undefined,
-  signal: AbortSignal | undefined,
-) => {
-  try {
-    const res = await postMcp(opts, line, signal);
-    if (res.ok) return res.status === 202 ? null : await res.text();
-    if (id === undefined) return null;
-    return JSON.stringify(rpcError(id, -32603, `Draugh rejected the call: ${await failureText(res)}`));
-  } catch (err) {
-    if (id === undefined) return null;
-    const why = err instanceof Error ? err.message : String(err);
-    return JSON.stringify(rpcError(id, -32603, `Draugh is unreachable at ${opts.baseUrl}: ${why}`));
-  }
-};
-
-export const answerLine = async (opts: ChannelOptions, line: string, signal?: AbortSignal): Promise<string | null> => {
-  const request = requestOf(line);
-  if (request?.method === "initialize") return JSON.stringify(rpcResult(request.id, channelInitResult(request.params)));
-  // why: Claude Code takes no channel messages from a server that answers on the stateless protocol.
-  if (request?.method === "server/discover")
-    return JSON.stringify(rpcError(request.id, -32601, "Method not found: server/discover"));
-  return withMcpBoard((body) => relay(opts, body, request?.id, signal), opts.boardId)(line);
-};
 
 const getDecoded = async <S extends Schema.Decoder<unknown>>(
   opts: FollowOptions,
@@ -121,10 +55,13 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
 
 const ReviewResponse = Schema.Struct({ result: ReviewPage });
 
+// why: this follows every board, so it never claims one from a session that connected to it or changed it.
+const SESSION = { id: `watch-${randomUUID()}`, claims: false };
+
 const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string | null) => {
-  const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor };
+  const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor, session: SESSION };
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params });
-  const res = await postMcp(opts, body, opts.signal);
+  const res = await postMcp(opts, body);
   return Schema.decodeUnknownSync(ReviewResponse)(await res.json()).result;
 };
 
@@ -133,9 +70,9 @@ const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
   return new Map<string | null, typeof BoardCard.Type>(board.cards.map((card) => [card.id, card]));
 };
 
-const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: Review): Promise<ChannelNotice> => {
+const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: Review): Promise<string> => {
   const ids = review.markIds ?? [];
-  if (ids.length === 0) return channelNotice({ event: review, boardId, marks: [] });
+  if (ids.length === 0) return formatReview({ event: review, boardId, marks: [] });
   const cards = await boardCards(opts, boardId).catch(() => null);
   const marks = ids.map((id) => {
     const mark = review.marks?.find((item) => item.id === id) ?? null;
@@ -143,7 +80,7 @@ const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: Review):
     const card = cards?.get(cardId);
     return { id, cardId, cardTitle: card?.title ?? null, cardRev: card?.rev, mark };
   });
-  return channelNotice({ event: review, boardId, marks, current: review.markSource === "current" });
+  return formatReview({ event: review, boardId, marks, current: review.markSource === "current" });
 };
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
@@ -181,7 +118,7 @@ const readSignals = async (opts: FollowOptions, wake: () => void) => {
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   sleep(ms, undefined, { signal }).catch(() => undefined);
 
-type Emit = (notice: ChannelNotice) => void;
+type Emit = (notice: string) => void;
 
 const followSignals = async (opts: FollowOptions, wake: () => void): Promise<void> => {
   while (!opts.signal.aborted) {
@@ -239,11 +176,4 @@ export const followReviews = async (opts: FollowOptions, emit: Emit): Promise<vo
     await pause(opts.boardRefreshMs ?? DEFAULT_BOARD_REFRESH_MS, AbortSignal.any([opts.signal, woken.signal]));
   }
   await signals;
-};
-
-export const runChannel = async (opts: ChannelOptions): Promise<void> => {
-  serveLines(opts.input, opts.output, (line, signal) => answerLine(opts, line, signal));
-  await followReviews(opts, (params) => {
-    opts.output.write(`${JSON.stringify({ jsonrpc: "2.0", method: CHANNEL_METHOD, params })}\n`);
-  });
 };

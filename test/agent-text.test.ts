@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import draughExtension, { type PiTool } from "../extensions/draugh.js";
-import { CHANNEL_INSTRUCTIONS } from "../src/adapters/mcp/channel.ts";
 import { TOOL_LIST } from "../src/adapters/mcp/server.ts";
 import { SERVER_INSTRUCTIONS } from "../src/adapters/mcp/tools.ts";
 import { AGENT_SETUP_MARKDOWN, DESIGN_GUIDE_MARKDOWN, LLMS_TXT_CONTENT } from "../src/domain/api.ts";
@@ -138,7 +137,6 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
   [SKILL]: 5_500,
   [PLUGIN_SKILL]: 5_600,
   SERVER_INSTRUCTIONS: 1_200,
-  CHANNEL_INSTRUCTIONS: 400,
   LLMS_TXT_CONTENT: 7_500,
   DESIGN_GUIDE_MARKDOWN: 29_400,
   AGENT_SETUP_MARKDOWN: 1_300,
@@ -146,7 +144,6 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
 
 const PROMPT_CONSTANTS: Readonly<Record<string, string>> = {
   SERVER_INSTRUCTIONS,
-  CHANNEL_INSTRUCTIONS,
   LLMS_TXT_CONTENT,
   DESIGN_GUIDE_MARKDOWN,
   AGENT_SETUP_MARKDOWN,

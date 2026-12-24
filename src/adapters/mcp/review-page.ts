@@ -1,7 +1,7 @@
 import { Schema, Struct } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 
-export const Review = Schema.Struct({
+const Review = Schema.Struct({
   ...Struct.pick(DeskEvent.fields, ["instance", "cardId", "markId", "markIds", "marks", "message"]),
   authorKind: Schema.NullOr(Schema.String),
   markSource: Schema.optionalKey(Schema.String),

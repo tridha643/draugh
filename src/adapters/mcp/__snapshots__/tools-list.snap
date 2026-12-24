@@ -721,7 +721,7 @@
   {
     "name": "poll_reviews",
     "title": "Poll reviews",
-    "description": "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A deleted board has no next cursor.",
+    "description": "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A board sends to one session. A deleted board has no next cursor.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -740,6 +740,18 @@
             }
           },
           "description": "Board ID to the cursor from the last call, or null."
+        },
+        "session": {
+          "type": "string",
+          "description": "ID of the session that asks."
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "description": "Boards whose reviews now go to this session instead of the last one."
         }
       },
       "required": [

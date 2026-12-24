@@ -14,7 +14,7 @@ schema cannot show.
 | Paste-ready agent setup snippet | `GET /setup`, `draugh setup` | `AGENT_SETUP_MARKDOWN` in `src/domain/api.ts` |
 | Request, card, mark, and connection limits | error responses | `src/domain/limits.ts` |
 | CLI commands | `draugh --help` | `src/cli/` |
-| Push, poll, and webhook events | [agent-events.md](agent-events.md) | `src/adapters/mcp/events.ts`, `src/adapters/mcp/channel.ts` |
+| Push, poll, and webhook events | [agent-events.md](agent-events.md) | `src/adapters/mcp/events.ts` |
 
 HTTP, MCP, and the CLI call one `DeskApiHandlers` interface (`src/domain/api.ts`), so a route and its
 tool cannot disagree about a request or response shape.

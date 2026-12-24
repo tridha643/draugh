@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { Result, Schema } from "effect";
 import type { ApiErrorCode, Caller, DeskApiHandlers, DeskEvent, WebhookEvent } from "../../domain/api.ts";
 import { EVENT_CATALOG } from "../../domain/event-catalog.ts";
-import { eventData, matchesEventCard, occurrenceOf, webhookEventNamed, publicEventOf } from "../../domain/events.ts";
+import { matchesEventCard, occurrenceOf, webhookEventNamed, publicEventOf } from "../../domain/events.ts";
 import { DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { type EventArgs, PollParams, SubscribeParams, UnsubscribeParams } from "./event-params.ts";
-import { eventLookups, optionalDetail, plainDigest, reviewMarksOf } from "./event-lookups.ts";
+import { occurrencesOf } from "./event-lookups.ts";
 
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
@@ -88,8 +88,8 @@ const pollWindow = async (
   req: typeof PollParams.Type,
   name: WebhookEvent,
   caller: Caller,
+  cursor: number | null,
 ): Promise<PollWindow> => {
-  const cursor = parseCursor(req.cursor);
   const replay = await handlers.replayEvents(
     cursor ?? Number.MAX_SAFE_INTEGER,
     caller,
@@ -108,6 +108,40 @@ const pollWindow = async (
   };
 };
 
+interface EventPage {
+  readonly events: ReadonlyArray<ReturnType<typeof occurrenceOf>>;
+  readonly cursor: number;
+  readonly truncated: boolean;
+  readonly hasMore: boolean;
+}
+
+const pageOf = (boardGeneration: string | undefined, { cursor, ...page }: EventPage) => ({
+  resultType: "complete",
+  ...(boardGeneration === undefined ? {} : { boardGeneration }),
+  ...page,
+  cursor: String(cursor),
+  nextPollMs: NEXT_POLL_MS,
+});
+
+const receiverOf = (caller: Caller, session: string | undefined): string =>
+  session === undefined ? caller.instance : `${caller.instance}/${session}`;
+
+// why: a client that names no session takes the board over when it subscribes, which is its first poll.
+const claimsBoard = ({ session, cursor = null }: typeof PollParams.Type): boolean => session?.claims ?? cursor === null;
+
+const heldCursor = (window: PollWindow, handedSeq: number | null) => {
+  // why: the cursor waits before a review its receiver has not been handed, so it is heard here if that session ends.
+  const waiting = window.matched.find(({ seq }) => seq > (handedSeq ?? 0));
+  return waiting === undefined ? Math.max(window.since, window.head) : waiting.seq - 1;
+};
+
+const batchOf = (window: PollWindow, maxEvents: number | undefined) => {
+  const batch = window.matched.slice(0, Math.min(maxEvents ?? MAX_POLL_EVENTS, MAX_POLL_EVENTS));
+  const last = batch.at(-1);
+  const isCut = last !== undefined && window.matched.length > batch.length;
+  return { batch, cursor: isCut ? last.seq : Math.max(window.since, window.head), hasMore: isCut || window.more };
+};
+
 export const pollBoardEvents = async (
   params: unknown,
   workspace: WorkspaceHandlers,
@@ -117,31 +151,23 @@ export const pollBoardEvents = async (
   const name = requireEvent(req.name);
   const boardId = req.arguments?.boardId ?? DEFAULT_BOARD_ID;
   const handlers = await workspace.board(boardId);
-  const window = await pollWindow(handlers, req, name, caller);
-  const limit = Math.min(req.maxEvents ?? MAX_POLL_EVENTS, MAX_POLL_EVENTS);
-  const batch = window.matched.slice(0, limit);
-  const hasMore = window.matched.length > limit;
-  const found = await eventLookups(handlers, batch, caller);
-  const events = found.visible.map((event) => {
-    const single = event.marks === undefined ? found.marks.get(event.markId) : event.marks[0];
-    return occurrenceOf(event, name, {
-      ...eventData(event, boardId),
-      ...optionalDetail("mark", single === undefined ? undefined : plainDigest(single)),
-      ...optionalDetail("marks", event.marks ?? reviewMarksOf(event, found.marks)),
-      ...(event.type === "review.submitted" && event.marks === undefined ? { markSource: "current" } : {}),
-      ...optionalDetail("card", found.cards.get(event.cardId)),
-    });
-  });
-  const cursor = hasMore ? (batch.at(-1)?.seq ?? window.since) : Math.max(window.since, window.head);
-  return {
-    resultType: "complete",
-    events,
-    ...(handlers.boardGeneration === undefined ? {} : { boardGeneration: handlers.boardGeneration }),
-    cursor: String(cursor),
-    truncated: window.truncated,
-    hasMore: hasMore || window.more,
-    nextPollMs: NEXT_POLL_MS,
-  };
+  const asked = parseCursor(req.cursor);
+  const receiver = receiverOf(caller, req.session?.id);
+  const isReview = name === "review.submitted";
+  const turn = isReview
+    ? await workspace.listenForReviews(boardId, { receiver, seq: asked, claims: claimsBoard(req) })
+    : { isReceiver: true, seq: asked };
+  const window = await pollWindow(handlers, req, name, caller, turn.isReceiver ? turn.seq : asked);
+  const { truncated } = window;
+  const hold = (cursor: number) => pageOf(handlers.boardGeneration, { events: [], cursor, truncated, hasMore: false });
+  if (!turn.isReceiver) return hold(heldCursor(window, turn.seq));
+
+  const { batch, cursor, hasMore } = batchOf(window, req.maxEvents);
+  // why: another session can connect after `listen`, so handing over checks again and only one of them gets the batch.
+  if (isReview && batch.length > 0 && !(await workspace.handOverReviews(boardId, receiver, cursor)))
+    return hold(window.since);
+  const events = await occurrencesOf(batch, name, boardId, handlers, caller);
+  return pageOf(handlers.boardGeneration, { events, cursor, truncated, hasMore });
 };
 
 const subscriptionIdOf = (caller: Caller, url: string, name: string, args: EventArgs): string => {

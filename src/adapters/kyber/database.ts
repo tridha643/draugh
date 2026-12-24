@@ -136,6 +136,10 @@ const installReviewThreads = async (tx: Sql) => {
     where event::json->>'type'='review.submitted'`;
 };
 
+const installReviewReceivers = (tx: Sql) => tx`create table draugh_review_receivers (
+    board text primary key references draugh_boards on delete cascade,
+    receiver text not null, seq bigint not null, seen_at timestamptz not null default now())`;
+
 const migrateLegacyBoards = async (tx: Sql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
@@ -170,10 +174,11 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
       // why: repeating ALTER TABLE on reconnect can deadlock with history readers that take the locks in reverse order.
-      const [schema] = await tx<[{ installed: boolean; revisions: boolean; threads: boolean }]>`
+      const [schema] = await tx<[{ installed: boolean; revisions: boolean; threads: boolean; receivers: boolean }]>`
         select to_regclass('draugh_history_keyframes') is not null as installed,
                to_regclass('draugh_card_revisions') is not null as revisions,
-               to_regclass('draugh_review_threads') is not null as threads`;
+               to_regclass('draugh_review_threads') is not null as threads,
+               to_regclass('draugh_review_receivers') is not null as receivers`;
       if (!schema.installed) {
         for (const stmt of CORE_DDL) await tx.unsafe(stmt);
         for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
@@ -181,6 +186,7 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       }
       if (!schema.revisions) await installCardRevisions(tx);
       if (!schema.threads) await installReviewThreads(tx);
+      if (!schema.receivers) await installReviewReceivers(tx);
       await migrateLegacyBoards(tx);
     });
     return sql;

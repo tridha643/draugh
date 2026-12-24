@@ -1,8 +1,8 @@
 import type { Sql } from "postgres";
 import { Effect, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import { reviewNotice } from "../../domain/channel-notice.ts";
-import type { BoardId } from "../../domain/workspace.ts";
+import { reviewNotice } from "../../domain/review-notice.ts";
+import type { BoardId, ReviewTurn } from "../../domain/workspace.ts";
 import type { ReviewThreads } from "../../ports/workspace.ts";
 import { runDatabaseCall } from "./database.ts";
 
@@ -15,12 +15,37 @@ interface DueReview {
   readonly event: string;
 }
 
+interface HeldRow {
+  readonly thread: string | null;
+  readonly wasReceiver: string | null;
+  readonly wasSeq: string | null;
+  readonly receiver: string | null;
+  readonly seq: string | null;
+}
+
 const POST_TIMEOUT_MS = 10_000;
 // why: T3 drops a repeated id for two minutes, so a retry after a lost reply must come sooner than that.
 const MAX_RETRY_SECONDS = 60;
 // why: a hook can be missing for a moment while T3 Connect restarts, so one 404 does not disconnect the thread.
 const MAX_MISSING = 5;
+// why: a session asks every few seconds, so one that has been silent for this long has ended.
+const RECEIVER_SECONDS = 60;
+const SEEN_SECONDS = 15;
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
+
+const resumeSeq = (row: HeldRow, receiver: string, seq: number | null): number => {
+  if (seq === null) return Number(row.seq);
+  // why: a session that takes over must skip what the last one was handed.
+  return row.wasReceiver === receiver ? seq : Math.max(seq, Number(row.wasSeq));
+};
+
+const turnOf = (row: HeldRow | undefined, receiver: string, seq: number | null): ReviewTurn => {
+  if (row?.thread) return { isReceiver: false, seq: Number(row.thread) };
+  // why: a Board that was never saved has no row to hold, and no reviews either.
+  if (!row?.seq) return { isReceiver: true, seq };
+  if (row.receiver !== receiver) return { isReceiver: false, seq: Number(row.seq) };
+  return { isReceiver: true, seq: resumeSeq(row, receiver, seq) };
+};
 
 export const makeReviewThreads = (
   sql: Sql,
@@ -69,18 +94,42 @@ export const makeReviewThreads = (
         sql.begin(async (tx) => {
           const board = keyOf(id);
           await tx`select from draugh_boards where board=${board} for update`;
-          // why: starting where the last thread stopped keeps a review it never received.
-          await tx`with last as (delete from draugh_review_threads where board=${board} and url<>${url} returning seq)
+          // why: starting where the last thread or session stopped keeps a review it never received.
+          await tx`with last as (delete from draugh_review_threads where board=${board} and url<>${url} returning seq),
+              heard as (delete from draugh_review_receivers where board=${board} returning seq, seen_at)
             insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)
-            select ${workspace},b.board,${id},${url},${instance},coalesce((select min(seq) from last),b.seq)
+            select ${workspace},b.board,${id},${url},${instance},coalesce((select min(seq) from last),
+              (select seq from heard where seen_at > now() - ${RECEIVER_SECONDS} * interval '1 second'),b.seq)
             from draugh_boards b where b.board=${board}
             on conflict(board,url) do update set instance=excluded.instance`;
         }),
       ).pipe(Effect.asVoid),
-    deliveredSeq: (id) =>
+    listen: (id, { receiver, seq, claims }) =>
+      runDatabaseCall(async () => {
+        const board = keyOf(id);
+        const [row] = await sql<HeldRow[]>`
+          with thread as (select min(seq) as seq from draugh_review_threads where board=${board}),
+          was as (select receiver, seq from draugh_review_receivers where board=${board}),
+          held as (
+            insert into draugh_review_receivers as r (board, receiver, seq)
+            select b.board, ${receiver}, coalesce(${seq}::bigint, b.seq) from draugh_boards b, thread
+            where b.board=${board} and thread.seq is null
+            on conflict(board) do update set receiver=excluded.receiver, seen_at=now(),
+              seq=case when ${seq}::bigint is null and r.seen_at <= now() - ${RECEIVER_SECONDS} * interval '1 second'
+                then excluded.seq else r.seq end
+            where ${claims} or r.seen_at <= now() - ${RECEIVER_SECONDS} * interval '1 second'
+              or (r.receiver=excluded.receiver and r.seen_at <= now() - ${SEEN_SECONDS} * interval '1 second')
+            returning receiver, seq)
+          select thread.seq as thread, was.receiver as "wasReceiver", was.seq as "wasSeq",
+            coalesce(held.receiver, was.receiver) as receiver, coalesce(held.seq, was.seq) as seq
+          from thread left join was on true left join held on true`;
+        return turnOf(row, receiver, seq);
+      }),
+    handOver: (id, receiver, seq) =>
       runDatabaseCall(
-        () => sql<{ seq: string | null }[]>`select min(seq) as seq from draugh_review_threads where board=${keyOf(id)}`,
-      ).pipe(Effect.map(([row]) => (row?.seq ? Number(row.seq) : null))),
+        () => sql`update draugh_review_receivers set seq=greatest(seq, ${seq}), seen_at=now()
+          where board=${keyOf(id)} and receiver=${receiver} returning board`,
+      ).pipe(Effect.map((rows) => rows.length > 0)),
     disconnect: (id, url) =>
       runDatabaseCall(() => sql`delete from draugh_review_threads where board=${keyOf(id)} and url=${url}`).pipe(
         Effect.asVoid,

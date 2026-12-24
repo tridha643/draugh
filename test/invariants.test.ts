@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { makeEventBus } from "../src/adapters/events/bus.ts";
 import { isAllowedWebhookUrl } from "../src/domain/webhooks.ts";
 import { httpBoardClient } from "../src/adapters/http/client.ts";
-import { runChannel } from "../src/adapters/mcp/channel.ts";
+import { followReviews } from "../src/adapters/mcp/follow-reviews.ts";
 import { serveLines } from "../src/adapters/mcp/line-reader.ts";
 import { uploadAsset, type AssetPolicy } from "../src/control/assets.ts";
 import { connectCards } from "../src/control/canvas.ts";
@@ -18,7 +18,7 @@ import type { Caller, DeskEvent } from "../src/domain/api.ts";
 import type { CardId, MarkId } from "../src/domain/board-ids.ts";
 import type { Edge } from "../src/domain/card-edges.ts";
 import { decodeDeskEnv } from "../src/domain/env.ts";
-import { channelNotice, isChannelEvent } from "../src/domain/channel-notice.ts";
+import { formatReview, isHumanReview } from "../src/domain/review-notice.ts";
 import { webhookEventOf } from "../src/domain/events.ts";
 import { ConflictError } from "../src/ports/errors.ts";
 import type { CaptureService } from "../src/ports/capture.ts";
@@ -385,13 +385,13 @@ const checkBatch = (event: DeskEvent, notes: ReadonlySet<string>): void => {
 
 const assertReviewEvents = (log: ReadonlyArray<DeskEvent>, notes: ReadonlySet<string>): void => {
   for (const event of log) {
-    if (event.type.startsWith("mark.")) expect(isChannelEvent(event), `${event.type} woke a channel`).toBe(false);
+    if (event.type.startsWith("mark.")) expect(isHumanReview(event), `${event.type} woke an agent`).toBe(false);
     if (event.type === "review.submitted") checkBatch(event, notes);
   }
 };
 
 describe("invariant: the review batch gate never lets agent notes or raw drafts wake an agent", () => {
-  it("keeps notes out of userFeedback[], review batches, channels, polls, and webhooks", async () => {
+  it("keeps notes out of userFeedback[], review batches, polls, and webhooks", async () => {
     await forAll(
       "review-gate",
       array(reviewOp, 18),
@@ -690,21 +690,17 @@ describe("invariant: UTF-8 frames survive any byte-boundary split", () => {
     });
   });
 
-  it("reassembles the signal that wakes the Claude Code channel, which emits one notice per review", async () => {
+  it("reassembles the signal that wakes `watch --marks`, which prints one notice per review", async () => {
     await forAll(
-      "sse-channel",
+      "sse-watch",
       sseCase,
       async ([messages, cuts]) => {
         const events = messages.map((m, i) => reviewEvent(i + 1, m));
         const signal: DeskEvent = { ...reviewEvent(0, "é"), type: "workspace.updated", marksOnly: true };
         const bytes = new TextEncoder().encode([...events, signal].map(sseFrame).join(""));
         const abort = new AbortController();
-        const output = new PassThrough();
-        let text = "";
-        output.on("data", (chunk: Buffer) => {
-          text += chunk.toString("utf8");
-        });
-        // why: the channel polls at startup and once its stream opens, so only the third poll comes from the signal.
+        const notices: string[] = [];
+        // why: it polls at startup and once its stream opens, so only the third poll comes from the signal.
         let polls = 0;
         let sendSignal = (): void => undefined;
         const fetchImpl = async (input: RequestInfo | URL): Promise<Response> => {
@@ -726,28 +722,22 @@ describe("invariant: UTF-8 frames survive any byte-boundary split", () => {
             }),
           );
         };
-        const running = runChannel({
-          baseUrl: "http://draugh.test",
-          token: null,
-          boardId: bid("main"),
-          since: 0,
-          fetchImpl,
-          input: new PassThrough(),
-          output,
-          signal: abort.signal,
-          boardRefreshMs: 3_600_000,
-        });
-        while (polls < 3 || text.split("\n").length <= events.length) await new Promise((wake) => setImmediate(wake));
+        const running = followReviews(
+          {
+            baseUrl: "http://draugh.test",
+            token: null,
+            boardId: bid("main"),
+            since: 0,
+            fetchImpl,
+            signal: abort.signal,
+            boardRefreshMs: 3_600_000,
+          },
+          (notice) => notices.push(notice),
+        );
+        while (polls < 3 || notices.length < events.length) await new Promise((wake) => setImmediate(wake));
         abort.abort();
         await running;
-        const notices =
-          text.trim() === ""
-            ? []
-            : text
-                .trim()
-                .split("\n")
-                .map((line) => (JSON.parse(line) as { params: unknown }).params);
-        expect(notices).toEqual(events.map((event) => channelNotice({ event, boardId: bid("main"), marks: [] })));
+        expect(notices).toEqual(events.map((event) => formatReview({ event, boardId: bid("main"), marks: [] })));
       },
       { runs: 100 },
     );

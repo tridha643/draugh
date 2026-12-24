@@ -15,6 +15,8 @@ export const PollParams = Schema.Struct({
   cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
   maxAgeMs: Schema.optionalKey(NonNegativeInt),
   maxEvents: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
+  // why: Draugh's own clients name their session. Another client is known by its agent, and its first poll connects it.
+  session: Schema.optionalKey(Schema.Struct({ id: Schema.String, claims: Schema.Boolean })),
 });
 
 const WHSEC_RE = /^whsec_[A-Za-z0-9+/]+={0,2}$/;

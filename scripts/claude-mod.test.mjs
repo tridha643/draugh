@@ -31,6 +31,7 @@ const loadMod = async () => {
         return { isSet: true, version: held.version };
       }),
     },
+    session: { id: async () => "session-1" },
     mcp: { call: vi.fn(async () => answer([], {})) },
     prompt: {
       submit: vi.fn(async ({ text }) => ({ text })),
@@ -40,8 +41,8 @@ const loadMod = async () => {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const askedOf = () => {
     asked.length = 0;
-    for (const [server, tool, { cursors }, options] of host.mcp.call.mock.calls)
-      asked.push({ server, tool, cursors, asApp: options?.asApp });
+    for (const [server, tool, args, options] of host.mcp.call.mock.calls)
+      asked.push({ server, tool, ...args, asApp: options?.asApp });
     return asked;
   };
   return {
@@ -84,9 +85,18 @@ describe("Claude Code mod", () => {
     mod.host.mcp.call.mockResolvedValueOnce(answer(["first", "second"], { plan: "6@a" }));
     mod.host.mcp.call.mockResolvedValue(answer([], { plan: "6@a" }));
     expect(await mod.call(write)).toEqual({ result: {} });
-    expect(mod.asked()).toEqual([{ server: "draugh", tool: "poll_reviews", cursors: { plan: null }, asApp: true }]);
+    expect(mod.asked()).toEqual([
+      {
+        server: "draugh",
+        tool: "poll_reviews",
+        cursors: { plan: null },
+        session: "session-1",
+        claims: ["plan"],
+        asApp: true,
+      },
+    ]);
     await mod.pass(2_000);
-    expect(mod.asked()[1]?.cursors).toEqual({ plan: "4@a" });
+    expect(mod.asked()[1]).toMatchObject({ cursors: { plan: "4@a" }, claims: [] });
     await mod.pass(4_000);
     expect(mod.host.prompt.submit.mock.calls).toEqual([[{ text: "first" }], [{ text: "second" }]]);
     expect(mod.host.ui.toast).not.toHaveBeenCalled();
@@ -119,7 +129,7 @@ describe("Claude Code mod", () => {
     expect(mod.asked()[1]?.cursors).toEqual({ plan: "4@a", main: null });
     expect(mod.statuses.at(-1)).toBe("watching plan, main");
     await mod.call(write);
-    expect(mod.asked()[2]?.cursors).toEqual({ plan: "4@a", main: "1@" });
+    expect(mod.asked()[2]).toMatchObject({ cursors: { plan: "4@a", main: "1@" }, claims: ["plan"] });
     expect(mod.held()).toEqual({ server: "draugh", cursors: { plan: "4@a", main: "1@" } });
     mod.host.mcp.call.mockResolvedValue(answer([], { plan: "9@b" }));
     await mod.call({ ...write, tool: "mcp__plugin_draugh_draugh__write_card" });
@@ -137,11 +147,13 @@ describe("Claude Code mod", () => {
     mod.host.mcp.call.mockResolvedValue({ ...answer(["bad"], { plan: "1@a" }), isError: true });
     await mod.call(write);
     expect(mod.statuses).toEqual(["reviews paused, retrying"]);
+    expect(mod.asked()[0]?.claims).toEqual(["plan"]);
     await mod.pass(28_000);
     expect(mod.asked()).toHaveLength(1);
     mod.host.mcp.call.mockResolvedValueOnce({ isError: false, content: [] });
     await mod.pass(2_000);
     expect(mod.asked()).toHaveLength(2);
+    expect(mod.asked()[1]?.claims).toEqual(["plan"]);
     mod.host.mcp.call.mockResolvedValueOnce({ isError: false, content: [{ type: "image" }] });
     await mod.pass(30_000);
     expect(mod.asked()).toHaveLength(3);

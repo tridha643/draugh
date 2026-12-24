@@ -981,6 +981,7 @@ export interface FakeWorkspaceStore {
   readonly dropped: string[];
   readonly threads: ReadonlyArray<readonly [board: string, url: string, instance: string]>;
   readonly threadSeqs: Map<string, number>;
+  readonly receivers: Map<string, { receiver: string; seq: number }>;
 }
 
 export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
@@ -991,14 +992,28 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   const dropped: string[] = [];
   const threads: Array<readonly [board: string, url: string, instance: string]> = [];
   const threadSeqs = new Map<string, number>();
+  const receivers = new Map<string, { receiver: string; seq: number }>();
   const keepThreads = (keep: (thread: (typeof threads)[number]) => boolean) =>
     Effect.sync(() => void threads.splice(0, threads.length, ...threads.filter(keep)));
   const shape: WorkspaceStoreShape = {
     threads: {
       connect: (id, url, instance) =>
         keepThreads(([board]) => board !== id).pipe(Effect.map(() => void threads.push([id, url, instance]))),
-      deliveredSeq: (id) =>
-        Effect.sync(() => (threads.some(([board]) => board === id) ? (threadSeqs.get(id) ?? 0) : null)),
+      listen: (id, { receiver, seq, claims }) =>
+        Effect.sync(() => {
+          if (threads.some(([board]) => board === id)) return { isReceiver: false, seq: threadSeqs.get(id) ?? 0 };
+          const held = receivers.get(id) ?? { receiver, seq: seq ?? 0 };
+          const isSame = held.receiver === receiver;
+          if (!isSame && !claims) return { isReceiver: false, seq: held.seq };
+          receivers.set(id, { receiver, seq: held.seq });
+          return { isReceiver: true, seq: isSame ? seq : held.seq };
+        }),
+      handOver: (id, receiver, seq) =>
+        Effect.sync(() => {
+          if (receivers.get(id)?.receiver !== receiver) return false;
+          receivers.set(id, { receiver, seq });
+          return true;
+        }),
       disconnect: (id, url) => keepThreads((thread) => thread[0] !== id || thread[1] !== url),
       dropAll: (instance) => keepThreads((thread) => thread[2] !== instance),
       deliver: () => Effect.void,
@@ -1037,6 +1052,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     dropped,
     threads,
     threadSeqs,
+    receivers,
   };
 };
 

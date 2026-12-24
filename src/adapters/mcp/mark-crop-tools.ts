@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { FocusBounds, type Caller, type DeskApiHandlers } from "../../domain/api.ts";
 import { MarkId } from "../../domain/board-ids.ts";
-import { changedSince, formatMarkItem } from "../../domain/channel-notice.ts";
+import { changedSince, formatMarkItem } from "../../domain/review-notice.ts";
 import { markDigest } from "../../domain/events.ts";
 import type { BoardListView } from "../../domain/views.ts";
 import type { MarkSummaryView } from "../../domain/mark-views.ts";

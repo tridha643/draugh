@@ -12,6 +12,9 @@ const BOARD_CHANGE =
 
 type Reviews = { reviews: string[]; cursors: Record<string, string> }
 
+// Boards this session just changed. A board sends its reviews to one session, the last that changed it.
+const claims = new Set<string>()
+
 async function follow($: EngineInterface, server: string, boardId: string) {
   const { value, version } = await $.state.get(FOLLOWING)
   if (value?.server === server && boardId in value.cursors) return
@@ -22,10 +25,15 @@ async function follow($: EngineInterface, server: string, boardId: string) {
 }
 
 async function readReviews($: EngineInterface, { server, cursors }: Following): Promise<Reviews> {
-  const { isError, content } = await $.mcp.call(server, 'poll_reviews', { cursors }, { asApp: true })
+  const session = await $.session.id()
+  const claimed = [...claims].filter(boardId => boardId in cursors)
+  const args = { cursors, session, claims: claimed }
+  const { isError, content } = await $.mcp.call(server, 'poll_reviews', args, { asApp: true })
   const { text } = content.at(-1) as { text: string }
   if (isError) throw new Error(text)
-  return JSON.parse(text)
+  const reviews = JSON.parse(text)
+  for (const boardId of claimed) claims.delete(boardId)
+  return reviews
 }
 
 async function deliver($: EngineInterface) {
@@ -72,6 +80,7 @@ export const register: Register = on => {
     const server = e.tool.replace(BOARD_CHANGE, '$1')
     const { boardId = 'main' } = e as { boardId?: string }
     if (ran.deny === undefined && ran.isError !== true) {
+      claims.add(boardId)
       await follow($, server, boardId)
       waitUntil = 0
       void tick($)

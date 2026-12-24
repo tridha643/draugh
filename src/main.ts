@@ -20,8 +20,6 @@ const USAGE = `Usage: draugh <command>
   migrate                                 Import and verify all boards in Postgres
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
   mcp                                     Stdio MCP: in-process, or forwarded to --url's /mcp
-  channel [--url] [--token] [--board id]  Claude Code channel: stdio MCP that pushes each Send to agent review
-                                          from every board, or only --board [--since seq]
   version | --version                     CLI version (and the --url server's health)
   daemon install|status|restart|uninstall macOS launchd daemon
   setup [--url <draugh-url>]              Print the agent setup snippet for AGENTS.md / CLAUDE.md

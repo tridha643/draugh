@@ -1,39 +1,43 @@
 import { Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
-import { reviewNotice } from "../../domain/channel-notice.ts";
+import { reviewNotice } from "../../domain/review-notice.ts";
 import { eventNameOf } from "../../domain/events.ts";
 import { BoardId, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { pollBoardEvents } from "./events.ts";
-import { Review, ReviewPage } from "./review-page.ts";
+import type { PollParams } from "./event-params.ts";
+import { ReviewPage } from "./review-page.ts";
 import { defineBoardTool, defineTool, OPEN_WORLD, READ_ONLY } from "./tool-definition.ts";
 import { jsonResult } from "./tool-output.ts";
 import { OptionalBoardId } from "./tool-schemas.ts";
 
-const NumberedReviewPage = Schema.Struct({
-  ...ReviewPage.fields,
-  events: Schema.Array(Schema.Struct({ data: Schema.Struct({ ...Review.fields, seq: Schema.Number }) })),
-});
+type Session = NonNullable<(typeof PollParams.Type)["session"]>;
 
-const pageAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardId: BoardId, seq: string | null) => {
-  const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor: seq };
-  return Schema.decodeUnknownSync(NumberedReviewPage)(await pollBoardEvents(params, workspace, caller));
+const pageAfter = async (
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+  boardId: BoardId,
+  cursor: string | null,
+  session: Session | undefined,
+) => {
+  const name = eventNameOf("review.submitted");
+  const params = { name, arguments: { boardId }, cursor, ...(session === undefined ? {} : { session }) };
+  return Schema.decodeUnknownSync(ReviewPage)(await pollBoardEvents(params, workspace, caller));
 };
 
-const reviewsAfter = async (workspace: WorkspaceHandlers, caller: Caller, boardId: BoardId, cursor: string | null) => {
+const reviewsAfter = async (
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+  boardId: BoardId,
+  cursor: string | null,
+  session: Session | undefined,
+) => {
   const [seq = null, generation] = cursor?.split("@") ?? [];
-  // why: read before the page, so a thread that connects in between cannot hide a review it will not be sent.
-  const deliveredSeq = await workspace.threadDeliveredSeq(boardId);
-  const page = await pageAfter(workspace, caller, boardId, seq);
+  const page = await pageAfter(workspace, caller, boardId, seq, session);
   const current = page.boardGeneration ?? "";
   // why: a board that was deleted and made again counts from the start.
   const { events, cursor: next } =
-    seq !== null && generation !== current ? await pageAfter(workspace, caller, boardId, "0") : page;
-  if (deliveredSeq !== null) {
-    // why: the cursor waits before a review the thread has not received, so it is heard here if the thread is lost.
-    const waiting = events.find(({ data }) => data.seq > deliveredSeq);
-    return { reviews: [], cursors: { [boardId]: `${waiting ? waiting.data.seq - 1 : next}@${current}` } };
-  }
+    seq !== null && generation !== current ? await pageAfter(workspace, caller, boardId, "0", session) : page;
   const reviews = events
     .filter(({ data }) => data.authorKind !== "agent")
     .map(({ data }) => reviewNotice(data, boardId, data.markSource === "current"));
@@ -46,7 +50,7 @@ export const pollReviewsTool = defineTool({
   name: "poll_reviews",
   title: "Poll reviews",
   description:
-    "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A deleted board has no next cursor.",
+    "For the Draugh plugin, not the model. Returns reviews sent since each board's cursor, and the next cursors. A null cursor starts from now. A board sends to one session. A deleted board has no next cursor.",
   hints: READ_ONLY,
   scope: "read",
   appOnly: true,
@@ -54,11 +58,18 @@ export const pollReviewsTool = defineTool({
     cursors: Schema.Record(BoardId, Schema.NullOr(Schema.String)).annotate({
       description: "Board ID to the cursor from the last call, or null.",
     }),
+    session: Schema.optionalKey(Schema.String).annotate({ description: "ID of the session that asks." }),
+    claims: Schema.optionalKey(Schema.Array(BoardId)).annotate({
+      description: "Boards whose reviews now go to this session instead of the last one.",
+    }),
   }),
-  run: async ({ cursors }, _h, caller, workspace) => {
+  run: async ({ cursors, session, claims = [] }, _h, caller, workspace) => {
+    const sessionOn = (id: BoardId) =>
+      session === undefined ? undefined : { id: session, claims: claims.includes(id) };
+    const boards = Object.entries(cursors).map(([id, cursor]) => [Schema.decodeSync(BoardId)(id), cursor] as const);
     const pages = await Promise.all(
-      Object.entries(cursors).map(([id, cursor]) =>
-        reviewsAfter(workspace, caller, Schema.decodeSync(BoardId)(id), cursor).catch((err: unknown) => {
+      boards.map(([id, cursor]) =>
+        reviewsAfter(workspace, caller, id, cursor, sessionOn(id)).catch((err: unknown) => {
           if (isMissing(err)) return { reviews: [], cursors: {} };
           throw err;
         }),

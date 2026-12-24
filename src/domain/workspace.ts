@@ -213,6 +213,19 @@ interface DeletedView {
   readonly deleted: true;
 }
 
+// why: a null `seq` starts from now, and `claims` takes the Board over from another session.
+export interface ReviewListener {
+  readonly receiver: string;
+  readonly seq: number | null;
+  readonly claims: boolean;
+}
+
+// why: the receiver reads from `seq`. For any other session, `seq` is the last one handed over.
+export interface ReviewTurn {
+  readonly isReceiver: boolean;
+  readonly seq: number | null;
+}
+
 export interface WorkspaceHandlers {
   readonly main: DeskApiHandlers;
   readonly board: (id: BoardId) => Promise<DeskApiHandlers & { readonly boardGeneration: string | undefined }>;
@@ -225,7 +238,8 @@ export interface WorkspaceHandlers {
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
   readonly connectThread: (id: BoardId, url: string, caller: Caller) => Promise<void>;
-  readonly threadDeliveredSeq: (id: BoardId) => Promise<number | null>;
+  readonly listenForReviews: (id: BoardId, listener: ReviewListener) => Promise<ReviewTurn>;
+  readonly handOverReviews: (id: BoardId, receiver: string, seq: number) => Promise<boolean>;
   readonly disconnectThread: (id: BoardId, url: string, caller: Caller) => Promise<void>;
   readonly deliverReviews: () => Promise<void>;
   readonly dropWebhooks: (instance: InstanceId) => Promise<void>;

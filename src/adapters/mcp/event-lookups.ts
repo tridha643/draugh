@@ -1,6 +1,14 @@
-import type { Caller, DeskApiHandlers, DeskEvent } from "../../domain/api.ts";
-import { markDigest, type CardDigest, type MarkDigest, type ReviewMarkDigest } from "../../domain/events.ts";
+import type { Caller, DeskApiHandlers, DeskEvent, WebhookEvent } from "../../domain/api.ts";
+import {
+  eventData,
+  markDigest,
+  occurrenceOf,
+  type CardDigest,
+  type MarkDigest,
+  type ReviewMarkDigest,
+} from "../../domain/events.ts";
 import type { MarkSummaryView } from "../../domain/mark-views.ts";
+import type { BoardId } from "../../domain/workspace.ts";
 
 const EMPTY_LOOKUPS = {
   visible: [],
@@ -25,7 +33,7 @@ const currentMarks = async (handlers: DeskApiHandlers, wanted: Set<string>, call
   return marks;
 };
 
-export const eventLookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
+const eventLookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
   if (batch.length === 0) return EMPTY_LOOKUPS;
   const marks = new Map<string | null, ReviewMarkDigest>();
   const agentNotes = new Set<string | null>();
@@ -43,12 +51,12 @@ export const eventLookups = async (handlers: DeskApiHandlers, batch: ReadonlyArr
   };
 };
 
-export const optionalDetail = <V>(key: "mark" | "marks" | "card", value: V | undefined): Record<string, V> =>
+const optionalDetail = <V>(key: "mark" | "marks" | "card", value: V | undefined): Record<string, V> =>
   value === undefined ? {} : { [key]: value };
 
-export const plainDigest = ({ id: _id, cardId: _cardId, ...digest }: ReviewMarkDigest): MarkDigest => digest;
+const plainDigest = ({ id: _id, cardId: _cardId, ...digest }: ReviewMarkDigest): MarkDigest => digest;
 
-export const reviewMarksOf = (
+const reviewMarksOf = (
   event: DeskEvent,
   byId: ReadonlyMap<string | null, ReviewMarkDigest>,
 ): ReadonlyArray<ReviewMarkDigest> | undefined => {
@@ -58,4 +66,24 @@ export const reviewMarksOf = (
     return item === undefined ? [] : [item];
   });
   return found.length === 0 ? undefined : found;
+};
+
+export const occurrencesOf = async (
+  batch: ReadonlyArray<DeskEvent>,
+  name: WebhookEvent,
+  boardId: BoardId,
+  handlers: DeskApiHandlers,
+  caller: Caller,
+) => {
+  const found = await eventLookups(handlers, batch, caller);
+  return found.visible.map((event) => {
+    const single = event.marks === undefined ? found.marks.get(event.markId) : event.marks[0];
+    return occurrenceOf(event, name, {
+      ...eventData(event, boardId),
+      ...optionalDetail("mark", single === undefined ? undefined : plainDigest(single)),
+      ...optionalDetail("marks", event.marks ?? reviewMarksOf(event, found.marks)),
+      ...(event.type === "review.submitted" && event.marks === undefined ? { markSource: "current" } : {}),
+      ...optionalDetail("card", found.cards.get(event.cardId)),
+    });
+  });
 };
