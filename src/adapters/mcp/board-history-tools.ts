@@ -22,7 +22,7 @@ export const boardHistoryTool = defineBoardTool({
   name: "board_history",
   title: "Board history",
   description:
-    "List this board's snapshots, newest first, with commit SHA, message, author, time and head status. A human can restore a snapshot with restore_board.",
+    "List this board's snapshots, newest first, with commit SHA, message, author, time, head status and the card id of a card write. A human can restore a snapshot with restore_board.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({

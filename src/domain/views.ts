@@ -105,6 +105,7 @@ export interface BoardSnapshotSummary {
   readonly author: InstanceId;
   readonly at: string;
   readonly isHead: boolean;
+  readonly card: CardId | null;
 }
 
 export interface BoardRestoreView {

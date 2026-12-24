@@ -473,6 +473,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
           author: rev.card.author,
           at: rev.card.updatedAt,
           isHead: rev.sha === state.head,
+          card: rev.card.id,
         })),
     ),
   restoreBoard: (targetSha) =>

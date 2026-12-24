@@ -4262,9 +4262,16 @@ button {
   font-size: 11px;
   white-space: nowrap;
 }
-.activity__author {
+.activity__author,
+.activity__card {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.activity__card {
+  grid-column: 1;
+  color: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .activity__sha {
   font: 400 11px/1.35 var(--mono);

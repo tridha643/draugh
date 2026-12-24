@@ -7,6 +7,7 @@ export interface BoardSnapshot {
   readonly author: string;
   readonly at: string;
   readonly isHead: boolean;
+  readonly card: string | null;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -17,7 +18,7 @@ export function toSnapshots(raw: unknown): BoardSnapshot[] {
   return raw.flatMap((v): BoardSnapshot[] => {
     if (!isObj(v) || !SHA_RE.test(str(v.sha))) return [];
     const sha = str(v.sha);
-    return [{ sha, shortSha: str(v.shortSha) || sha.slice(0, 7), message: str(v.message), author: str(v.author), at: str(v.at), isHead: v.isHead === true }];
+    return [{ sha, shortSha: str(v.shortSha) || sha.slice(0, 7), message: str(v.message), author: str(v.author), at: str(v.at), isHead: v.isHead === true, card: str(v.card) || null }];
   });
 }
 

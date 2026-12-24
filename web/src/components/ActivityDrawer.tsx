@@ -8,6 +8,7 @@ interface ActivityDrawerProps {
   readonly client: DeskClient;
   readonly seq: number;
   readonly revision: unknown;
+  readonly cardTitles: ReadonlyMap<string, string>;
   readonly onClose: () => void;
   readonly onRestore: (snapshot: BoardSnapshot) => Promise<void>;
   readonly leaving?: boolean;
@@ -17,7 +18,7 @@ type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { 
 
 const LOCAL_EDIT_SETTLE_MS = 1200;
 
-export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revision, onClose, onRestore, leaving = false }: ActivityDrawerProps): ReactElement {
+export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revision, cardTitles, onClose, onRestore, leaving = false }: ActivityDrawerProps): ReactElement {
   const [feed, setFeed] = useState<Feed>({ status: "loading" });
   const [restoring, setRestoring] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -92,10 +93,15 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
           {feed.snapshots.map((s, i) => (
             <li key={s.sha} className="activity__item" style={staggerStyle(i)} data-snapshot={s.sha} data-head={s.isHead || undefined}>
               <span className="activity__label">{snapshotLabel(s.message)}</span>
+              {s.card && (
+                <span className="activity__card" title={s.shortSha}>
+                  {cardTitles.get(s.card) ?? s.card}
+                </span>
+              )}
               <span className="activity__meta">
                 <span>{relativeTime(s.at, now)}</span>
                 <span className="activity__author">{s.author}</span>
-                <code className="activity__sha">{s.shortSha}</code>
+                {!s.card && <code className="activity__sha">{s.shortSha}</code>}
               </span>
               {s.isHead ? (
                 <span className="activity__badge">Current</span>
