@@ -194,6 +194,19 @@ it.each(["move", "resize"])("keeps a note %s when autosave assigns its server id
   else expect(note.style.width).toBe("260px");
 });
 
+it("keeps the default height when only a note's width is dragged", async () => {
+  press("n");
+  point(".canvas", "pointerdown", 800, 400);
+  point(".canvas", "pointerup", 800, 400);
+  const note = find(".mark-note") as HTMLElement;
+  vi.spyOn(note, "offsetHeight", "get").mockReturnValue(900);
+  point('[data-note-resize="e"]', "pointerdown", 810, 410);
+  point(".canvas", "pointermove", 1070, 510);
+  expect(note.style.minHeight).toBe("");
+  point(".canvas", "pointerup", 1070, 510);
+  expect(note.style.minHeight).toBe("72px");
+});
+
 it("pins a note inside the displayed highlight and opens it beside the card", async () => {
   const sectionAnchor = { selector: "body", offsetX: 20, offsetY: 20, fallbackDocX: 20, fallbackDocY: 20 };
   const shape = { ...box("highlight", 320), x1: 120, x2: 220, cardId: "a", sectionAnchor };

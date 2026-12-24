@@ -186,6 +186,12 @@ describe("sticky note send state", () => {
     expect(note.send()?.disabled).toBe(true);
   });
 
+  it("hides Send once the agent has answered, until the note is edited", () => {
+    const answered = { ...SAVED, status: "addressed" as const };
+    expect(mount(answered, { sendState: "answered" }).send()).toBeNull();
+    expect(mount(answered, { sendState: "edited" }).send()?.disabled).toBe(false);
+  });
+
   it("keeps Send enabled on a saved note with no text, such as a red-pen mark's margin note", () => {
     const note = mount({ ...SAVED, note: { text: "", dx: 0, dy: 0 } });
     expect(note.send()?.disabled).toBe(false);
@@ -237,5 +243,54 @@ describe("sticky note send state", () => {
     await advance(1400);
     expect(note.copy()?.hasAttribute("data-copied")).toBe(false);
     vi.useRealTimers();
+  });
+});
+
+describe("sticky note replies", () => {
+  const reply = (instance: string, body: string, status = "addressed") => ({ instance, body, status, at: "2026-12-24T10:00:00.000Z" });
+  const answered = (replies: Mark["replies"], note: Partial<NonNullable<Mark["note"]>> = {}): Mark => ({
+    ...SAVED,
+    status: "addressed",
+    note: { text: "tighten the hero", dx: 0, dy: 0, ...note },
+    replies,
+  });
+  const box = (): HTMLElement | null => host?.querySelector<HTMLElement>(".mark-note") ?? null;
+  const more = (): HTMLButtonElement | null => host?.querySelector<HTMLButtonElement>(".mark-note__more") ?? null;
+
+  it("keeps a reply's paragraphs, and shows a status only when it differs from the note's", () => {
+    mount(answered([reply("claude@mac", "One.\n\nTwo.", "working")]));
+    expect([...(host?.querySelectorAll(".mark-note__reply-body p") ?? [])].map((p) => p.textContent)).toEqual(["One.", "Two."]);
+    expect(host?.querySelector(".mark-note__reply-by")?.textContent).toContain("working");
+    mount(answered([reply("claude@mac", "Done")]));
+    expect(host?.querySelector(".mark-note__reply-by")?.textContent).not.toContain("addressed");
+  });
+
+  it("folds every reply but the latest", () => {
+    mount(answered([reply("a@x", "first"), reply("b@x", "second"), reply("c@x", "third")]));
+    expect(host?.querySelectorAll("details.mark-note__reply:not([open])")).toHaveLength(2);
+    expect(host?.querySelector("div.mark-note__reply")?.textContent).toContain("third");
+  });
+
+  it("fits the replies instead of keeping a saved height", () => {
+    mount(answered([reply("a@x", "Done")], { w: 484, h: 900 }));
+    expect(box()?.style.width).toBe("484px");
+    expect(box()?.style.minHeight).toBe("");
+    mount(answered([reply("a@x", "Done")]));
+    expect(box()?.style.width).toBe("340px");
+    mount({ ...SAVED, note: { text: "x", dx: 0, dy: 0, w: 484, h: 300 } });
+    expect(box()?.style.minHeight).toBe("300px");
+  });
+
+  it("offers Show more only when the reply is too tall", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(216);
+    mount(answered([reply("a@x", "short")]));
+    expect(more()).toBeNull();
+    height.mockReturnValue(400);
+    mount(answered([reply("a@x", "long")]));
+    const body = host?.querySelector(".mark-note__reply-body");
+    expect(body?.hasAttribute("data-clamped")).toBe(true);
+    flushSync(() => more()?.click());
+    expect(body?.hasAttribute("data-clamped")).toBe(false);
+    expect(more()?.textContent).toBe("Show less");
   });
 });

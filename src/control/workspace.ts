@@ -194,9 +194,10 @@ export const makeWorkspaceHandlers = (
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
       connectThread: (id, url, caller) =>
-        runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.connect(id, url, caller.instance))),
+        runPromise(Effect.andThen(requireScope(caller, "write"), storage.threads.connect(id, url, caller.instance))),
+      threadDeliveredSeq: (id) => runPromise(storage.threads.deliveredSeq(id)),
       disconnectThread: (id, url, caller) =>
-        runPromise(Effect.andThen(requireScope(caller, "read"), storage.threads.disconnect(id, url))),
+        runPromise(Effect.andThen(requireScope(caller, "write"), storage.threads.disconnect(id, url))),
       deliverReviews: () => runPromise(storage.threads.deliver()),
       dropWebhooks: (instance) =>
         runPromise(

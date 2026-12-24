@@ -1,4 +1,4 @@
-import { Context, Effect, Predicate, Stream } from "effect";
+import { Context, Effect, Predicate, Schema, Stream } from "effect";
 import {
   DESIGN_GUIDE_MARKDOWN,
   registrationOf,
@@ -9,6 +9,8 @@ import {
   type WebhookRegistration,
   type WebhookView,
 } from "../domain/api.ts";
+import { CardId } from "../domain/board-ids.ts";
+import { HOUSE_STYLE_CARD_ID, withHouseStyle } from "../domain/house-style.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
@@ -50,7 +52,13 @@ const health = Effect.fn(function* (heldConnections: number) {
   return status;
 });
 
-const designGuide = () => Promise.resolve({ markdown: DESIGN_GUIDE_MARKDOWN });
+const HOUSE_STYLE_CARD = Schema.decodeSync(CardId)(HOUSE_STYLE_CARD_ID);
+
+const designGuide = Effect.fn(function* (caller: Caller | undefined) {
+  if (caller === undefined) return { markdown: DESIGN_GUIDE_MARKDOWN };
+  const saved = yield* readCard(HOUSE_STYLE_CARD, { raw: true }, caller);
+  return { markdown: withHouseStyle(DESIGN_GUIDE_MARKDOWN, saved === null ? null : saved.content) };
+});
 
 const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
   Stream.unwrap(
@@ -88,7 +96,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
     const run = Effect.runPromiseWith(context);
     return {
       health: () => run(health(opts.getHeldConnections())),
-      designGuide,
+      designGuide: (caller) => run(designGuide(caller)),
       sendTestCard: (caller) => run(sendTestCard(caller)),
       snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),

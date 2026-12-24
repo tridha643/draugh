@@ -4,7 +4,7 @@ import type { DomJournal } from "../engine/gesture";
 import { createSnapIndex, snapMoveIndexed, SNAP_THRESHOLD_PX } from "../engine/alignmentGuides";
 import { leaderPath } from "../engine/noteLeader";
 import { noteKey } from "../engine/notes";
-import { noteOffsetAt, noteSizeOf, resizeNote, type NoteResizeEdge } from "../engine/notePlacement";
+import { NOTE_H, noteOffsetAt, noteSizeOf, resizeNote, type NoteResizeEdge } from "../engine/notePlacement";
 import { notePosition, noteTargetBounds, openNoteBoxes, type TargetLookup } from "../engine/noteTargetBounds";
 import { isClosedShape } from "../engine/rigShapes";
 import { rotatedShapeBounds } from "../engine/inkShapeBounds";
@@ -44,7 +44,7 @@ export function buildNoteMoveGesture(
     origin,
     start: position,
     frame: noteTargetBounds(mark, targets),
-    size: noteSizeOf(mark.note),
+    size: noteSizeOf(mark),
     el: queryNoteEl(worldEl, id),
     leaderEl: queryLeaderEl(worldEl, id),
     snapIndex: createSnapIndex(snapBoxes),
@@ -130,7 +130,7 @@ export function buildNoteResizeGesture(
   const mark = present.marks.find((candidate) => candidate.id === id);
   const element = queryNoteEl(worldEl, id);
   if (!mark?.note || !element) return null;
-  const start = { w: mark.note.w ?? element.offsetWidth, h: mark.note.h ?? element.offsetHeight };
+  const start = { w: mark.note.w ?? element.offsetWidth, h: mark.note.h ?? (edge === "e" ? NOTE_H : element.offsetHeight) };
   return { kind: "note-resize", key: noteKey(mark), edge, origin, start, el: element, size: start };
 }
 
@@ -145,7 +145,7 @@ export function applyNoteResizeFrame(
   });
   if (!gesture.el) return;
   journal.style(gesture.el, "width", `${gesture.size.w}px`);
-  journal.style(gesture.el, "min-height", `${gesture.size.h}px`);
+  if (gesture.edge !== "e") journal.style(gesture.el, "min-height", `${gesture.size.h}px`);
   journal.attr(gesture.el, "data-sized", "");
   const textarea = gesture.el.querySelector("textarea");
   if (textarea) autoGrow(textarea);

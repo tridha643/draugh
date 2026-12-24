@@ -1,4 +1,4 @@
-import { Layer } from "effect";
+import { Layer, Schema } from "effect";
 import { EventBusLayer } from "../events/bus.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -162,6 +162,31 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(out.text).toContain(TEXT_FONT_FAMILIES.join(" | "));
     expect(out.text).toContain(GEO_KINDS.join(" | "));
     expect(out.structured).toEqual({ markdown: out.text });
+  });
+
+  it("get_design_guide starts without a house style, then quotes the one saved on the design-guide Card", async () => {
+    const call = harness();
+    const guide = async () => (await call("get_design_guide", {})).text.split("## Start with one idea")[0];
+    const empty = "No house style saved yet. It lives on the `design-guide` Card on Board `main`.\n\nIt starts empty.";
+    expect(await guide()).toContain(empty);
+    const saved = { id: "design-guide", kind: "md", title: "House style", baseVersion: null, idempotencyKey: "style" };
+    await call("write_card", {
+      ...saved,
+      content: "## HTML contract\n\nWarm, dense, no emoji. Costs $& per seat.",
+    });
+    expect(await guide()).toContain("> ## HTML contract\n>\n> Warm, dense, no emoji. Costs $& per seat.");
+    expect(await guide()).toContain("Follow it over this guide's advice");
+    expect(await guide()).not.toContain("It starts empty");
+    const versionOf = (card: unknown) =>
+      Schema.decodeUnknownSync(Schema.Struct({ baseVersion: Schema.String }))(card).baseVersion;
+    const baseVersion = versionOf((await call("read_card", { id: saved.id })).structured);
+    const content = `${"Long. ".repeat(2_000)}The end.`;
+    await call("write_card", { ...saved, content, baseVersion, idempotencyKey: "long" });
+    expect(await guide()).toContain("The end.");
+    const long = await call("read_card", { id: saved.id });
+    const emptied = { ...saved, content: " \n", idempotencyKey: "blank", baseVersion: versionOf(long.structured) };
+    await call("write_card", emptied);
+    expect(await guide()).toContain(empty);
   });
 
   it("rejects excess arguments with an actionable message", async () => {
@@ -1280,11 +1305,10 @@ describe("adapters/mcp/tools HTTP parity", () => {
 describe("adapters/mcp/review-tools connect_thread", () => {
   const webhookUrl = "https://relay.t3.codes/v1/hooks/906e9ed6/scheduled-task%3Aabc-1/tok_en";
 
-  it("connects and disconnects a thread for a caller who can read, and drops it with the agent", async () => {
+  it("connects and disconnects a thread for a caller who can write, and drops it with the agent", async () => {
     const call = harness();
-    const reader: Caller = { ...writer, scopes: new Set(["read"]) };
     const connect = async (disconnect?: boolean) =>
-      (await call("connect_thread", { webhookUrl, ...(disconnect === undefined ? {} : { disconnect }) }, reader))
+      (await call("connect_thread", { webhookUrl, ...(disconnect === undefined ? {} : { disconnect }) }, writer))
         .structured;
     expect(await connect()).toEqual({ boardId: "main", connected: true });
     expect(call.threads).toEqual([["main", webhookUrl, "codex@vps-1"]]);
@@ -1293,7 +1317,7 @@ describe("adapters/mcp/review-tools connect_thread", () => {
     await connect(false);
     await call.workspace.dropWebhooks(iid("claude@mac"));
     expect(call.threads).toHaveLength(1);
-    await call.workspace.dropWebhooks(reader.instance);
+    await call.workspace.dropWebhooks(writer.instance);
     expect(call.threads).toEqual([]);
   });
 
@@ -1305,12 +1329,15 @@ describe("adapters/mcp/review-tools connect_thread", () => {
     expect(threads).toEqual([]);
   });
 
-  it("needs the read scope", async () => {
-    const { workspace, threads } = harness();
-    const none: Caller = { ...writer, scopes: new Set() };
-    await expect(workspace.connectThread(DEFAULT_BOARD_ID, webhookUrl, none)).rejects.toThrow("read");
-    await expect(workspace.disconnectThread(DEFAULT_BOARD_ID, webhookUrl, none)).rejects.toThrow("read");
-    expect(threads).toEqual([]);
+  it("does not let a read-only agent take over or disconnect a board's thread", async () => {
+    const call = harness();
+    const { workspace, threads } = call;
+    const reader: Caller = { ...writer, instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    await call("connect_thread", { webhookUrl }, writer);
+    await expect(call("connect_thread", { webhookUrl: `${webhookUrl}2` }, reader)).rejects.toThrow("'write' scope");
+    await expect(workspace.connectThread(DEFAULT_BOARD_ID, `${webhookUrl}2`, reader)).rejects.toThrow("write");
+    await expect(workspace.disconnectThread(DEFAULT_BOARD_ID, webhookUrl, reader)).rejects.toThrow("write");
+    expect(threads).toEqual([["main", webhookUrl, writer.instance]]);
   });
 
   it.each([

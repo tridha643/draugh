@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Read once before publishing. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
+    "description": "Read once before publishing. Starts with the person's own house style, or how to set one up. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -765,7 +765,7 @@
   {
     "name": "connect_thread",
     "title": "Connect T3 Code thread",
-    "description": "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards.",
+    "description": "In T3 Code, send this board's reviews to your thread, even while it sleeps. First call T3's schedule_task with bindToCurrentThread: true, prompt: '{{body.review}}' and schedule: {type: 'webhook', dedupe: {replayKey: '{{body.id}}'}}. Then pass its webhookUrl here. One T3 task can serve several boards. A board sends to one thread, so connecting takes over from the last one.",
     "inputSchema": {
       "type": "object",
       "properties": {

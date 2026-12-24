@@ -14,7 +14,7 @@ export function noteObstacles(board: TargetBoard & Pick<Board, "marks">): Bounds
   const targets = targetLookup(board);
   const notes = board.marks.flatMap((mark) => {
     const position = mark.status === "resolved" ? null : notePosition(mark, targets);
-    return position ? [{ ...position, ...noteSizeOf(mark.note) }] : [];
+    return position ? [{ ...position, ...noteSizeOf(mark) }] : [];
   });
   return [...board.cards.map((card) => card.frame), ...notes];
 }
