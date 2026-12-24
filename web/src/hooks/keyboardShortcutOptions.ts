@@ -26,5 +26,6 @@ export interface UseKeyboardShortcutsOptions {
   readonly setHoverCardId: React.Dispatch<React.SetStateAction<string | null>>;
   readonly setDrawer: React.Dispatch<React.SetStateAction<Drawer | null>>;
   readonly openImagePicker: () => void;
+  readonly sendReview: () => Promise<void>;
   readonly preloadCommandPalette: () => void;
 }

@@ -1,4 +1,5 @@
 import type { ReactElement } from "react";
+import { shortcutLabel } from "../hooks/shortcutLabels";
 import type { NoteActionsController } from "../hooks/useNoteActions";
 import { MorphIcon } from "../primitives/icons";
 import type { ConnectionStatus } from "../types";
@@ -26,7 +27,7 @@ export function SendReviewButton({ notes, readonly, status }: SendReviewButtonPr
           data-sending={notes.sendingReview || undefined}
           disabled={notes.sendingReview}
           aria-busy={notes.sendingReview}
-          title="Send open review notes to subscribed agents (Claude Code, Codex, Grok Bot)"
+          title={`Send open review notes to subscribed agents (Claude Code, Codex, Grok Bot) · ${shortcutLabel("⌘Enter")}`}
           aria-label={`Send ${unsubmittedCount} ${unsubmittedCount === 1 ? "note" : "notes"} to agent`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => void notes.onSubmitReview()}

@@ -77,9 +77,9 @@ describe("sticky note tone + keys", () => {
 
   it("saves on Enter and Cmd/Ctrl+Enter, cancels on Escape, spawns on Tab, and leaves Shift+Enter as a newline", () => {
     expect(noteKeyAction({ key: "Enter", shiftKey: false })).toBe("save");
-    expect(noteKeyAction({ key: "Enter", shiftKey: false, metaKey: true })).toBe("save");
-    expect(noteKeyAction({ key: "Enter", shiftKey: false, ctrlKey: true })).toBe("save");
-    expect(noteKeyAction({ key: "Enter", shiftKey: true, metaKey: true })).toBe("save");
+    expect(noteKeyAction({ key: "Enter", shiftKey: false, metaKey: true })).toBe("send");
+    expect(noteKeyAction({ key: "Enter", shiftKey: false, ctrlKey: true })).toBe("send");
+    expect(noteKeyAction({ key: "Enter", shiftKey: true, metaKey: true })).toBe("send");
     expect(noteKeyAction({ key: "Escape", shiftKey: false })).toBe("cancel");
     expect(noteKeyAction({ key: "Enter", shiftKey: true })).toBeNull();
     expect(noteKeyAction({ key: "Enter", shiftKey: false, isComposing: true })).toBeNull();
@@ -97,6 +97,7 @@ describe("ending a sticky-note edit", () => {
   it("Escape puts the committed text back and Cmd+Enter keeps what was typed", () => {
     expect(noteEditOutcome({ ...edit, via: "cancel" })).toEqual({ kind: "keep", text: "old text" });
     expect(noteEditOutcome({ ...edit, via: "save" })).toEqual({ kind: "keep", text: "new text" });
+    expect(noteEditOutcome({ ...edit, via: "send" })).toEqual({ kind: "keep", text: "new text" });
   });
 
   it("Escape discards a brand-new note that never had text, saved or not", () => {

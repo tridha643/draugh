@@ -218,7 +218,7 @@
     "web/src/hooks/useNoteSaves.ts#createNote": "61973a5ba0a2",
     "web/src/hooks/useNoteSaves.ts#noteToSave": "c07ce3bf9979",
     "web/src/hooks/useNoteSaves.ts#persistNote": "9062b81ebd27",
-    "web/src/hooks/useNoteActions.ts#onNoteCommit": "1a3b26e486a0",
+    "web/src/hooks/useNoteActions.ts#onNoteCommit": "40175ea2688e",
     "web/src/engine/server-sync/noteWriteQueue.ts#updateNote": "e6655329eb11"
   },
   "web-outbox": {

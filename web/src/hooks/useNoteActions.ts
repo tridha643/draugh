@@ -47,6 +47,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
   const { noteToneRef, ...noteToneState } = useNoteTone(stateRef, selectionRef);
 
   const agentFeedback = useAgentFeedback(stateRef, worldRef, showToast);
+  const { onSubmitReview } = agentFeedback;
 
   const unsubmittedMarks = useMemo(() => board.marks.filter(isUnsentNote), [board.marks]);
 
@@ -126,8 +127,9 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       if (marks !== present.marks) boardState.commitBoard({ ...present, marks });
       boardState.endNoteEdit(id);
       if (outcome.kind === "discard" && saved) void boardState.client.resolveMark(id);
+      if (via === "send") void onSubmitReview();
     },
-    [setFocusMark, stateRef, worldRef],
+    [onSubmitReview, setFocusMark, stateRef, worldRef],
   );
 
   const onNoteEditing = useCallback(

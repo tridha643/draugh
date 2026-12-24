@@ -82,14 +82,14 @@ describe("sticky note keyboard contract", () => {
     expect(note.onCommit).toHaveBeenCalledWith("m1", "tighten the hero", "cancel", true);
   });
 
-  it("Cmd+Enter and Ctrl+Enter save what was typed and leave edit mode", () => {
+  it("Cmd+Enter and Ctrl+Enter send what was typed and leave edit mode", () => {
     for (const chord of [{ metaKey: true }, { ctrlKey: true }]) {
       const note = mount(SAVED);
       type(note.text, "tighten the hero and the footer");
       const event = press(note.text, { key: "Enter", ...chord });
       expect(event.defaultPrevented).toBe(true);
       expect(note.onCommit).toHaveBeenCalledTimes(1);
-      expect(note.onCommit).toHaveBeenCalledWith("m1", "tighten the hero and the footer", "save", true);
+      expect(note.onCommit).toHaveBeenCalledWith("m1", "tighten the hero and the footer", "send", true);
       expect(document.activeElement).not.toBe(note.text);
       flushSync(() => root?.unmount());
       host?.remove();
