@@ -3,7 +3,7 @@ set -euo pipefail
 
 version=0.0.18
 kit="$HOME/.local/bin/pdd-kit"
-if [[ ! -x "$kit" ]]; then
+if [[ ! -x "$kit" || $("$kit" --version) != "pdd-kit $version" ]]; then
   curl -fsSL "https://raw.githubusercontent.com/githubnext/pdd-kit/$version/scripts/install.sh" |
     bash -s -- --version "$version" --minimal
 fi
