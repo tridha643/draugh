@@ -1,8 +1,9 @@
 import { memo, useRef, useState, type ReactElement } from "react";
-import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
+import { FILE_PINS, GENERATE_PINS, INSERT_PINS, SHAPE_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import { GROUPED_TOOLS } from "../engine/toolGroups";
 import type { OverflowMenuProps } from "./OverflowMenu";
 import { Icon } from "../primitives/icons";
+import { MoreShapes } from "./MoreShapes";
 import { useOriginToward } from "./motion";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { useRovingMenu } from "./useRovingMenu";
@@ -12,6 +13,7 @@ const SECTIONS: readonly { readonly title: string; readonly hint?: string; reado
   { title: "Canvas", pins: FILE_PINS },
   { title: "Generate", pins: GENERATE_PINS },
   { title: "Insert", pins: INSERT_PINS },
+  { title: "More shapes", pins: SHAPE_PINS },
   { title: "Tools", hint: "Hold a marked button and slide to switch", pins: TOOL_PINS },
 ];
 
@@ -68,15 +70,17 @@ export const ToolTray = memo(function ToolTray({ tool, pins, canPin, customized,
     return <PinCell key={spec.id} spec={spec} pinned={pinned} disabled={GROUPED_TOOLS.has(spec.id) || (!pinned && !canPin)} onToggle={onTogglePin} />;
   };
 
+  const sections = editing ? SECTIONS.filter(({ pins: specs }) => specs !== SHAPE_PINS) : SECTIONS;
+
   return (
     <div ref={ref} className="overflow-menu tool-tray" role="menu" aria-label="All tools" onPointerDown={(e) => e.stopPropagation()} onKeyDown={onMenuKey}>
-      {SECTIONS.map(({ title, hint, pins: specs }) => (
+      {sections.map(({ title, hint, pins: specs }) => (
         <div key={title} className="tray-group" role="group" aria-label={title}>
           <div className="tray-title" role="presentation">
             {title}
             {hint && <span className="tray-hint">{editing ? "Tap to pin" : hint}</span>}
           </div>
-          <div className="tray-grid">{specs.map(cell)}</div>
+          {specs === SHAPE_PINS ? <MoreShapes tool={tool} onPick={pick} /> : <div className="tray-grid">{specs.map(cell)}</div>}
         </div>
       ))}
       <div className="overflow-foot">

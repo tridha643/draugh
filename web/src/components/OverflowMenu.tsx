@@ -1,14 +1,16 @@
 import { memo, useRef, type CSSProperties, type ReactElement } from "react";
-import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
+import { FILE_PINS, GENERATE_PINS, INSERT_PINS, SHAPE_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import { Icon } from "../primitives/icons";
+import { MoreShapes } from "./MoreShapes";
 import { useOriginToward } from "./motion";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { useRovingMenu } from "./useRovingMenu";
 
 const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSpec[] }[] = [
   { title: "Tools", pins: TOOL_PINS },
+  { title: "More shapes", pins: SHAPE_PINS },
   { title: "Insert", pins: INSERT_PINS },
   { title: "Generate", pins: GENERATE_PINS },
   { title: "Canvas", pins: FILE_PINS },
@@ -93,11 +95,15 @@ export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, cus
           <div className="overflow-section" role="presentation">
             {section.title}
           </div>
-          <div className="overflow-grid">
-            {section.pins.map((spec) => (
-              <MenuRow key={spec.id} spec={spec} tool={tool} pinned={pins.includes(spec.id)} canPin={canPin} onPick={pick} onTogglePin={onTogglePin} />
-            ))}
-          </div>
+          {section.pins === SHAPE_PINS ? (
+            <MoreShapes tool={tool} onPick={pick} />
+          ) : (
+            <div className="overflow-grid">
+              {section.pins.map((spec) => (
+                <MenuRow key={spec.id} spec={spec} tool={tool} pinned={pins.includes(spec.id)} canPin={canPin} onPick={pick} onTogglePin={onTogglePin} />
+              ))}
+            </div>
+          )}
         </div>
       ))}
       <div className="overflow-foot">

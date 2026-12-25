@@ -1,5 +1,6 @@
 import type { Tool } from "../types";
 import type { IconName } from "./iconPaths";
+import { MORE_SHAPES, SHAPE_LABELS } from "./moreShapes";
 
 export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
 
@@ -35,6 +36,8 @@ export const TOOL_PINS: readonly PinSpec[] = [
   { id: "lasso", icon: "lasso", label: "Lasso", tool: "lasso" },
 ];
 
+export const SHAPE_PINS: readonly PinSpec[] = MORE_SHAPES.map((id) => ({ id, icon: id, label: SHAPE_LABELS[id], tool: id }));
+
 export const INSERT_PINS: readonly PinSpec[] = [
   { id: "image", icon: "image", label: "Insert image", key: "9" },
   { id: "embed", icon: "embed", label: "Web embed" },
@@ -54,7 +57,7 @@ export const FILE_PINS: readonly PinSpec[] = [
   { id: "export-tldr", icon: "download", label: "Export .tldr" },
 ];
 
-export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS, ...FILE_PINS];
+export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...SHAPE_PINS, ...INSERT_PINS, ...GENERATE_PINS, ...FILE_PINS];
 export const PIN_IDS: ReadonlySet<string> = new Set(ALL_PINS.map((p) => p.id));
 
 export const DOCK_PINS_KEY = "desk.dock.pins";

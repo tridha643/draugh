@@ -59,7 +59,7 @@ export function materializeDraw(
 }
 
 const canFillShape = (kind: RoughKind | undefined): boolean =>
-  kind === "rect" || kind === "ellipse" || kind === "diamond";
+  kind !== undefined && kind !== "line" && kind !== "arrow";
 
 const connectableCard = (kind: RoughKind | undefined, hit: SnapHit | null): string | null =>
   kind === "arrow" && hit?.target.kind === "card" ? hit.target.id : null;
