@@ -1569,6 +1569,29 @@ describe("Cloudflare access rules", () => {
     assert.deepEqual([notified.status, await notified.text()], [202, ""]);
   });
 
+  it("shows anonymous visitors only the routes the main server opens in board mode", async () => {
+    const statuses = async (publicRead, paths, init) => {
+      const { h } = await setupAgents({ publicRead });
+      const { name } = await h.assets.upload(new Uint8Array([1]), "image/png");
+      const replies = paths.map((path) => h.router(new Request(ORIGIN + path.replace("ASSET", name), init)));
+      return (await Promise.all(replies)).map((res, i) => `${paths[i]} ${res.status}`);
+    };
+    const all = (paths, status) => paths.map((path) => `${path} ${status}`);
+    const shown = ["/v1/board", "/v1/cards/one", "/v1/stream", "/a/ASSET", "/p/one", "/s/one"];
+    const hidden = [
+      "/v1/workspace", "/v1/cards/one/history", "/v1/cards/one/markdown", "/v1/feed", "/v1/marks",
+      "/v1/board/history", "/v1/trace", "/health", "/guide", "/llms.txt", "/setup", "/mcp",
+    ];
+    assert.deepEqual(await statuses("board", shown), all(shown, 200));
+    assert.deepEqual(await statuses("board", hidden), all(hidden, 401));
+    assert.deepEqual(await statuses("board", ["/x/s/one", "/s/one/more"]), ["/x/s/one 401", "/s/one/more 401"]);
+    assert.deepEqual(await statuses("board", ["/a/ASSET", "/s/one"], { method: "HEAD" }), all(["/a/ASSET", "/s/one"], 200));
+    assert.deepEqual(await statuses("board", shown, { method: "DELETE" }), all(shown, 401));
+    assert.deepEqual(await statuses("off", [...shown, ...hidden]), all([...shown, ...hidden], 401));
+    const readable = [...shown, ...hidden.slice(0, -1)];
+    assert.deepEqual(await statuses("full", readable), all(readable, 200));
+  });
+
   it("closes an identity's sockets only when its token changes", async () => {
     const h = setup({ allowEnrollment: "true" });
     const issue = async (body) => h.req("/auth/grants", { method: "POST", body: JSON.stringify(body) });
