@@ -1,6 +1,6 @@
 import type { PropView } from "./engine/propView";
 import type { BindTargetKind, CardKind, HeightMode, LineRouting, MarkTargetKind, MarkTone, SnapAnchor } from "../../src/domain/board-values";
-import type { ARROWHEADS, Bounds, FILL_STYLES, TEXT_ALIGNS, Point, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
+import type { ARROWHEADS, Bounds, FILL_STYLES, GeoKind, TEXT_ALIGNS, Point, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
 import type { TextFontFamily } from "../../src/domain/text-fonts";
 
 export interface Frame extends Bounds {
@@ -220,7 +220,11 @@ export interface Board {
   readonly seq: number;
 }
 
+// why: "oval" and "note" already name the ellipse and sticky-note tools.
+export type MoreShape = Exclude<GeoKind, "oval" | "note">;
+
 export type Tool =
+  | MoreShape
   | "select"
   | "pen"
   | "highlighter"
