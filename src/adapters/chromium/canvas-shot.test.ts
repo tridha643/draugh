@@ -155,6 +155,9 @@ it("fits both axes at 2x or less and maps from the requested origin with one uni
   const capture = await Effect.runPromise(
     makeCaptureService({
       launch: async () => ({
+        inspect: async () => {
+          throw new Error("unexpected layout inspection");
+        },
         render: async (job) => Buffer.from(job.html),
       }),
     }),

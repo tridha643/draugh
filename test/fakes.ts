@@ -656,6 +656,23 @@ export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture =
       cardSizes.push(`${card.frame.w}x${card.frame.h}`);
       return render(`card:${card.id}:${palette}${scale ? `@${scale}` : ""}`);
     },
+    inspectLayout: (card, palette, options) =>
+      render(`layout:${card.id}:${palette}`).pipe(
+        Effect.map((png) => {
+          const viewport = { width: options.width ?? card.frame.w, height: card.frame.h };
+          const rect = { x: 0, y: 0, w: viewport.width, h: viewport.height };
+          const report = {
+            element: options.selector ?? "html",
+            rect,
+            visibleRect: rect,
+            styles: {},
+            overflow: [],
+            brokenAssets: [],
+            truncated: false,
+          };
+          return { viewport, report, ...(options.crop ? { crop: rect, png } : {}) };
+        }),
+      ),
     renderCanvas: (board, bounds) =>
       render(`canvas:${board.seq}:${board.palette}:${bounds.x},${bounds.y}`).pipe(
         Effect.map((png) => ({ png, width: bounds.w, height: bounds.h, pixelsPerUnit: 1 })),

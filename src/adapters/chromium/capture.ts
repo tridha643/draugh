@@ -5,7 +5,15 @@ import { CaptureService, type CaptureServiceShape } from "../../ports/capture.ts
 import { UnavailableError } from "../../ports/errors.ts";
 import { canvasSvg } from "./canvas-shot.ts";
 import { type PageRenderer, EMPTY_ORIGINS, launchPlaywright, POOL_SIZE } from "./page-renderer.ts";
-import { type RenderJob, cardJob, markCropJob, sceneSize, sceneJob, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
+import {
+  type RenderJob,
+  cardJob,
+  layoutJob,
+  markCropJob,
+  sceneSize,
+  sceneJob,
+  DEVICE_SCALE_FACTOR,
+} from "./mark-crop.ts";
 
 const RETRY_AFTER_SECONDS = 10;
 
@@ -48,7 +56,7 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
     };
 
     // why: prepare the document inside the pool, so highlighting and image jobs share its limit.
-    const render = (prepare: () => RenderJob | Promise<RenderJob>): Effect.Effect<Uint8Array, UnavailableError> =>
+    const withRenderer = <A>(run: (ready: PageRenderer) => Promise<A>): Effect.Effect<A, UnavailableError> =>
       Effect.acquireUseRelease(
         Effect.sync(() => {
           inFlight += 1;
@@ -57,7 +65,7 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
           Effect.tryPromise({ try: acquireRenderer, catch: unavailable("chromium capture is offline") }).pipe(
             Effect.flatMap((ready) =>
               Effect.tryPromise({
-                try: async () => ready.render(await prepare()),
+                try: () => run(ready),
                 catch: unavailable("chromium capture failed"),
               }),
             ),
@@ -68,6 +76,9 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
           }),
       ).pipe(pool.withPermits(1));
 
+    const render = (prepare: () => RenderJob | Promise<RenderJob>) =>
+      withRenderer(async (ready) => ready.render(await prepare()));
+
     const status = (): CaptureStatus => {
       if (offline) return "offline";
       return inFlight >= POOL_SIZE ? "busy" : "ready";
@@ -77,6 +88,8 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
       status: () => Effect.sync(status),
       renderCard: (card, palette, scale = FULL_SNAPSHOT_SCALE) => render(() => cardJob(card, palette, scale)),
       renderMarkCrop: (mark, board) => render(() => markCropJob(mark, board)),
+      inspectLayout: (card, palette, options) =>
+        withRenderer(async (ready) => ready.inspect(await layoutJob(card, palette, options.width), options)),
       renderCanvas: (board, bounds) => {
         const size = sceneSize(bounds);
         return render(() => sceneJob(size, board.palette, canvasSvg(board, bounds))).pipe(

@@ -69,11 +69,16 @@ const mark: MarkRecord = {
   resolvedAt: null,
 };
 
+const inspect = async (): Promise<never> => {
+  throw new Error("unexpected layout inspection");
+};
+
 const gatedRenderer = () => {
   const jobs: RenderJob[] = [];
   const pending: Array<() => void> = [];
   const waiters: Array<{ readonly n: number; readonly resolve: () => void }> = [];
   const renderer: PageRenderer = {
+    inspect,
     render: (job) =>
       new Promise((resolve) => {
         jobs.push(job);
@@ -110,7 +115,7 @@ describe("adapters/chromium/capture", () => {
   it("shrinks the whole page for a smaller snapshot instead of narrowing its layout", async () => {
     const jobs: RenderJob[] = [];
     const capture = await run(
-      makeCaptureService({ launch: async () => ({ render: async (job) => (jobs.push(job), bytes("png")) }) }),
+      makeCaptureService({ launch: async () => ({ inspect, render: async (job) => (jobs.push(job), bytes("png")) }) }),
     );
     await run(capture.renderCard(card(), "night", 0.5));
     expect(jobs).toMatchObject([{ width: 81, height: 60 }]);
@@ -162,7 +167,7 @@ describe("adapters/chromium/capture", () => {
       makeCaptureService({
         launch: async (onExit) => {
           const id = exits.push(onExit);
-          return { render: async () => bytes(`browser-${id}`) };
+          return { inspect, render: async () => bytes(`browser-${id}`) };
         },
       }),
     );
@@ -174,7 +179,9 @@ describe("adapters/chromium/capture", () => {
 
   it("maps a renderer crash to UnavailableError", async () => {
     const capture = await run(
-      makeCaptureService({ launch: async () => ({ render: () => Promise.reject(new Error("page crashed")) }) }),
+      makeCaptureService({
+        launch: async () => ({ inspect, render: () => Promise.reject(new Error("page crashed")) }),
+      }),
     );
     expect(await run(Effect.flip(capture.renderCard(card(), "night")))).toMatchObject({
       _tag: "UnavailableError",

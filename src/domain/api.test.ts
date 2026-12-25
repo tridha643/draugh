@@ -53,6 +53,7 @@ const HANDLER_NAMES = [
   "snapshot",
   "getCards",
   "getCard",
+  "inspectCardLayout",
   "getCardPng",
   "getCardPngInputs",
   "putCard",
@@ -182,7 +183,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(42);
+    expect(new Set(HANDLER_NAMES).size).toBe(43);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {

@@ -32,6 +32,7 @@ import {
   ShapeId,
 } from "./canvas-shapes.ts";
 import { BaseVersion, CardId, InstanceId, MarkId, Seq } from "./board-ids.ts";
+import type { CardLayout, LayoutOptions } from "./card-layout.ts";
 import { CardKind, CardMeta, HtmlKits } from "./card-meta.ts";
 import { Edge, HexColor } from "./card-edges.ts";
 import { Frame, HeightMode, Palette, Scope } from "./board.ts";
@@ -654,6 +655,7 @@ export interface DeskApiHandlers {
   readonly snapshot: (query: BoardSnapshotQuery, caller: Caller) => Promise<BoardListView>;
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
+  readonly inspectCardLayout: (id: CardId, options: LayoutOptions, caller: Caller) => Promise<CardLayout | null>;
   readonly getCardPng: (id: CardId, view?: SnapshotView) => Promise<Uint8Array | null>;
   readonly getCardPngInputs: (id: CardId, view: SnapshotView) => Promise<string | null>;
   readonly putCard: (
@@ -1258,8 +1260,7 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 ## Card layout
 
-- Omit \`frame\`. Children line up beside their parent, growing outward. Cards placed
-  by hand overlap once they render.
+- Omit \`frame\`. Children line up beside their parent, growing outward. Manual placement risks overlap.
 - Name the branch and finding in each title (“Closed · Signatures block valid events”).
   Keep sibling titles distinct.
 - Use \`fork_card\` for alternatives. Each card has at most one parent. Avoid cycles.
@@ -1378,7 +1379,7 @@ Identical bytes have the same id. At 512 MiB, unreferenced assets go first.
 
 Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`list_marks\`,
-\`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
+\`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`inspect_card_layout\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`create_instances\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`rename_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
