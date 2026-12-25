@@ -1581,6 +1581,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const envelope = JSON.stringify({ filename: "a.txt", dataBase64: "aGk=" });
     assert.deepEqual(await upload(envelope), { ...file, deduplicated: false });
     assert.deepEqual(await upload(envelope), { ...file, deduplicated: true });
+    const text = await h.req("/v1/assets", { method: "POST", headers: { "content-type": "text/plain" }, body: envelope });
+    assert.equal((await text.json()).bytes, envelope.length);
   });
 
   it("saves which version and values of a Card a Mark is about", async () => {
@@ -1610,6 +1612,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const edit = async (body) => state(await (await send(`/v1/marks/${shown.id}`, body, "PATCH")).json());
     assert.deepEqual(await edit({ text: "Wider", target: { ...target, w: 90 } }), { cardRev: 1, view });
     assert.deepEqual(await edit({ target: { ...target, element } }), { cardRev: 1, view: undefined });
+    const repicked = { ...element, view: { rev: 7, props: {} } };
+    assert.deepEqual(await edit({ target: { ...target, element: repicked } }), { cardRev: 7, view: undefined });
     assert.deepEqual(await edit({ target: { ...target, cardId: "two" } }), { cardRev: 2, view: undefined });
     assert.deepEqual(await edit({ target: { ...target, cardId: null } }), { cardRev: undefined, view: undefined });
 
