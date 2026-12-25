@@ -58,6 +58,19 @@ describe("control/auth", () => {
     expect(status).toEqual({ status: "pending" });
   });
 
+  it("rounds a fractional wait up to whole polls", async () => {
+    const { run } = harness();
+    const status = await run(
+      Effect.gen(function* () {
+        const ticket = yield* enrollAgent(request);
+        const fiber = yield* Effect.forkChild(pollAgentEnrollment(ticket.enrollmentId, 1.5));
+        yield* TestClock.adjust("2 seconds");
+        return yield* Fiber.join(fiber);
+      }),
+    );
+    expect(status).toEqual({ status: "pending" });
+  });
+
   it("404s on an unknown enrollment", async () => {
     const { fail } = harness();
     expect((await fail(pollAgentEnrollment("enr-404")))._tag).toBe("NotFoundError");
