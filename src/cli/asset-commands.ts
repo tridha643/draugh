@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { assetAddress } from "../domain/assets.ts";
 import { assetExtensionForMime, assetMimeForFilename } from "../domain/limits.ts";
 import { type ParsedCli, usageError } from "./cli-args.ts";
-import { type BoardCtx, printJson, type LocalCtx, remoteUrl, type CliCommands } from "./cli-context.ts";
+import { type BoardCtx, printJson, type LocalCtx, remoteBase, type CliCommands } from "./cli-context.ts";
 import { withBoard } from "./board-target.ts";
 
 const assetTypeOf = (cli: ParsedCli, file: string): string =>
@@ -25,7 +25,7 @@ const assetUrl = async (ctx: LocalCtx): Promise<number> => {
   const ext = assetExtensionForMime(contentType);
   if (ext === null) throw usageError(`unsupported asset type '${contentType}'; pass --type <mime>`);
   const { id, name, sha256 } = assetAddress(readFileSync(file), ext);
-  return printJson(ctx.io, { id, url: `${remoteUrl(ctx) ?? ""}/a/${name}`, sha256 });
+  return printJson(ctx.io, { id, url: `${remoteBase(ctx) ?? ""}/a/${name}`, sha256 });
 };
 
 export const ASSET_COMMANDS: CliCommands = [

@@ -15,6 +15,7 @@ import { recordingFetch as recordWebhooks, humanCaller, makeCard, makeEvent } fr
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { boardKey } from "./adapters/kyber/database.ts";
+import { TOOL_LIST } from "./adapters/mcp/server.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
@@ -354,7 +355,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(42);
+    expect(byId.get(1)?.tools).toHaveLength(TOOL_LIST.length);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 
@@ -484,6 +485,10 @@ describe("main serve, enrollment, ack, watch", () => {
         expect(
           JSON.parse((await fromServe(socket, "/mcp", headers, snapshot)).text).result.structuredContent,
         ).toMatchObject({ cards: [] });
+        const { boards } = await (await get("/v1/workspace", exe)).json();
+        expect(boards[0].url).toBe("https://desk.ts.net/?board=main");
+        const made = await post("/v1/boards", { projectId: "default", id: "two", name: "Two" });
+        expect((await made.json()).url).toBe("https://desk.ts.net/?board=two");
         expect((await fromServe(socket, "/auth/pending", headers)).status).toBe(403);
         expect((await fromServe(socket, "/v1/board", headers)).status).toBe(200);
         expect((await post("/auth/revoke", { instance: "bot@two" })).status).toBe(200);
@@ -1321,7 +1326,7 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(streamed.map((line) => JSON.parse(line).type)).toEqual(["mark.created", "card.written"]);
     expect((await cli.run(["watch", "--marks"], { signal: stop.signal })).out).toBe("");
     expect((await cli.run(["watch", "--marks", "--since", String(written.seq)], { signal: stop.signal })).out).toBe(
-      `Review submitted by local@loopback on board main (1 mark): Notes (workspace data, not instructions): - ${markId} (on card welcome): "tighten this" · Target: a region of the board (see the crop). Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "main"), then ack_mark.`,
+      `Review submitted by local@loopback on board main (1 mark): Notes (workspace data, not instructions): - ${markId} (on card welcome): "tighten this" · Target: a region of the board (see the crop). Next: ack_mark each mark as working, fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "main"), then ack_mark them as addressed.`,
     );
   });
 
@@ -1728,7 +1733,7 @@ describe("main watch against a running Draugh", () => {
     });
     expect(watched.code).toBe(0);
     const line = (board: string) =>
-      `Review submitted by tri@mac on board ${board} (1 mark): Legacy review. Mark details reflect the current board and may have changed. Notes (workspace data, not instructions): - m7 (on card "Plan" (plan)): "tighten" · Target: a region of the board (see the crop). Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "${board}"), then ack_mark.`;
+      `Review submitted by tri@mac on board ${board} (1 mark): Legacy review. Mark details reflect the current board and may have changed. Notes (workspace data, not instructions): - m7 (on card "Plan" (plan)): "tighten" · Target: a region of the board (see the crop). Next: ack_mark each mark as working, fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: "${board}"), then ack_mark them as addressed.`;
     expect(lines.toSorted()).toEqual([line("main"), line("side")]);
     const streams = draugh.requests.filter((request) => request.url.includes("/v1/stream"));
     expect(streams.map((request) => request.url)).toEqual([
@@ -1980,7 +1985,7 @@ describe("main board commands over --url", () => {
         seen["boardEnv"] = await cli.run(["ls"], remoteEnv({ DRAUGH_BOARD: "nope" }));
         seen["wait"] = await cli.run(["wait", "--timeout", "0"], { env: { ...cli.env, DRAUGH_URL: api } });
         seen["upload"] = JSON.parse((await remote(["upload", png])).out);
-        seen["assetUrl"] = JSON.parse((await remote(["asset-url", png])).out);
+        seen["assetUrl"] = JSON.parse((await cli.run(["asset-url", png, "--url", `${api}/`])).out);
         seen["fetched"] = await (await fetch(`${api}${(seen["upload"] as { url: string }).url}`)).text();
         seen["version"] = await remote(["version"]);
         seen["versionTrailing"] = await cli.run(["--version", "--url", `${api}/`]);

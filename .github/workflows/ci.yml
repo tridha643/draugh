@@ -54,7 +54,6 @@ jobs:
           done
           exit "$rc"
 
-  # The 16 test shards can start alongside static checks, TLA+, the web build and mutation planning.
   test:
     name: Backend tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -106,6 +105,27 @@ jobs:
           path: ${{ env.TLA_CACHE }}
           key: tla-${{ github.run_id }}-${{ github.run_attempt }}
 
+  model-breaks:
+    name: Model breaks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: models
+        run: git diff --quiet origin/main...HEAD -- 'models/*.tla.ts' || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.models.outputs.changed == 'true'
+        uses: ./.github/actions/setup
+      # Some models import web/src, which needs web's own dependencies.
+      - if: steps.models.outputs.changed == 'true'
+        run: pnpm --dir web install --frozen-lockfile
+      - if: steps.models.outputs.changed == 'true'
+        run: node scripts/model-breaks.mjs --changed-since origin/main
+
+  # One slow test file sets the time, so more shards finish no sooner. They only take job slots from other pull requests.
   web-test:
     name: Web tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -113,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -221,7 +241,8 @@ jobs:
           path: .fallow/mutation/results.json
           key: ${{ needs.mutate-plan.outputs.cache }}${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ needs.mutate-plan.outputs.cache }}
-      - run: node scripts/mutation-shards.mjs --run-shard
+      # A shard that runs out of time fails but keeps its results, so a re-run or the next push continues from them.
+      - run: node scripts/mutation-shards.mjs --run-shard --time-budget ${{ inputs.full_mutations && '80m' || '15m' }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

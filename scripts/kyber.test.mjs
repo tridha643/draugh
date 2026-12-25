@@ -27,7 +27,11 @@ test("setup removes only abandoned test databases before starting another", asyn
   const removed = [];
   execFileSync.mockImplementation((command, args) => {
     expect(command).toBe("docker");
-    if (args[0] === "run") throw new Error("starting next database");
+    if (args[0] === "run") {
+      const flags = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"];
+      expect(args.slice(-7)).toEqual(["postgres", ...flags]);
+      throw new Error("starting next database");
+    }
     if (args[0] === "ps") {
       expect(args).toEqual(["ps", "-a", "--filter", "label=draugh.test.pid", "--format", '{{.Names}} {{.Label "draugh.test.pid"}}']);
       return "running 101\nprotected 102\ndraugh-kyber 103\norphan 103";
@@ -45,6 +49,25 @@ test("setup removes only abandoned test databases before starting another", asyn
     ["rm", "-fv", "draugh-test-103-2"],
     ["volume", "rm", "-f", "draugh-test-103-2"],
   ]);
+});
+
+test.each([
+  ["a filter that matches no database test", ["src/domain/board.test.ts"], false, false],
+  ["a filter that matches a database test", ["src/domain/board.test.ts", "src/adapters/kyber/store.test.ts"], false, true],
+  ["no filter", undefined, false, true],
+  ["watch mode", ["src/domain/board.test.ts"], true, true],
+])("setup with %s", async (_, filenamePattern, watch, starts) => {
+  vi.stubEnv("DRAUGH_TEST_DATABASE_URL", undefined);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    execFileSync.mockReset();
+  });
+  execFileSync.mockImplementation(() => {
+    throw new Error("starting database");
+  });
+  const globTestSpecifications = async (filters) => filters.map((moduleId) => ({ moduleId }));
+  const run = setup({ vitest: { filenamePattern, config: { watch }, globTestSpecifications } });
+  await (starts ? expect(run).rejects.toThrow("starting database") : expect(run).resolves.toBeUndefined());
 });
 
 let nextMachine = 0;
@@ -132,6 +155,7 @@ describe.concurrent("kyber containers", () => {
     try {
       const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
       expect(row.temporary).toBe(true);
+      expect(await sql`show fsync`).toEqual([{ fsync: "on" }]);
     } finally {
       await sql.end();
     }

@@ -53,6 +53,7 @@ export interface BoardSummaryView {
   readonly id: BoardId;
   readonly projectId: ProjectId;
   readonly name: string;
+  readonly url?: string;
   readonly settled: boolean;
   readonly settledAt: string | null;
   readonly cardCount: number;
@@ -130,11 +131,12 @@ export const applyBoardPatch = (board: BoardRecord, patch: UpdateBoardRequest, n
 
 const settleFields = (settled: boolean, now: string) => ({ settled, settledAt: settled ? now : null });
 
-export const boardSummaryView = (board: BoardRecord, state: BoardSummary): BoardSummaryView => ({
+export const boardSummaryView = (board: BoardRecord, state: BoardSummary, origin?: string): BoardSummaryView => ({
   ...(board.generation === undefined ? {} : { generation: board.generation }),
   id: board.id,
   projectId: board.projectId,
   name: board.name,
+  ...(origin === undefined ? {} : { url: `${origin}/?board=${board.id}` }),
   settled: board.settled,
   settledAt: board.settledAt,
   cardCount: state.cards.length,

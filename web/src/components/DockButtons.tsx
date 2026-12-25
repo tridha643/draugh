@@ -33,7 +33,7 @@ export const DockToolButton = memo(function DockToolButton({ spec, active, locke
     <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
       <IconButton
         icon={spec.icon}
-        label={`${spec.label} (${shortcutLabel(spec.key)})`}
+        label={spec.key ? `${spec.label} (${shortcutLabel(spec.key)})` : spec.label}
         active={active}
         instant={instant}
         suppressTitle

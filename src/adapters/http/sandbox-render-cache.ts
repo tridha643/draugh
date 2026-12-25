@@ -28,7 +28,7 @@ const contentIdentity = (card: SandboxCard, prefix: string): string =>
     : createHash("sha256").update(prefix).update(card.content).digest("base64url");
 
 const bodyKey = (card: SandboxCard, assetOrigin: string): string =>
-  contentIdentity(card, JSON.stringify([card.kind, card.title, card.meta, assetOrigin]));
+  contentIdentity(card, JSON.stringify([card.id, card.kind, card.title, card.meta, assetOrigin]));
 
 const renderKey = (
   card: SandboxCard,
