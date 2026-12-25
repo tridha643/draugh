@@ -1,6 +1,6 @@
 /** Batching and verdict-cache helpers for parallel TLA+ model checking. */
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 /** Splits files into solo heavy items plus fixed-size batches for the remaining small items. */
@@ -75,4 +75,27 @@ export function modelKey(model, salt, locked) {
     }
   }
   return hash.update(JSON.stringify(lockedPackages(locked, packages))).digest("hex");
+}
+
+/** Reads the keys of models that passed. A missing or damaged file means no model has passed yet. */
+export function readVerdicts(file) {
+  try {
+    return new Set(JSON.parse(readFileSync(file)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Saves `current` after the newest verdicts already there, which may belong to other worktrees. */
+export function saveVerdicts(file, current) {
+  const others = readVerdicts(file).difference(new Set(current));
+  const draft = `${file}.${process.pid}`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(draft, JSON.stringify([...others, ...current].slice(-1_000)));
+    // A rename keeps other worktrees from reading half a file.
+    renameSync(draft, file);
+  } catch (error) {
+    console.warn(`The next run checks these models again: ${error.message}`);
+  }
 }
