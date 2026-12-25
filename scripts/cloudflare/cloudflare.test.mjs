@@ -836,7 +836,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       ],
     });
     const lifted = await patch({ deleteFrameIds: ["middle", "inner", "loop-a", "loop-b"], patchFrames: [{ id: "outer", dx: 100 }] });
-    assert.deepEqual(lifted.ink.slice(0, 2), [at("deep", { parentId: "outer", x1: 100, x2: 109 }), at("free")]);
+    assert.deepEqual(lifted.ink, [at("deep", { parentId: "outer", x1: 100, x2: 109 }), at("free"), at("looped")]);
     assert.deepEqual(lifted.frames, [frame("outer", { x: 100 }), frame("beside", { parentId: "outer", x: 100 })]);
 
     const { frames: [, , made] } = await patch({ upsertFrames: [{ name: "New", x: 0, y: 0, w: 9, h: 9 }] });

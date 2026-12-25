@@ -471,11 +471,16 @@ function carryContents(frames, shapes, framePatches, shapePatches) {
   return { frames: carry(frames, frameMoves.byItem), shapes: carry(shapes, shapeMoves.byItem) };
 }
 
-/** Moves an item out of deleted frames, into the nearest frame around them that is left. */
+/** Moves an item out of deleted frames, into the nearest frame around them that is left. Frames can sit in a loop. */
 function liftOut(item, deletedParents) {
+  const unvisited = new Map(deletedParents);
   let { parentId } = item;
-  for (let hops = 0; hops < deletedParents.size && deletedParents.has(parentId); hops += 1) parentId = deletedParents.get(parentId);
-  return parentId === item.parentId ? item : { ...item, parentId };
+  while (deletedParents.has(parentId)) {
+    const outer = unvisited.get(parentId);
+    unvisited.delete(parentId);
+    parentId = outer;
+  }
+  return { ...item, parentId };
 }
 
 /** `editCanvas` in src/control/canvas.ts without its checks on locks, nesting and size. */
