@@ -109,6 +109,7 @@ afterEach(() => {
   } else {
     (Element.prototype as { moveBefore?: unknown }).moveBefore = origMoveBefore;
   }
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -448,7 +449,8 @@ it("reverts to a picked older revision after confirmation and reports the outcom
   const onNotify = vi.fn();
   const onReverted = vi.fn();
   const client = fakeClient();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
   openDive({ client, onNotify, onReverted, ordered: ORDERED });
   await vi.waitFor(() => expect(document.querySelectorAll(".rev-pill")).toHaveLength(2));
   expect(document.querySelector("h2.dive-title")?.textContent).toBe("Hero");
