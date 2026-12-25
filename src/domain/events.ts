@@ -1,5 +1,5 @@
 import { WEBHOOK_EVENTS, type DeskEvent, type WebhookEvent } from "./api.ts";
-import type { MarkTargetRef, PickedView } from "./mark-record.ts";
+import type { MarkRecord, MarkTargetRef, PickedView } from "./mark-record.ts";
 
 const WEBHOOK_EVENT_BY_TYPE: ReadonlyMap<DeskEvent["type"], WebhookEvent> = new Map([
   ["review.submitted", "review.submitted"],
@@ -93,6 +93,14 @@ export const markDigest = (mark: MarkFields): MarkDigest => {
     ...(mark.target.ref ? { ref: mark.target.ref } : {}),
     ...(view === undefined ? {} : { view }),
     ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
+  };
+};
+
+export const reviewMarks = (marks: ReadonlyArray<MarkRecord>) => {
+  const cards = new Set(marks.map((mark) => mark.target.cardId));
+  return {
+    cardId: cards.size === 1 ? (marks[0]?.target.cardId ?? null) : null,
+    marks: marks.map((mark) => ({ ...markDigest(mark), id: mark.id, cardId: mark.target.cardId, author: mark.author })),
   };
 };
 

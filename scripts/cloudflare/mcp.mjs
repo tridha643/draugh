@@ -1,4 +1,5 @@
 import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
+import { EVENTS_METHODS } from "../../src/adapters/mcp/events.ts";
 import { WORKER_HOUSE_STYLE, workerDesignGuide } from "../../src/adapters/cloudflare/house-style.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
@@ -212,6 +213,10 @@ const RPC_METHODS = {
   ping: (id) => jsonRpcResult(id, {}),
   "tools/list": (id) => jsonRpcResult(id, { tools: TOOLS }),
   "tools/call": (id, params, ctx) => callTool(id, params, ctx),
+  "events/poll": async (id, params, { store, caller }) => {
+    requireScope(caller, "read");
+    return { jsonrpc: "2.0", id, ...(await EVENTS_METHODS.get("events/poll")(params, store.eventSource, caller)) };
+  },
 };
 
 function isValidRpc(payload) {

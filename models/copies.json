@@ -124,7 +124,7 @@
     "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76"
   },
   "review-receipts": {
-    "src/control/submit-feedback.ts#submitFeedback": "de8b8f50b0b2",
+    "src/control/submit-feedback.ts#submitFeedback": "dc2964c6f576",
     "src/adapters/kyber/store.ts#submitMarks": "093a4b29ca5d",
     "src/ports/review.ts#isPendingReviewMark": "e3572ec125d8",
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90"
