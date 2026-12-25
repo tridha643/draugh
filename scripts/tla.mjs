@@ -46,12 +46,14 @@ if (files.length === 0) {
 const flags = extraFlags.length > 0 ? extraFlags : ["-noTE"];
 const cacheFile = process.env.TLA_CACHE ?? join(homedir(), ".cache/draugh/tla.json");
 const keys = new Map();
+let keyOf = () => null;
 const verdicts = readVerdicts(cacheFile);
 if (cacheFile) {
   const shared = ["tsconfig.json", "web/tsconfig.json", "scripts/tla.mjs", "scripts/tla-lib.mjs"];
   const salt = JSON.stringify([process.version, flags, shared.map((file) => readFileSync(file, "utf8"))]);
   const locked = lockEntries(["pnpm-lock.yaml", "web/pnpm-lock.yaml"].map((file) => readFileSync(file, "utf8")).join("\n"));
-  for (const file of files) keys.set(file, modelKey(file, salt, locked));
+  keyOf = (file) => modelKey(file, salt, locked);
+  for (const file of files) keys.set(file, keyOf(file));
 }
 const pending = files.filter((file) => !verdicts.has(keys.get(file)));
 
@@ -73,13 +75,16 @@ let passed = 0;
 const failures = [];
 const started = performance.now();
 
+// why: a model edited during the run may have passed in a different version than its key names.
+const isUnedited = (file) => keyOf(file) === keys.get(file);
+
 const worker = async () => {
   while (next < batches.length) {
     const batch = batches[next++];
     const result = await runBatch(batch, flags);
     if (result.code === 0) {
       passed += batch.length;
-      for (const file of batch) verdicts.add(keys.get(file));
+      for (const file of batch.filter(isUnedited)) verdicts.add(keys.get(file));
     } else failures.push(result);
   }
 };
