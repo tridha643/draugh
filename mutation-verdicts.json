@@ -535,6 +535,11 @@
       "review_key": "87e45bbbc63ee523",
       "verdict": "equivalent",
       "note": "requireLoneSection runs only when planHighlight has found a section at targets[0]. The array length is therefore at least one, so > 1 and != 1 reject exactly the same lengths. HighlightFields also rejects empty targets."
+    },
+    {
+      "review_key": "0855c77d15e7f401",
+      "verdict": "equivalent",
+      "note": "breaksOf parses text that has no file. ScriptKind.TS sets how it is parsed, and nothing reads the file name."
     }
   ]
 }
