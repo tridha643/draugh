@@ -181,6 +181,7 @@ afterEach(() => {
   flushSync(() => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 it("does not signal readiness to a new viewer when the old board finishes loading", async () => {

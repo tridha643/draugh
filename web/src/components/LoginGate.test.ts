@@ -196,7 +196,8 @@ it.each(["exe.dev", "tailscale", "cloudflare"])(
     await vi.waitFor(() => expect(host.querySelector('input[type="password"]')).toBeNull());
     button("Copy message").click();
     expect(writeText.mock.calls[2]?.[0]).toBe(prompt);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
     button("Replace Instinct token").click();
     expect(confirm).toHaveBeenCalledOnce();
     expect(posts).toHaveLength(1);
