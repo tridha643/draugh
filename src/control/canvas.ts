@@ -13,7 +13,8 @@ import type {
 import { agentColorOf, type AgentPrimitive } from "../domain/canvas-shapes.ts";
 import type { BoardSummary } from "../domain/board.ts";
 import type { CardId } from "../domain/board-ids.ts";
-import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
+import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
+import { freeOrphan } from "../domain/canvas-nesting.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
 import { connectorWarnings, followBindings, boundsTouch } from "../domain/canvas.ts";

@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
+import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { workerMarkPage, workerReviewMarks } from "../../src/adapters/cloudflare/mark-pages.ts";
 
@@ -120,6 +121,12 @@ function slugId(raw, fallback) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
   return cleaned || `${fallback}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function boardName(raw) {
+  const name = String(raw ?? "").trim();
+  if (!name) throw new StorageError(400, "bad_request", "board name is required");
+  return name;
 }
 
 function uniqueSlug(list, name, fallback) {
@@ -484,7 +491,11 @@ function liftOut(item, deletedParents) {
   return parentId === item.parentId ? item : { ...item, parentId };
 }
 
-/** `editCanvas` in src/control/canvas.ts without its checks on locks, nesting and size. */
+function refuseCanvas(problem) {
+  if (problem !== null) throw new StorageError(400, "bad_request", problem);
+}
+
+/** Like `editCanvas` in src/control/canvas.ts. Boards saved before frames were checked can hold items whose frame is gone. */
 function editCanvas(state, body) {
   const edited = (items, { upserts, patches, deletes }, noun, prefix) => {
     const upserted = upsertMapItems(items, [], withIds(itemsIn(upserts), items, prefix));
@@ -493,14 +504,16 @@ function editCanvas(state, body) {
   // The Worker's own MCP tool used to call the lists of ids deleteShapes and deleteFrames.
   const shapeEdits = { upserts: body.upsertShapes, patches: itemsIn(body.patchShapes), deletes: body.deleteShapeIds ?? body.deleteShapes };
   const frameEdits = { upserts: body.upsertFrames, patches: itemsIn(body.patchFrames), deletes: body.deleteFrameIds ?? body.deleteFrames };
-  const frames = edited(state.canvasFrames, frameEdits, "frame", "fr-");
-  const shapes = edited(state.canvasShapes, shapeEdits, "shape", "sh-");
+  const before = withoutOrphans(state);
+  const frames = edited(before.canvasFrames, frameEdits, "frame", "fr-");
+  const shapes = edited(before.canvasShapes, shapeEdits, "shape", "sh-");
   const kept = new Set(frames.map((frame) => frame.id));
-  const deletedParents = new Map(state.canvasFrames.filter((frame) => !kept.has(frame.id)).map((frame) => [frame.id, frame.parentId]));
+  const deletedParents = new Map(before.canvasFrames.filter((frame) => !kept.has(frame.id)).map((frame) => [frame.id, frame.parentId]));
   const lift = (item) => liftOut(item, deletedParents);
   const arranged = carryContents(frames.map(lift), shapes.map(lift), frameEdits.patches, shapeEdits.patches);
-  state.canvasFrames = arranged.frames;
-  state.canvasShapes = arranged.shapes;
+  const after = { canvasFrames: arranged.frames, canvasShapes: arranged.shapes };
+  refuseCanvas(canvasProblem(after) ?? canvasLockProblem(before, after));
+  Object.assign(state, after);
 }
 
 function differences(before, after) {
@@ -872,8 +885,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     createBoard({ projectId = DEFAULT_PROJECT_ID, name }) {
-      const cleanName = String(name ?? "").trim();
-      if (!cleanName) throw new StorageError(400, "bad_request", "board name is required");
+      const cleanName = boardName(name);
       return storage.transactionSync(() => {
         const registry = readRegistry();
         if (!registry.projects.some((p) => p.id === projectId)) throw new StorageError(404, "not_found", `project ${projectId} not found`);
@@ -894,7 +906,7 @@ export function createWorkspaceStorage(storage) {
         if (!board) throw new StorageError(404, "not_found", `board ${boardId} not found`);
         const projectId = patch.projectId ?? board.projectId;
         if (!registry.projects.some((p) => p.id === projectId)) throw new StorageError(404, "not_found", `project ${projectId} not found`);
-        if (typeof patch.name === "string" && patch.name.trim()) board.name = patch.name.trim();
+        if (patch.name !== undefined) board.name = boardName(patch.name);
         if (typeof patch.settled === "boolean") board.settled = patch.settled;
         board.projectId = projectId;
         writeRegistry(registry);
@@ -1094,6 +1106,8 @@ export function createWorkspaceStorage(storage) {
         }
         if (Array.isArray(body?.ink)) state.canvasShapes = body.ink;
         if (Array.isArray(body?.frames)) state.canvasFrames = body.frames;
+        Object.assign(state, withoutOrphans(state));
+        refuseCanvas(canvasProblem(state));
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
       });
     },

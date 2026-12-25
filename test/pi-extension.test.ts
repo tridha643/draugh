@@ -274,6 +274,7 @@ describe("extensions/draugh registration", () => {
       "draugh_upload_asset",
       "draugh_list_projects",
       "draugh_create_board",
+      "draugh_rename_board",
       "draugh_settle_board",
     ]);
     for (const tool of tools.values()) {
@@ -655,6 +656,10 @@ describe("extensions/draugh HTTP wiring", () => {
 
     const workspace = jsonOf<{ boards: ReadonlyArray<{ id: string; settled: boolean }> }>(await run("list_projects"));
     expect(workspace.boards.map((b) => b.id).sort()).toEqual(["main", "retro", "side"]);
+    expect(jsonOf<{ id: string; name: string }>(await run("rename_board", { name: "Look back" }))).toMatchObject({
+      id: "retro",
+      name: "Look back",
+    });
     expect(jsonOf<{ id: string; settled: boolean }>(await run("settle_board"))).toMatchObject({
       id: "retro",
       settled: true,
@@ -819,6 +824,8 @@ describe("extensions/draugh request shape", () => {
     expect(await route("create_board", { name: "Retro", projectId: "work", id: "r1" })).toBe(
       'POST /v1/boards {"projectId":"work","name":"Retro","id":"r1"}',
     );
+    expect(await route("rename_board", { name: "New" })).toBe('PATCH /v1/boards/ghost%20board {"name":"New"}');
+    expect(await route("rename_board", { boardId: "side", name: "New" })).toBe('PATCH /v1/boards/side {"name":"New"}');
     expect(await route("settle_board")).toBe('PATCH /v1/boards/ghost%20board {"settled":true}');
     expect(await route("settle_board", { boardId: "side", settled: false })).toBe(
       'PATCH /v1/boards/side {"settled":false}',
