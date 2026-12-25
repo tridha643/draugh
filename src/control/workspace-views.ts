@@ -32,9 +32,10 @@ interface WorkspaceViewDeps {
     NotFoundError | InternalError
   >;
   readonly currentPalette: () => Effect.Effect<Palette, InternalError>;
+  readonly boardOrigin: string | undefined;
 }
 
-export const makeWorkspaceViews = ({ readRegistry, readBoards, currentPalette }: WorkspaceViewDeps) => {
+export const makeWorkspaceViews = ({ readRegistry, readBoards, currentPalette, boardOrigin }: WorkspaceViewDeps) => {
   let cachedWorkspace: {
     readonly registry: WorkspaceRegistry;
     readonly palette: Palette;
@@ -65,7 +66,7 @@ export const makeWorkspaceViews = ({ readRegistry, readBoards, currentPalette }:
     }
     const next: WorkspaceView = {
       projects: current.projects,
-      boards: found.map(({ board, state }) => boardSummaryView(board, state)),
+      boards: found.map(({ board, state }) => boardSummaryView(board, state, boardOrigin)),
       palette,
     };
     cachedWorkspace = { registry: current, palette, states: found.map(({ state }) => state), view: next };
