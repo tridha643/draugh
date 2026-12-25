@@ -92,7 +92,13 @@ async function serveUiAsset(request, env) {
       headers: withPrivateHeaders(assetResponse, true),
     });
   }
-  return new Response(assetResponse.body, { status: assetResponse.status, headers: withPrivateHeaders(assetResponse, false) });
+  const headers = withPrivateHeaders(assetResponse, false);
+  // why: /assets/ names are content-hashed, so repeat loads can skip the Worker and its sign-in check.
+  // A 304 counts too: it replaces the must-revalidate header on copies browsers already hold.
+  if ((assetResponse.ok || assetResponse.status === 304) && new URL(request.url).pathname.startsWith("/assets/")) {
+    headers.set("cache-control", "private, max-age=31536000, immutable");
+  }
+  return new Response(assetResponse.body, { status: assetResponse.status, headers });
 }
 
 function isPublicRead(env) {

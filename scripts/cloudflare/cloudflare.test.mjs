@@ -2656,6 +2656,29 @@ describe("Cloudflare access rules", () => {
     assert.notEqual(wrong, html);
   });
 
+  it("lets the browser keep hashed /assets/ files and revalidate everything else", async () => {
+    const h = setup();
+    const replies = {
+      "/assets/app-1a2b.js": () => new Response("js", { headers: { "content-type": "text/javascript", "cache-control": "public, max-age=0, must-revalidate", etag: '"1a2b"' } }),
+      "/assets/app-old.js": () => new Response(null, { status: 304, headers: { "cache-control": "public, max-age=0, must-revalidate", etag: '"old"' } }),
+      "/assets/gone.js": () => new Response("<!doctype html><html><head></head><body>app</body></html>", { headers: { "content-type": "text/html; charset=utf-8" } }),
+      "/assets/missing.js": () => new Response("Not found", { status: 404, headers: { "cache-control": "public, max-age=0, must-revalidate" } }),
+      "/favicon.svg": () => new Response("<svg/>", { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=0, must-revalidate" } }),
+    };
+    h.workerEnv.ASSETS = { fetch: async (request) => replies[new URL(request.url).pathname]() };
+    const owner = { headers: { authorization: `Bearer ${h.ownerToken}` } };
+    const cacheOf = async (path) => {
+      const res = await worker(h, path, owner);
+      return [res.status, res.headers.get("cache-control")];
+    };
+    assert.deepEqual(await cacheOf("/assets/app-1a2b.js"), [200, "private, max-age=31536000, immutable"]);
+    assert.deepEqual(await cacheOf("/assets/app-old.js"), [304, "private, max-age=31536000, immutable"]);
+    assert.deepEqual(await cacheOf("/assets/gone.js"), [200, "no-store"]);
+    assert.deepEqual(await cacheOf("/assets/missing.js"), [404, "public, max-age=0, must-revalidate"]);
+    assert.deepEqual(await cacheOf("/favicon.svg"), [200, "public, max-age=0, must-revalidate"]);
+    assert.equal((await worker(h, "/assets/app-1a2b.js")).status, 401);
+  });
+
   it("signs the owner in and out with a cookie scoped to the connection", async () => {
     const h = setup();
     const key = `key=${h.ownerToken}`;
