@@ -480,7 +480,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const origin = "https://draugh.example.workers.dev";
     await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content: "<main>Plan</main>" }) });
     for (const method of ["GET", "HEAD"]) {
-      const { headers } = await h.router(new Request(`${origin}/s/plan`, { method }));
+      const reply = await h.router(new Request(`${origin}/s/plan`, { method }));
+      const { headers } = reply;
+      assert.equal(headers.get("content-type"), "text/html; charset=utf-8");
+      assert.equal((await reply.text()).includes("<main>Plan</main>"), method === "GET");
       const csp = headers.get("content-security-policy");
       assert.equal(csp, sandboxCsp(origin));
       assert.match(csp, /; sandbox allow-scripts$/);
