@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Card } from "../types";
 import { AgentWorkingLayer } from "./AgentWorking";
 import { MorphIcon } from "../primitives/icons";
+import { StatusBadge } from "./StatusBadge";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -36,6 +37,16 @@ it("spins the spinner only while its icon shows", () => {
   };
   expect(spinner("send")).toBe("none");
   expect(spinner("spinner")).toContain("send-spin");
+});
+
+it.each(["connecting", "reconnecting"] as const)("holds the %s dot still under reduced motion", (status) => {
+  const { device } = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings;
+  const dotAnimation = (motion: "reduce" | "no-preference"): string => {
+    device.prefersReducedMotion = motion;
+    flushSync(() => root.render(createElement(StatusBadge, { key: motion, status })));
+    return getComputedStyle(host.querySelector(".status-dot")!).animation;
+  };
+  expect([dotAnimation("reduce"), dotAnimation("no-preference")]).toEqual(["none", expect.stringContaining("pulse")]);
 });
 
 it.each([false, true])("pauses a working Card's dither only while it is outside the view (Safari: %s)", (safari) => {
