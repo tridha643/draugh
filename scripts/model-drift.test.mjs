@@ -117,9 +117,14 @@ it("lists only models that neither import code nor name it", () => {
   model("empty.tla.ts", "let a = 1;");
   model("self.tla.ts", "let a = 1;");
   model("oneway.tla.ts", "let a = 1;");
+  model("a.ts", "export const a = 1;");
   model("local.tla.ts", 'import { a } from "./a.ts";');
   model("named.tla.ts", "let a = 1;");
   model("readme.ts", "let a = 1;");
+  mkdirSync(join(folder, "models/react"));
+  model("react/Timer.tla", '(* Example client code\nimport { a } from "../../src/a.ts";\n*)');
+  mkdirSync(join(folder, "scripts/fixtures/lean-demo"), { recursive: true });
+  writeFileSync(join(folder, "scripts/fixtures/lean-demo/Eviction.lean"), "def count := 1");
   process.chdir(folder);
   try {
     const copies = {
@@ -132,9 +137,11 @@ it("lists only models that neither import code nor name it", () => {
       "comment",
       "empty",
       "inline",
+      "lean/Eviction",
       "local",
       "missing",
       "oneway",
+      "react/Timer",
       "self",
       "side",
       "types",

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import * as tla from "./tla-lib.mjs";
 import { buildBatches, lockEntries, lockedPackages, modelKey, readVerdicts, saveVerdicts } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
@@ -118,10 +119,13 @@ describe("scripts/tla", () => {
 it("names the failing TLA-ts batch and prints its counterexample", async () => {
   const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
   const model = join(root, "broken.tla.ts");
+  const other = join(root, "good.tla.ts");
+  writeFileSync(other, "let n = 0;\nexport const step = () => { n = 1; };\nexport const bounded = () => n <= 1;\n");
   writeFileSync(model, "let n = 0;\nexport const step = () => { n = 1; };\nexport const staysZero = () => n === 0;\n");
+  vi.spyOn(tla, "buildBatches").mockImplementation((files) => [files]);
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const summary = vi.spyOn(console, "error").mockReturnValue();
-  vi.spyOn(process, "argv", "get").mockReturnValue(["node", "scripts/tla.mjs", model]);
+  vi.spyOn(process, "argv", "get").mockReturnValue(["node", "scripts/tla.mjs", other, model]);
   vi.stubEnv("TLA_CACHE", "");
   vi.spyOn(process, "exit").mockImplementation((code) => {
     throw Error(`exit ${code}`);
@@ -132,7 +136,7 @@ it("names the failing TLA-ts batch and prints its counterexample", async () => {
     rmSync(root, { recursive: true, force: true });
   });
   await expect(import("./tla.mjs")).rejects.toThrow("exit 1");
-  expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`--- TLA-ts failed (${model}) ---`));
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`--- TLA-ts failed (${other}, ${model}) ---`));
   expect(stderr).toHaveBeenCalledWith(expect.stringContaining("staysZero"));
-  expect(summary).toHaveBeenCalledWith(expect.stringContaining("TLA-ts failed in 1 batch(es) (0/1 models passed"));
+  expect(summary).toHaveBeenCalledWith(expect.stringContaining("TLA-ts failed in 1 batch(es) (0/2 models passed"));
 }, 30_000);
