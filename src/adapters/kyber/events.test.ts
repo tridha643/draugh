@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import postgres from "postgres";
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { markDraft, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
 import { agentCaller, bid, iid, makeEvent } from "../../../test/fakes.ts";
 import { drainUserFeedback, takeUserFeedback } from "../../control/feedback.ts";
@@ -412,9 +412,12 @@ describe("adapters/kyber/events shared watcher", () => {
         await run(Deferred.await(paused).pipe(Effect.timeout(3000)));
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 2);
 
-        await sql`
-          select pg_cancel_backend(pid) from pg_stat_activity
-          where application_name = ${appName} and state = 'active' and query like '%kyber.next%'`;
+        await vi.waitFor(async () => {
+          const cancelled = await sql`
+            select pg_cancel_backend(pid) from pg_stat_activity
+            where application_name = ${appName} and state = 'active' and query like '%kyber.next%'`;
+          expect(cancelled).toHaveLength(1);
+        });
         expect(Exit.isFailure(await waitingExit)).toBe(true);
 
         const fresh1 = run(log.subscribe(1).pipe(Stream.take(1), Stream.runCollect, Effect.timeout(5000)));

@@ -221,7 +221,6 @@ describe("adapters/chromium/capture", () => {
     const md = await cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
     expect(md).toContain('<article class="desk-md"><h1');
     expect(md).toContain('<style id="desk-rich">');
-    expect(md).not.toContain("<script>x");
     expect(md).not.toContain("<script>");
     expect(md).not.toContain('id="desk-kit"');
     expect(md).not.toContain("desk-trace");

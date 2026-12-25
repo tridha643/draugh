@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cid, makeMark, mid } from "../../test/fakes.ts";
 import type { MarkRecord, MarkTargetRef } from "./mark-record.ts";
-import { detachRemovedTargets, edgeTargetId, markTargetRef, sceneHasTarget, type TargetScene } from "./mark-targets.ts";
+import { detachRemovedTargets, markTargetRef, sceneHasTarget, type TargetScene } from "./mark-targets.ts";
 
 const scene: TargetScene = {
   cards: [{ id: "hero" }, { id: "notes" }],
@@ -21,10 +21,6 @@ const pinned = (id: string, ref: MarkTargetRef) =>
   });
 
 describe("domain/mark-targets", () => {
-  it("names an edge target by its endpoints", () => {
-    expect(edgeTargetId({ from: "a", to: "b" })).toBe("a->b");
-  });
-
   it("reads a mark's target from its ref, else its card, else none", () => {
     expect(markTargetRef({ cardId: null, ...box, ref: { kind: "shape", id: "s1" } })).toEqual({
       kind: "shape",

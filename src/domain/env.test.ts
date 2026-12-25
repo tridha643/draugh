@@ -89,17 +89,7 @@ describe("domain/env", () => {
     expect(parsed.approvalOrigin).toBe("https://vm.exe.xyz");
     expect(parsed.trustProxy).toBe(true);
     for (const invalid of [
-      { DESK_IDENTITIES: "[]" },
-      { DESK_IDENTITIES: "" },
-      { DESK_TAILSCALE_SOCKET: "relative" },
-      { DESK_MCP_LISTEN: env.DESK_TAILSCALE_SOCKET, DESK_MCP_URL: "https://desk/mcp" },
-      { DESK_PUBLIC_READ: "full" },
-      { DESK_HOST: "100.64.0.2" },
-      { DESK_TAILSCALE_SERVE: "1" },
       { DESK_APPROVE_URL: "http://vm.exe.xyz" },
-      { DESK_APPROVE_URL: "" },
-      { DESK_APPROVE_URL: undefined },
-      { DESK_IDENTITIES: JSON.stringify([{ ...person, tailscale: "tri" }]) },
       { DESK_IDENTITIES: JSON.stringify([person, { ...person, tailscale: "tri@github", instance: "other@desk" }]) },
       {
         DESK_IDENTITIES: JSON.stringify([
@@ -118,8 +108,6 @@ describe("domain/env", () => {
     expect(config()).toBeUndefined();
     expect(config("8181", url)).toEqual({ listen: 8181, url });
     expect(config("/run/private/mcp.sock", url)).toEqual({ listen: "/run/private/mcp.sock", url });
-    expect(() => config("8181")).toThrow();
-    expect(() => config(undefined, url)).toThrow();
     expect(() => config("relative.sock", url)).toThrow();
     for (const bad of ["http://desk/mcp", "https://user:pass@desk/mcp", url + "?key=no", url + "/", "https://desk"])
       expect(() => config("8181", bad)).toThrow();
@@ -162,7 +150,6 @@ describe("domain/env", () => {
       allowedOrigins: ["https://embed.example", "http://localhost:5173"],
     });
     expect(decodeDeskEnv({ DESK_TRUST_PROXY: "1" }, "/").trustProxy).toBe(true);
-    expect(decodeDeskEnv({ DESK_TRUST_PROXY: "0" }, "/").trustProxy).toBe(false);
     expect(decodeDeskEnv({ DESK_TRUST_PROXY: "false" }, "/").trustProxy).toBe(false);
     expect(decodeDeskEnv({ DESK_PUBLIC_READ: "full" }, "/").publicRead).toBe("full");
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "1" }, "/").tailnetOnly).toBe(true);

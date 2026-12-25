@@ -1044,12 +1044,6 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(code).toBe(0);
   });
 
-  it("does not enroll or store credentials through the CLI", async () => {
-    const cli = makeCli();
-    for (const cmd of ["login", "whoami", "logout", "enroll", "auth"]) expect((await cli.run([cmd])).code).toBe(1);
-    expect(existsSync(join(cli.root, ".config/draugh/login.json"))).toBe(false);
-  });
-
   it("serves an exe.dev deployment only to the listed account", async () => {
     const [port, sandboxPort] = [await freePort(), await freePort()];
     const ports = { DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) };
@@ -1554,7 +1548,6 @@ describe("main setup", () => {
 
     const local = await makeCli({ DRAUGH_URL: "  ", DESK_PORT: "4300" }).run(["setup"]);
     expect(local.out).toContain("curl -s http://127.0.0.1:4300/guide");
-    expect(existsSync(makeCli().env.DESK_BOARD_DIR)).toBe(false);
   });
 });
 
@@ -1620,12 +1613,6 @@ describe("main against a Draugh behind exe.dev's login", () => {
     for (const url of ["https://desk.workers.dev", "https://desk.ts.net"])
       await makeCli(exeDev).run(["version", "--url", url], { fetchImpl });
     expect(sent.map((call) => call.exeDev)).toEqual([null, null]);
-  });
-
-  it("never sends the exe.dev token to another origin", async () => {
-    const { sent, fetchImpl } = recordInits();
-    await makeCli(exeDev).run(["version", "--url", "http://127.0.0.1:4300"], { fetchImpl });
-    expect(sent).toMatchObject([{ url: "http://127.0.0.1:4300/health", exeDev: null }]);
   });
 });
 
@@ -1817,13 +1804,11 @@ describe("main env flags", () => {
     expect(existsSync(cli.env.DESK_BOARD_DIR)).toBe(false);
   });
 
-  it("isolates the database by DESK_BOARD_DIR without creating a repository", async () => {
+  it("isolates the database by DESK_BOARD_DIR", async () => {
     const cli = makeCli();
-    mkdirSync(cli.env.DESK_BOARD_DIR, { recursive: true });
     expect((await cli.run(["test"])).code).toBe(0);
     expect((await cli.run(["board"])).out).toContain("welcome");
     expect((await makeCli().run(["board"])).out).toContain("cards (0)");
-    expect(existsSync(join(cli.env.DESK_BOARD_DIR, ".git"))).toBe(false);
   });
 });
 

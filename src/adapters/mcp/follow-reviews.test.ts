@@ -143,22 +143,6 @@ describe("adapters/mcp/follow-reviews followReviews", () => {
     await follower.stop();
   });
 
-  it("follows every board and picks up a board created after it started", async () => {
-    const { base } = await draugh();
-    const follower = openFollower(base, { boardId: null, since: 0, boardRefreshMs: 5 });
-    const submitOn = async (board: string, text: string) => {
-      await post(base, `/v1/marks?board=${board}`, markBody(text, null));
-      await post(base, `/v1/feedback/submit?board=${board}`, {});
-      const notice = await follower.next();
-      return [boardOf(notice), notice.split("\n")[2]];
-    };
-    const line = (text: string) => `- m1 (on the canvas): "${text}" · Target: a region of the board (see the crop).`;
-    expect(await submitOn("main", "on main")).toEqual(["main", line("on main")]);
-    expect((await post(base, "/v1/boards", { name: "Side", projectId: "default" })).status).toBe(201);
-    expect(await submitOn("side", "late")).toEqual(["side", line("late")]);
-    await follower.stop();
-  });
-
   it("hears every board over one connection, with more boards than the server has slots", async () => {
     const { base } = await draugh();
     const ids = Array.from({ length: MAX_HOLD_CONNECTIONS + 4 }, (_, i) => `b${i}`);

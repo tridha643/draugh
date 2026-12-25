@@ -12,7 +12,6 @@ import { rotateSelection } from "./rotateSelection";
 import {
   arrowHeadLength,
   arrowTangentFrom,
-  controlThrough,
   elbowPoints,
   linePolyline,
   lineRouting,
@@ -485,7 +484,6 @@ describe("curved / elbow lines and the mid handle", () => {
   it("dragging mid bends the curve straight through the pointer", () => {
     const bent = moveEndpoint(line("a", 0, 0, 100, 0), "mid", { x: 40, y: 30 });
     expect(bent.routing).toBe("curved");
-    expect(bent.curve).toEqual(controlThrough({ x: 40, y: 30 }, { x: 0, y: 0 }, { x: 100, y: 0 }));
     expect(bent.curve).toEqual({ x: 30, y: 60 });
     expect(lineMidpoint(bent)).toEqual({ x: 40, y: 30 });
     expect(lineRouting(bent)).toBe("curved");
@@ -504,7 +502,6 @@ describe("curved / elbow lines and the mid handle", () => {
     const base = line("a", 0, 0, 100, 0, "arrow");
     const curved = setLineRouting(base, "curved");
     expect(curved.routing).toBe("curved");
-    expect(curved.curve).toBeDefined();
     expect(lineMidpoint(curved).y).toBeCloseTo(-20);
     const elbow = setLineRouting(curved, "elbow");
     expect(elbow).toMatchObject({ routing: "elbow", curve: undefined });

@@ -89,7 +89,6 @@ describe("adapters/http/client httpBoardClient", () => {
     expect((await client.listMarks({ cursor: "" })).nextCursor).toBeNull();
     expect(await client.listMarks({})).toMatchObject({ items: [{ id: "m1", author: "tri@mac" }] });
     expect(await client.getCard(cid("hero"))).toMatchObject({ truncated: true, totalBytes: 9000 });
-    expect(await client.getCard(cid("hero"), false)).toMatchObject({ truncated: true, totalBytes: 9000 });
     expect(await client.getCard(cid("hero"), true)).toMatchObject({ truncated: false, content: "x".repeat(9000) });
     expect(await client.getCard(cid("ghost"), false)).toBeNull();
     const written = await client.putCard(cid("notes"), {

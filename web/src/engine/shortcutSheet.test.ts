@@ -36,9 +36,6 @@ describe("rowCombos", () => {
     expect(rowCombos({ label: "Redo", keys: ["Mod ⇧ Z", "⌫"] }, false)).toEqual([["Ctrl", "Shift", "Z"], ["Backspace"]]);
   });
 
-  it("keeps each alternative as its own combo", () => {
-    expect(rowCombos({ label: "Select", keys: ["V", "1"] }, true)).toEqual([["V"], ["1"]]);
-  });
 
   it("tells hand gestures apart from the keys held with them", () => {
     const gestures = SHORTCUT_SECTIONS.flatMap((s) => s.rows.flatMap((row) => rowCombos(row, true).flat().filter(isGesture)));

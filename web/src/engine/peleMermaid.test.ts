@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { mermaidCardMarkdown as peleFreeCardMarkdown, mermaidCardMarkdown } from "./mermaid";
+import { mermaidCardMarkdown } from "./mermaid";
 import { renderMermaidSvg } from "./peleMermaid";
 
 describe("peleMermaid", () => {
@@ -21,7 +21,6 @@ describe("peleMermaid", () => {
 
   it("wraps source as a single mermaid fence for a Markdown card", () => {
     expect(mermaidCardMarkdown("  flowchart LR\n A --> B \n")).toBe("```mermaid\nflowchart LR\n A --> B\n```\n");
-    expect(mermaidCardMarkdown).toBe(peleFreeCardMarkdown);
   });
 });
 

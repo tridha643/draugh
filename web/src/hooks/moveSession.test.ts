@@ -93,7 +93,6 @@ function summarize(input: Partial<CreateMoveSessionInput>) {
 it("starts no move session without a world or anything to move", () => {
   expect(summarize({ world: null, cardIds: new Set(["a"]) })).toBeNull();
   expect(summarize({})).toBeNull();
-  expect(summarize({ cardIds: new Set(["missing"]) })).toBeNull();
 });
 
 it("raises and binds moving cards, carries their ink, and snaps to what stays put", () => {

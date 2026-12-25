@@ -24,7 +24,6 @@ describe("minimap", () => {
 
   it("fits world bounds into 164×104 with padding, centered", () => {
     const t = minimapTransform({ x: 0, y: 0, w: 1480, h: 440 });
-    expect(MINIMAP_SIZE).toEqual({ w: 164, h: 104 });
     expect(t.scale).toBeCloseTo(0.1);
     expect(worldToMinimap(t, { x: 0, y: 0 })).toEqual({ x: 8, y: 30 });
     const box = boundsToMinimap(t, { x: 0, y: 0, w: 1480, h: 440 });

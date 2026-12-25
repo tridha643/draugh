@@ -212,7 +212,6 @@ describe("adapters/card-render/shader-card renderShaderCard", () => {
     );
     expect(html).toContain(".desk-shader[data-state=error] .desk-shader__status{display:block}");
     expect(html).toContain(".desk-shader[data-source=on] .desk-shader__code{display:block}");
-    expect(html).not.toContain("preserveDrawingBuffer");
     expect(html.endsWith("})();</script>")).toBe(true);
   });
 

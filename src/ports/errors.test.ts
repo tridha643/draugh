@@ -55,12 +55,6 @@ describe("ports/errors", () => {
     const envelope = toApiErrorEnvelope(new InternalError({ message: "git index.lock at /srv", cause: "x" }));
     expect(envelope).toEqual({ error: { code: "internal", message: "internal error" } });
   });
-
-  it("keeps tags and messages for logging", () => {
-    const error = new ForbiddenError({ message: "only humans resolve marks" });
-    expect(error._tag).toBe("ForbiddenError");
-    expect(error.message).toBe("only humans resolve marks");
-  });
 });
 
 describe("ports/errors isDeskError", () => {

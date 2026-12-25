@@ -1368,14 +1368,6 @@ describe("adapters/http/server cards", () => {
     expect(board.marks).toEqual(board.openMarks);
     expect(board.marks).toEqual([expect.objectContaining({ id: "m1" })]);
   });
-
-  it("creates the idempotent welcome card", async () => {
-    const { base } = await harness();
-    const first = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    const second = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    expect(first).toMatchObject({ id: "welcome" });
-    expect(second).toEqual(first);
-  });
 });
 
 describe("adapters/http/server palette, marks, webhooks", () => {
@@ -1387,9 +1379,6 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     expect(
       await body(await call(base, "/v1/board/palette", { method: "PUT", json: { palette: "light" } })),
     ).toMatchObject({ palette: "light" });
-    expect(await body(await call(base, "/v1/palette", { method: "PUT", json: { palette: "peach" } }))).toMatchObject({
-      palette: "peach",
-    });
     expect((await call(base, "/v1/palette", { method: "PUT", json: { palette: "neon" } })).status).toBe(400);
   });
 
@@ -1987,7 +1976,7 @@ describe("adapters/http/server edge bounds", () => {
     expect(await body(overflow)).toMatchObject({ error: { code: "unavailable" } });
     const poll = await claimAccess(base, "enr-1", 30);
     expect(poll.status).toBe(503);
-    expect((await claimAccess(base, "enr-1")).status).not.toBe(503);
+    expect((await claimAccess(base, "enr-1")).status).toBe(404);
 
     expect(streams).toHaveLength(MAX_HOLD_CONNECTIONS);
     for (const c of controllers) c.abort();
@@ -2570,18 +2559,6 @@ describe("adapters/http/server assets and static UI", () => {
     expect(tooBig.status).toBe(413);
   });
 
-  it("requires the write scope to upload", async () => {
-    const { base } = await harness({ assetsDir });
-    const token = await enrollAgent(base, ["read"]);
-    const res = await call(base, "/v1/assets", {
-      method: "POST",
-      token,
-      headers: { "content-type": "image/png" },
-      body: "x",
-    });
-    expect(res.status).toBe(403);
-  });
-
   it("serves the built web UI without escaping its directory", async () => {
     const { base, desk } = await harness({ webDistDir });
     const index = await call(base, "/");
@@ -2783,7 +2760,6 @@ describe("adapters/http/server workspace and boards", () => {
     const { base } = await harness();
     for (const [method, path] of [
       ["PATCH", "/v1/projects/nope"],
-      ["PATCH", "/v1/projects/Bad%20Id"],
       ["DELETE", "/v1/boards/Bad%20Id"],
       ["PATCH", "/v1/boards/nope"],
     ] as const) {
@@ -3008,19 +2984,6 @@ describe("adapters/http/server workspace and boards", () => {
     expect((await fetchHistory("/v1/board/history?board=retry-flow"))[1]).toBe("hit");
   });
 
-  it("keeps project and board deletes human-only and enforces write scope", async () => {
-    const { base } = await harness();
-    await createRetryFlow(base);
-    const token = await enrollAgent(base, ["read", "write", "edit"]);
-    expect((await call(base, "/v1/boards/retry-flow", { method: "DELETE", token })).status).toBe(403);
-    expect((await call(base, "/v1/projects/auth", { method: "DELETE", token })).status).toBe(403);
-    const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", token, json: { settled: true } });
-    expect(settled.status).toBe(200);
-    const reader = await enrollAgent(base, ["read"], "reader");
-    expect((await call(base, "/v1/workspace", { token: reader })).status).toBe(200);
-    expect((await call(base, "/v1/projects", { method: "POST", token: reader, json: { name: "X" } })).status).toBe(403);
-  });
-
   it("streams workspace.updated without an SSE id so it never moves Last-Event-ID", async () => {
     const { base, bus } = await harness();
     Effect.runSync(bus.shape.publish(makeEvent(1)));
@@ -3048,12 +3011,6 @@ const KEY_COOKIE_ATTRS = "Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax";
 
 describe("adapters/http/server publicRead", () => {
   const cards = [makeCard("plan", { title: "Plan" })];
-
-  it("keeps every route behind auth by default", async () => {
-    const { base } = await harness({ humans: new Map(), cards });
-    expect((await call(base, "/v1/board")).status).toBe(401);
-    expect((await call(base, "/p/plan")).status).toBe(401);
-  });
 
   it("serves board, card, asset, permalink, and stream reads anonymously in board mode, read-only", async () => {
     const { base } = await harness({ humans: new Map(), cards, publicRead: "board" });

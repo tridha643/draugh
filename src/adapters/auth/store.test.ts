@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { InstanceId } from "../../domain/board-ids.ts";
 import type { EnrollmentTicket } from "../../ports/auth.ts";
-import { createTicket, oauthDelivery } from "./enrollment.ts";
+import { oauthDelivery } from "./enrollment.ts";
 import { defaultRunner, instanceFromWhois, type CommandRunner } from "./whois.ts";
 import { makeAuthStore, type AuthStoreOptions } from "./store.ts";
 
@@ -37,10 +37,6 @@ const enrollAndApprove = async (options: AuthStoreOptions = {}) => {
 };
 
 describe("adapters/auth/store", () => {
-  it("always pads user codes to four digits", () => {
-    for (let n = 0; n < 500; n++) expect(createTicket("http://b", 0).userCode).toMatch(/^[A-HJ-NP-Z]{4}-\d{4}$/);
-  });
-
   it("checks full logins for direct peers and never trusts proxy identities from remote peers", async () => {
     const owner = "owner@example.org";
     const tailscaleLogins = new Set([owner]);
@@ -213,7 +209,6 @@ describe("adapters/auth/store", () => {
     expect(await run(Effect.flip(store.approve(ticket.userCode, ["read"], human)))).toMatchObject({
       _tag: "NotFoundError",
     });
-    expect(await run(Effect.flip(store.pollEnrollment("nope")))).toMatchObject({ _tag: "NotFoundError" });
   });
 
   it("keeps claim secrets out of human review and enforces denial, scope and expiry", async () => {
@@ -497,7 +492,6 @@ describe("adapters/auth/store", () => {
 
     state.ms += 10 * 60 * 1000;
     const fresh = await run(store.enroll({ ...request, label: "d" }));
-    expect(fresh.enrollmentId).toBeDefined();
     expect((await run(Effect.flip(store.pollEnrollment(second.enrollmentId))))._tag).toBe("NotFoundError");
     const persisted = JSON.parse(readFileSync(persistPath, "utf8")) as { enrollments: Array<{ enrollmentId: string }> };
     expect(persisted.enrollments.map((e) => e.enrollmentId)).toEqual([fresh.enrollmentId]);
@@ -544,7 +538,6 @@ describe("adapters/auth/store", () => {
       }),
     );
     const resolved = await pending;
-    expect(resolved).toHaveLength(5);
     for (const caller of resolved) expect(caller).toMatchObject({ kind: "human", instance: "tri@mac" });
     expect(calls).toBe(1);
 

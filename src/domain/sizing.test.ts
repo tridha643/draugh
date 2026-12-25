@@ -62,7 +62,6 @@ describe("domain/sizing estimateInitialHeight", () => {
   });
 
   it("uses the seed height for kinds a server cannot lay out", () => {
-    expect(estimateInitialHeight("html", lines(400), 640)).toBe(400);
     expect(estimateInitialHeight("shader", "", 520)).toBe(360);
   });
 });

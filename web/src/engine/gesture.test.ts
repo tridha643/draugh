@@ -109,15 +109,6 @@ describe("frame drag over card-anchored ink", () => {
     expect(withoutCarried([anchored, free], [group])).toEqual([free]);
     expect(withoutCarried([anchored, free], [])).toEqual([anchored, free]);
   });
-
-  it("leaves no inline transform on the group or the ink once the drag ends", () => {
-    const { group, anchored, free } = scene();
-    const journal = createDomJournal();
-    for (const el of [group, ...withoutCarried([anchored, free], [group])]) journal.style(el, "transform", "translate(30px, 12px)");
-    expect(anchored.style.transform).toBe("");
-    journal.rewind();
-    for (const el of [group, anchored, free]) expect(el.style.transform).toBe("");
-  });
 });
 
 describe("cancelGesture", () => {

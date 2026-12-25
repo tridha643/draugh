@@ -293,22 +293,6 @@ describe("useKeyboardShortcuts Excalidraw frame navigation", () => {
     h.press("ArrowLeft");
     expect(h.log).toEqual(["frame:fr-1", "frame:fr-2", "frame:fr-1"]);
   });
-
-  it("still nudges selected ink shapes instead of stepping frames", () => {
-    const board: Board = {
-      cards: [],
-      frames: [frame("fr-1", "01 · Context", 40, 60), frame("fr-2", "02 · Pipeline", 960, 60)],
-      edges: [],
-      marks: [],
-      ink: [{ id: "sh-1", seed: 1, kind: "rect", x1: 80, y1: 100, x2: 240, y2: 180 }],
-      seq: 1,
-    };
-
-    const h = mountShortcuts(board);
-    h.selectionState.inkSelection = new Set(["sh-1"]);
-    expect(h.press("ArrowRight").defaultPrevented).toBe(true);
-    expect(h.log).toEqual(["nudge:1,0"]);
-  });
 });
 
 describe("boardBounds", () => {

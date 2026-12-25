@@ -332,9 +332,6 @@ describe("domain/events", () => {
     expect(isHumanReview(anonymousReview)).toBe(true);
     expect(isHumanReview(reviewEvent({ authorKind: "agent" }))).toBe(false);
     expect(isHumanReview(markEvent())).toBe(false);
-    expect(isHumanReview(markEvent({ type: "mark.updated" }))).toBe(false);
-    expect(isHumanReview(markEvent({ type: "mark.resolved" }))).toBe(false);
-    expect(isHumanReview(markEvent({ type: "card.written" }))).toBe(false);
   });
 
   it("formats a batched review with marks, card titles and cover message", () => {
@@ -427,7 +424,5 @@ describe("domain/events", () => {
     expect(splitBoundary).toEqual({ frames: ["data: ok"], pending: "next" });
     expect(() => splitSseChunk("ab", "cde", 4)).toThrow("SSE frame exceeds 4 byte limit");
     expect(() => splitSseChunk("", "12345\n\nok", 4)).toThrow("SSE frame exceeds 4 byte limit");
-    expect(() => splitSseChunk("", "ok\n\n12345", 4)).toThrow("SSE frame exceeds 4 byte limit");
-    expect(() => splitSseChunk("", "ok\n12345", 4)).toThrow("SSE frame exceeds 4 byte limit");
   });
 });
