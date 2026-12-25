@@ -66,12 +66,21 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
   return yield* store.contentAt(id, sha);
 });
 
-export const getCardPng = Effect.fn(function* (id: CardId, view: SnapshotView = {}) {
+const cardPngJob = Effect.fn(function* (id: CardId, view: SnapshotView) {
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   if (card === null) return null;
   const palette = view.palette ?? (yield* readBoardMeta(store)).palette;
-  const capture = yield* CaptureService;
   const rendered = yield* renderedCard(card);
-  return yield* capture.renderCard({ ...rendered, frame: { ...card.frame, ...view.size } }, palette, view.scale);
+  return [{ ...rendered, frame: { ...card.frame, ...view.size } }, palette, view.scale] as const;
+});
+
+// why: everything the picture is drawn from, so an unchanged picture can be answered without Chromium.
+export const getCardPngInputs = (id: CardId, view: SnapshotView) =>
+  Effect.map(cardPngJob(id, view), (job) => job && JSON.stringify(job));
+
+export const getCardPng = Effect.fn(function* (id: CardId, view: SnapshotView = {}) {
+  const job = yield* cardPngJob(id, view);
+  if (job === null) return null;
+  return yield* (yield* CaptureService).renderCard(...job);
 });

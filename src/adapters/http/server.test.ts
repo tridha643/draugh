@@ -47,6 +47,7 @@ import type { CardRecord, Scope } from "../../domain/board.ts";
 import type { MarkRecord } from "../../domain/mark-record.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { DEFAULT_PROJECT_ID } from "../../domain/workspace.ts";
+import { instanceContent } from "../../domain/card-props.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
 import { rejectCrossSite } from "./caller-auth.ts";
 import { createAgentConnections, createHoldGate } from "./held-connections.ts";
@@ -1285,6 +1286,48 @@ describe("adapters/http/server cards", () => {
     });
     expect((await call(base, "/v1/cards/ghost")).status).toBe(404);
     expect((await call(base, "/v1/cards/ghost/history")).status).toBe(404);
+  });
+
+  it("answers an unchanged card PNG with 304 before rendering it", async () => {
+    const main = makeCard("main");
+    const inst = makeCard("inst", { component: cid("main"), content: instanceContent({ source: "main", values: {} }) });
+    const { base, capture } = await harness({ cards: [makeCard("hero"), main, inst] });
+    const fetchPng = async (path: string, etag: string | null = null) => {
+      const res = await call(base, `/v1/cards/${path}`, { headers: etag === null ? {} : { "if-none-match": etag } });
+      await res.arrayBuffer();
+      return { status: res.status, etag: res.headers.get("etag"), cache: res.headers.get("cache-control") };
+    };
+    const first = await fetchPng("hero?png=1");
+    expect(first).toMatchObject({
+      status: 200,
+      etag: expect.stringMatching(/^"[\w-]{22}"$/),
+      cache: "private, no-cache",
+    });
+    expect(await fetchPng("hero?png=1", first.etag)).toEqual({ ...first, status: 304 });
+    expect(capture.renders).toHaveLength(1);
+    for (const changed of ["palette=peach", "scale=0.5", "size=123x45"])
+      expect((await fetchPng(`hero?png=1&${changed}`, first.etag)).status).toBe(200);
+    expect(capture.renders).toHaveLength(4);
+
+    const put = (id: string, content: string, baseVersion: string) =>
+      call(base, `/v1/cards/${id}`, {
+        method: "PUT",
+        json: { kind: "html", content },
+        headers: { "if-match": baseVersion, "idempotency-key": `${id}-2` },
+      });
+    expect((await put("hero", "<main>new</main>", makeCard("hero").baseVersion)).status).toBe(200);
+    expect((await fetchPng("hero?png=1", first.etag)).status).toBe(200);
+    const instance = await fetchPng("inst?png=1");
+    expect((await put("main", "<main>new</main>", main.baseVersion)).status).toBe(200);
+    expect((await fetchPng("inst?png=1", instance.etag)).status).toBe(200);
+    expect(capture.renders).toHaveLength(7);
+
+    capture.status = "offline";
+    const failed = await fetchPng("hero?png=1&scale=2");
+    expect([failed.status, failed.etag]).toEqual([503, null]);
+    capture.status = "ready";
+    expect((await fetchPng("hero?png=1&scale=2")).status).toBe(200);
+    expect(capture.renders).toHaveLength(8);
   });
 
   it("patches frames from the web canvas payload and reverts by sha", async () => {
