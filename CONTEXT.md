@@ -11,11 +11,11 @@
 - **Wire View**: An explicit response projection in `src/domain/*views.ts`. Writes and lists never echo a card body, and `read_card` caps text by default.
 - **Sandbox (`/s/:id`)**: The isolated origin (`:4243`) that serves HTML cards with `sandbox="allow-scripts"` and never `allow-same-origin`. It injects the theme tokens for every palette (`PALETTES` in `src/domain/board-values.ts`), the built-in kit, and opt-in kits. `md` and `diff` cards render server-side instead.
 - **Design Guide (`GET /guide` / `get_design_guide`)**: The guide: the person's style (`design-guide` Card on `main`, empty at first), HTML contract, card budget, tree-only layout, canvas drawing, and the review loop. No server-side linter blocks a write.
-- **Variant (fork)**: A sibling card from `fork_card` with a `source -> fork` edge, placed like any frameless card: beside its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
-- **Component / Component Instance**: A component is an HTML card with `draugh-props` controls. An instance is an HTML card holding only `{source, values}`; Draugh renders the source with those values. `create_instances` places a grid of them.
+- **Variant (fork)**: `fork_card` adds a `source -> fork` edge and places the new card beside its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
+- **Component / Component Instance**: An HTML Card with `draugh-props` controls. Instances store only `{source, values}` to render it. `create_instances` places a grid.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.
-- **Viewport Focus**: An ephemeral `viewport.focus` event from `focus_viewport` that glides connected browsers to a card or region. It is fanned out live but never logged, replayed, or counted in `seq`.
-- **Reservation**: An agent's expiring hold on a Card or Frame (`reserve_card`), with at most one agent waiting. It never blocks a write or moves `seq`, and a person can release it.
+- **Viewport Focus**: `focus_viewport` sends `viewport.focus` to pan live browsers to a card or region. No log, replay or `seq` change.
+- **Reservation**: `reserve_card` temporarily holds a Card or Frame for one agent, with one waiter. Humans can clear it. No write lock or `seq` change.
 - **Picked Element**: `MarkTarget.element` (selector, tag, text and HTML snippets) captured by the element picker inside a live card.
 - **Trace Step**: One unit of agent work (`prompt | message | reasoning | tool`) with a one-line `title` and an expandable `detail`.
 - **Trace Card**: A `trace` card whose content is a `TraceDocument`: inline `steps` and/or an `assetUrl` to the full trace.

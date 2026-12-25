@@ -998,11 +998,11 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 - GET /v1/marks?status=open&since=<seq> between turns, or GET /v1/marks?wait=30 to block until new human marks arrive; GET /v1/marks/{id}/crop.png to see the markup.
 - GET /guide once before publishing. Start with one idea. Put the answer first. Use one self-contained card for most questions or a named frame for editable diagrams. Card budget — usually six or fewer. Give work that needs its own review a linked native card. Focus the decision. Revise in place.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
-- GET /v1/cards/{id}/markdown returns the card as portable Markdown (md as written, diff and shader fenced, image flattened, html as a link to its live render plus a text summary).
+- GET /v1/cards/{id}/markdown returns Markdown (md unchanged, diff and shader fenced, image flattened, html linked with summary).
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards (GET /v1/kits lists them). Optional meta render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: "unified" | "split"}.
 - Kinds: html, md, diff (unified patch or JSON {files:[{filename,before,after,language?}]}), code (source text), terminal (raw output with ANSI colors), json (any JSON value, shown as a collapsible tree), image (JSON {url, alt, caption?}), shader.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; code 640px wide, 96-900px; terminal 680px wide, 96-760px; json 560px wide, 96-880px; trace 520px wide, 120-720px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
+- Omit frame.h for auto-height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; code 640px wide, 96-900px; terminal 680px wide, 96-760px; json 560px wide, 96-880px; trace 520px wide, 120-720px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once (never agent notes).
 - POST /v1/assets accepts raw bytes or a JSON { contentType, dataBase64, filename } envelope: PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB), MP4, WebM, MOV videos (<= 64 MiB), and SVG, JSON, NDJSON/JSONL, text, CSV, PDF files (<= 16 MiB, served as sandboxed attachments). It returns { id, url, contentType, bytes, sha256 }; ids are content-addressed, and a 512 MiB workspace budget evicts unreferenced assets first. Embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks. Marks carry replies[], the whole reply thread.
@@ -1024,14 +1024,14 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
 - POST /v1/cards/{id}/instances {instances:[{values}],columns?,idempotencyKey} places a grid.
-- GET /v1/annotations?cardId=&includeResolved= reads every mark, edge, canvas shape (with bounds), frame (with the cards and shapes inside), and agent primitive.
+- GET /v1/annotations?cardId=&includeResolved= lists marks, edges, shapes with bounds, frames with contents and agent primitives.
 - POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards as a tree edge (at most one parent per card, no cycles/backlinks; violations return 400); bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
-- POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
+- POST /v1/viewport/focus {cardId} or {bounds} pans the camera.
 
-## Working beside other agents
-- POST /v1/reservations {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?} shows what you are editing. held:false names the agent that has it. It never blocks a write. GET /v1/reservations lists them.
+## Reservations
+- GET /v1/reservations lists advisory holds. POST /v1/reservations {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?}. On held:false, retry later.
 
 ## Events
 - GET /v1/stream?since=<seq> streams board events as SSE.
@@ -1401,9 +1401,9 @@ CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "...
 \`draugh upload <file>\`, \`draugh wait\` and \`draugh guide\`. HTTP paths are
 relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.txt\` for routes and auth.
 
-Create with \`baseVersion: null\`. Read the current \`baseVersion\` before revising a card.
+Create with \`baseVersion: null\`. Read \`baseVersion\` before editing.
 Use a fresh \`idempotencyKey\` per edit and reuse it only to retry that exact request.
-On conflict, read the card again, apply the edit to its current body and use a new key.
+On conflict, reread, reapply and use a new key.
 Card history keeps previous revisions. Pass \`boardId\` to target a specific board.
 
 The Timeline tracks activity separately from board history. Use \`draugh trace-sync <transcript.jsonl>\`

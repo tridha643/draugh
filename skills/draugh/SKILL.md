@@ -20,9 +20,8 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Steps
 
-1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
-   from `read_card`.
-2. **Read the guide.** Call `get_design_guide` once per session before publishing.
+1. **Orient.** `board_snapshot` lists cards, frames, edges and open marks. `read_card` returns a body.
+2. Call `get_design_guide` once per session before publishing.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
    Explain with a picture per card and at most two sentences. Keep asides in chat. For editable
    diagrams, use `mutate_canvas` with Excalidraw or tldraw shapes in a named frame. Skip the
@@ -45,7 +44,7 @@ One card holds one artifact. Pick the kind by what you are showing:
 | Kind | Use it for |
 | --- | --- |
 | `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
-| `html` | Custom diagrams, UI sketches, charts, interactive widgets, video, or `issues`/`slides` kits. |
+| `html` | Diagrams, UI, charts, widgets, video or `issues`/`slides` kits. |
 | `diff` | A unified or git patch, rendered as a code review. |
 | `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |
 | `terminal` | Raw command output, ANSI colors included. |
@@ -60,12 +59,12 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 
 ## Concurrency
 
-- Create with `baseVersion: null`. Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
-- For one unique literal match, pass `content: {oldText, newText}` if supported. Otherwise send the full body.
-- On conflict (409), call `read_card`, reapply the edit and use the new version and a fresh `idempotencyKey`.
-- Reuse the same key for an identical retry to replay the first result.
-- Beside other agents, claim a card or frame with `reserve_card`, then release it. If `held` is false, work
-  elsewhere and claim again later. It never blocks writes. Sessions on one grant count as one agent.
+- Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
+- For one unique literal match use `content: {oldText, newText}` where supported, else send the full body.
+- On 409, `read_card`, reapply and use the new version and a fresh `idempotencyKey`.
+- Reuse a key only for an identical retry.
+- Use `reserve_card` to claim and release a card or frame. On `held: false`, retry later.
+  Holds are advisory. Sessions sharing a grant count as one agent.
 
 ## Layout
 
