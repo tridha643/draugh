@@ -31,3 +31,8 @@ afterAll(() => {
   rmSync(isolated, { recursive: true, force: true });
   expect(liveBoardPrint(), `a test touched the live board at ${LIVE_BOARD_DIR}`).toBe(before);
 });
+
+// why: tla rebuilds its JavaScript model, 8 CPU seconds per test file, when it finds globals that Node doesn't have.
+const { getOwnPropertyNames } = Object;
+Object.getOwnPropertyNames = (object: unknown) =>
+  getOwnPropertyNames(object).filter((name) => object !== globalThis || !name.startsWith("__vitest_"));
