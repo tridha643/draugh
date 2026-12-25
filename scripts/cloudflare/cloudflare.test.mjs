@@ -1465,9 +1465,13 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual([made.status, (await made.json()).id], [201, "launch_1"]);
     await failure(create({ name: "Other", id: "launch_1" }), 409, "conflict", "Board launch_1 already exists");
     await failure(create({ name: "Other", id: "Bad Id" }), 400, "bad_request", "invalid board id");
-    const params = { name: "create_board", arguments: { name: "From an agent", id: "agent-board" } };
-    const called = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
-    assert.equal(JSON.parse((await called.json()).result.content[0].text).id, "agent-board");
+    const call = async (method, params) =>
+      (await (await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()).result;
+    const { content } = await call("tools/call", { name: "create_board", arguments: { name: "From an agent", id: "agent-board" } });
+    assert.equal(JSON.parse(content[0].text).id, "agent-board");
+    const { description, inputSchema } = (await call("tools/list", {})).tools.find((tool) => tool.name === "create_board");
+    const text = { type: "string" };
+    assert.deepEqual([description, inputSchema.properties, inputSchema.required], ["Create a new board inside a project.", { name: text, projectId: text, id: text }, ["name"]]);
   });
 
   it("polls events with the main server's cursors, names and permissions", async () => {
