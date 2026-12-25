@@ -23,7 +23,7 @@ const inputs = cases.map(({ sizes, incoming, budget }) => [
 const cwd = "scripts/fixtures/lean-demo";
 execFileSync("lake", ["--wfail", "build", "Eviction"], { cwd, stdio: "inherit" });
 const counts = JSON.parse(
-  execFileSync("lake", ["env", "lean", "--run", "CheckEviction.lean"], {
+  execFileSync("lake", ["env", "lean", "--run", "../../../test/CheckEviction.lean"], {
     cwd,
     input: JSON.stringify(inputs),
     encoding: "utf8",

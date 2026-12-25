@@ -12,7 +12,8 @@
     "src/control/assets.ts#makeRoom": "7204a5e2aecd",
     "src/control/assets.ts#uploadAsset": "454b09978fd0",
     "src/domain/assets.ts#selectEvictions": "eafedfbcf50e",
-    "models/asset-eviction.tla.ts": "dcf5f4ca75d5"
+    "models/asset-eviction.tla.ts": "dcf5f4ca75d5",
+    "src/domain/assets.ts#referencedAssetNames": "6276c5287b67"
   },
   "board-prepare": {
     "src/adapters/mcp/board-calls.ts#withMcpBoard": "1083b314694c",
