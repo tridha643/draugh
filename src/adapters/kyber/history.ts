@@ -23,6 +23,7 @@ import { runDatabaseCall } from "./database.ts";
 import { readBoardAtomic, saveRestoredCards, saveRevision, writeBoardRecords } from "./tables.ts";
 import { readRevisionNumbers, readCardsByIds } from "./card-rows.ts";
 import { saveIdempotencyEntry } from "./idempotency-rows.ts";
+import { dropOrphanReservations } from "./reservations.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
 
@@ -240,6 +241,7 @@ export const restoreBoard = async ({ tx, key, seq, markCounter }: Mutation, targ
   });
   const sha = randomBytes(20).toString("hex");
   await writeBoardRecords(tx, key, next);
+  await dropOrphanReservations(tx, key);
   await saveRevision(
     tx,
     key,

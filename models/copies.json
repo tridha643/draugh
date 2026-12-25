@@ -139,6 +139,12 @@
     "scripts/projections-runner.mjs#projections": "2a6a3721b04c",
     "models/projections-watch.tla.ts": "8887dcdc6e90"
   },
+  "reservations": {
+    "src/control/reservations.ts#updateReservation": "b2d57b11e501",
+    "src/adapters/kyber/reservations.ts#boardReservations": "b3a85c5e2143",
+    "src/adapters/kyber/reservations.ts#dropReservations": "366b56a102c0",
+    "models/reservations.tla.ts": "c521fcab09f3"
+  },
   "review-poll": {
     "src/adapters/kyber/events.ts#reviews": "f691eab99e74",
     "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac",

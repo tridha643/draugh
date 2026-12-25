@@ -4081,12 +4081,14 @@ button {
   scale: calc(1 / max(var(--z, 1), 0.5));
   transform-origin: top left;
 }
+.agent-working[data-reserved] .agent-working__pill {
+  width: max-content;
+  max-width: max(160px, 100% * max(var(--z, 1), 0.5));
+}
 .agent-working__text {
   max-width: 320px;
-  overflow: hidden;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .agent-working__release {
   position: relative;
@@ -4113,6 +4115,7 @@ button {
   animation: agent-tag-fade 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .agent-working__dot {
+  flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;

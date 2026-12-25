@@ -1,14 +1,32 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { agentCaller, bid, cid, humanCaller, iid } from "../../../test/fakes.ts";
-import { errorOf, input, open, openWithCards, race, run, sql, withTempBoard } from "../../../test/board-store.ts";
+import { agentCaller, bid, cid, humanCaller, iid, makeFakeEventBus } from "../../../test/fakes.ts";
+import {
+  errorOf,
+  input,
+  open,
+  openWithCards,
+  race,
+  run,
+  sql,
+  withTempBoard,
+  waitForBlocked,
+  whileLocked,
+} from "../../../test/board-store.ts";
 import { updateReservation } from "../../control/reservations.ts";
+import type { Caller } from "../../domain/api.ts";
+import { type CanvasFrame, ShapeId } from "../../domain/canvas-shapes.ts";
 import type { Hold } from "../../domain/reservation-hold.ts";
+import type { ReserveRequest } from "../../domain/reservations.ts";
+import { AuthStore, type AuthStoreShape } from "../../ports/auth.ts";
+import { BoardStore } from "../../ports/board-store.ts";
 import { ConflictError } from "../../ports/errors.ts";
+import { makeAuthStore } from "../auth/store.ts";
 import { boardKey, connectDatabase } from "./database.ts";
 import { makeBoardStore } from "./store.ts";
+import { dropReservations } from "./reservations.ts";
 import { makeWorkspaceStore } from "./workspace.ts";
 
 const card = { kind: "card", id: cid("a") } as const;
@@ -22,6 +40,7 @@ const hold = (instance: string, overrides: Partial<Hold> = {}): Hold => ({
   ...overrides,
 });
 const DURING = "2026-01-01T00:09:59.999Z";
+const decodeShapeId = Schema.decodeSync(ShapeId);
 
 describe("adapters/kyber/reservations", () => {
   it("gives a card to one of two agents that claim at once, and queues the other", async () => {
@@ -89,7 +108,8 @@ describe("adapters/kyber/reservations", () => {
     await withTempBoard(async (dir) => {
       const store = await openWithCards(dir, ["a"]);
       const before = await run(store.snapshot());
-      await run(store.changeReservation(card, () => hold("claude@mac")));
+      await run(store.changeReservation(card, () => hold("claude@mac", { expiresAt: "2999-01-01T00:00:00.000Z" })));
+      expect(await run(store.readReservations(new Date().toISOString()))).toHaveLength(1);
       expect(await run(store.snapshot())).toEqual(before);
       const baseVersion = before.cards[0]?.baseVersion ?? null;
       const edit = input({ id: card.id, content: "<p>2</p>", baseVersion, idempotencyKey: "k2" });
@@ -124,6 +144,115 @@ describe("adapters/kyber/reservations", () => {
         _tag: "InternalError",
         cause: new Error("Board deleted"),
       });
+    });
+  });
+
+  const waitingCall = async (dir: string, auth: AuthStoreShape, req: ReserveRequest, caller: Caller) => {
+    const store = await open(dir);
+    return () =>
+      run(
+        updateReservation(req, caller).pipe(
+          Effect.provideService(BoardStore, store),
+          Effect.provideService(AuthStore, auth),
+          Effect.provide(makeFakeEventBus().layer),
+          Effect.result,
+        ),
+      );
+  };
+
+  it("refuses a claim that waited for the board while its agent was revoked", async () => {
+    await withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const auth = makeAuthStore();
+      const { token } = await run(auth.issue({ instance: iid("grok@vm"), edit: true }, humanCaller.instance));
+      const claim = await waitingCall(
+        dir,
+        auth,
+        { action: "claim", target: card },
+        (await run(auth.verifyBearer(token)))!,
+      );
+      const { done } = await whileLocked(dir, async (waitFor) => {
+        const claimed = claim();
+        await waitFor(1);
+        await run(auth.revoke(iid("grok@vm")));
+        const cleaned = run(dropReservations(sql, [boardKey(dir)], iid("grok@vm")));
+        await waitFor(2);
+        return [claimed, cleaned] as const;
+      });
+      expect(await done[0]).toMatchObject({ failure: { message: "grok@vm no longer has access" } });
+      await done[1];
+      expect(await run(store.readReservations(""))).toEqual([]);
+    });
+  });
+
+  it("clears a revoked agent's claim that was still being saved", async () => {
+    await withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const { cleaned } = await sql.begin(async (tx) => {
+        await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
+        await tx`insert into draugh_reservations(board,kind,id,instance,since,expires_at)
+          values(${boardKey(dir)},'card','a','grok@vm','1','2')`;
+        const cleaned = run(dropReservations(sql, [boardKey(dir)], iid("grok@vm")));
+        await waitForBlocked(tx, 1);
+        return { cleaned };
+      });
+      await cleaned;
+      expect(await run(store.readReservations(""))).toEqual([]);
+    });
+  });
+
+  it("refuses a renewal that waited for the board until the reservation ended", async () => {
+    await withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const expiresAt = new Date(Date.now() + 1500).toISOString();
+      await run(store.changeReservation(card, () => hold(agentCaller.instance, { expiresAt })));
+      const renew = await waitingCall(dir, makeAuthStore(), { action: "renew", target: card }, agentCaller);
+      const { done } = await whileLocked(dir, async (waitFor) => {
+        const renewed = renew();
+        await waitFor(1);
+        while ((await run(store.readReservations(new Date().toISOString()))).length > 0);
+        return [renewed] as const;
+      });
+      expect(await done[0]).toMatchObject({ failure: { message: "codex@vps-1 does not hold card a" } });
+    });
+  });
+
+  it("frees a card or frame that is deleted, so a new one with the same ID starts unreserved", async () => {
+    await withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b"]);
+      const frame = { id: decodeShapeId('f"1'), name: "Flow", x: 0, y: 0, w: 10, h: 10 };
+      const keep = { kind: "card", id: cid("b") } as const;
+      const inFrame = { kind: "frame", id: frame.id } as const;
+      const drawFrames = (frames: ReadonlyArray<CanvasFrame>) =>
+        run(store.setHumanCanvas([], frames, humanCaller.instance));
+      const targets = async () => (await run(store.readReservations(DURING))).map(({ target }) => target);
+      await run(store.deleteCard(card.id, humanCaller.instance));
+      const withoutA = (await run(store.snapshot())).head!;
+      await run(store.commitCard(input({ id: card.id, idempotencyKey: "again" })));
+      await drawFrames([frame]);
+      for (const target of [card, keep, inFrame])
+        await run(
+          store.changeReservation(target, (_, isOnBoard) => {
+            expect(isOnBoard).toBe(true);
+            return hold("codex@vps-1");
+          }),
+        );
+      expect(await targets()).toEqual([card, keep, inFrame]);
+      await drawFrames([]);
+      expect(await targets()).toEqual([card, keep]);
+      await run(store.restoreBoard(withoutA, humanCaller.instance));
+      expect(await targets()).toEqual([keep]);
+      await run(store.deleteCard(keep.id, humanCaller.instance));
+      await run(store.commitCard(input({ id: keep.id, idempotencyKey: "b2" })));
+      expect(await targets()).toEqual([]);
+      expect(
+        await errorOf(
+          store.changeReservation(inFrame, (_, isOnBoard) => {
+            expect(isOnBoard).toBe(false);
+            return new ConflictError({ message: "no", currentBaseVersion: null });
+          }),
+        ),
+      ).toMatchObject({ _tag: "ConflictError" });
     });
   });
 

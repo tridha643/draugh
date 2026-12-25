@@ -633,6 +633,23 @@ describe("extensions/draugh HTTP wiring", () => {
     expect((await sent({}, "upload_asset", { path: "big.mp4" })).body.byteLength).toBe(16 * 1024 * 1024 + 1);
   });
 
+  it("reserves with an agent token, and without one only lists what others reserved", async () => {
+    const { url, auth } = await startDraugh();
+    const { ctx } = makeContext(tempDir());
+    const agent = loadExtension({ DRAUGH_URL: url, DRAUGH_TOKEN: await enrollAgent(auth) });
+    const person = loadExtension({ DRAUGH_URL: url });
+    const reserve = { action: "claim", target: { kind: "card", id: "plan" } };
+    await agent.run("draugh_write_card", { id: "plan", kind: "md", content: "x" }, ctx);
+    expect(jsonOf(await agent.run("draugh_reserve_card", reserve, ctx))).toMatchObject({ held: true });
+    const list = async () => jsonOf(await person.run("draugh_reserve_card", { action: "list" }, ctx));
+    expect(await list()).toMatchObject({ reservations: [{ instance: "pi@test" }] });
+    await expect(person.run("draugh_reserve_card", reserve, ctx)).rejects.toThrow("An agent needs its own token");
+    await expect(person.run("draugh_reserve_card", { ...reserve, action: "release" }, ctx)).rejects.toThrow(
+      "It may have a new holder.",
+    );
+    expect(await list()).toMatchObject({ reservations: [{ instance: "pi@test" }] });
+  });
+
   it("creates a board, makes it active, and scopes later calls to it unless boardId says otherwise", async () => {
     const { run, statuses, host } = await connect({ DRAUGH_BOARD: "main" });
     const board = jsonOf<{ id: string; projectId: string }>(await run("create_board", { name: "Retro" }));
@@ -807,6 +824,7 @@ describe("extensions/draugh request shape", () => {
     );
     const claim = { action: "claim", target: { kind: "card", id: "a" } };
     expect(await route("reserve_card", claim)).toBe(`POST /v1/reservations ${JSON.stringify(claim)}`);
+    expect(await route("reserve_card", { action: "list" })).toBe("GET /v1/reservations");
     expect(await route("focus_viewport", { cardId: "a" })).toBe('POST /v1/viewport/focus {"cardId":"a"}');
   });
 

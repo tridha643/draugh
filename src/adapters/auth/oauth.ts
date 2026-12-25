@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
-import { AGENT_SCOPES } from "../../domain/permissions.ts";
+import { AGENT_SCOPES, BUILT_IN_INSTANCES } from "../../domain/permissions.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import { isGrantRequest, oauthDelivery } from "./enrollment.ts";
 import {
@@ -99,7 +99,8 @@ const grantAccess = async (
   body: typeof Review.Type,
 ) => {
   const { instance, replace, scopes = [] } = body;
-  if (instance === caller.instance || instance === "public@web" || !requested(consent.scopes, scopes)) return null;
+  if (instance === caller.instance || BUILT_IN_INSTANCES.has(instance) || !requested(consent.scopes, scopes))
+    return null;
   const req = {
     instance,
     write: scopes.includes("write"),

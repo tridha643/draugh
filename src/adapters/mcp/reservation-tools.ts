@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "../../domain/api.ts";
 import type { CardId } from "../../domain/board-ids.ts";
 import { ReserveRequest } from "../../domain/reservations.ts";
-import { defineBoardTool, LOCAL_UPDATE } from "./tool-definition.ts";
+import { defineBoardTool, LOCAL_CREATE } from "./tool-definition.ts";
 import { jsonResult } from "./tool-output.ts";
 import { OptionalBoardId } from "./tool-schemas.ts";
 
@@ -16,8 +16,8 @@ export const reserveCardTool = defineBoardTool({
   name: "reserve_card",
   title: "Reserve card",
   description:
-    "Tell other agents that you are editing a card or frame. If held is false, reservation names the agent that has it. Work elsewhere and claim again later. If its wantedBy names you, you get it when they release it. Reservations end by themselves and never block a write, so still pass baseVersion.",
-  hints: LOCAL_UPDATE,
+    "Tell other agents that you are editing a card or frame. If a claim returns held: false, reservation names the agent that has it. Work elsewhere and claim again later. If its wantedBy names you, you get it when they release it. A release always returns held: false. Reservations end by themselves and never block a write, so still pass baseVersion.",
+  hints: LOCAL_CREATE,
   scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { CardId } from "./board-ids.ts";
+import { CardId, InstanceId } from "./board-ids.ts";
 import { ShapeId } from "./canvas-shapes.ts";
 import { cappedString } from "./mark-record.ts";
 import { type Hold, RESERVE_ACTIONS } from "./reservation-hold.ts";
@@ -20,6 +20,7 @@ export const ReserveRequest = Schema.Struct({
     Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_RESERVATION_MINUTES }))),
   ),
   note: Schema.optionalKey(cappedString(120)),
+  holder: Schema.optionalKey(Schema.Struct({ instance: InstanceId, since: Schema.String })),
 });
 export type ReserveRequest = typeof ReserveRequest.Type;
 

@@ -8,7 +8,7 @@ const held: Hold = { instance: claude, note: "copy", since: "1", expiresAt: "5",
 const waited: Hold = { ...held, wantedBy: codex };
 
 const next = (saved: Hold | null, action: "claim" | "renew" | "release", instance = codex, more = {}) =>
-  nextHold(saved, { action, instance, isHuman: false, note: null, now: "3", until: "9", ...more });
+  nextHold(saved, { action, instance, isHuman: false, seen: null, note: null, now: "3", until: "9", ...more });
 
 describe("domain/reservation-hold nextHold", () => {
   it("gives a free or ended card to whoever claims it", () => {
@@ -44,10 +44,20 @@ describe("domain/reservation-hold nextHold", () => {
     expect(next(null, "release")).toBeNull();
   });
 
-  it("lets a waiter leave the queue but refuses everyone else, except a person", () => {
+  it("lets a waiter leave the queue but refuses everyone else", () => {
     expect(next(waited, "release")).toEqual(held);
     expect(next(waited, "release", iid("gemini@vm"))).toBe("refused");
     expect(next({ ...held, expiresAt: "3" }, "release")).toBeNull();
-    expect(next(waited, "release", iid("tri@mac"), { isHuman: true })).toBeNull();
+  });
+
+  it("lets a person clear only the reservation they saw", () => {
+    const clear = (saved: Hold | null, seen: object | null) =>
+      next(saved, "release", iid("tri@mac"), { isHuman: true, seen });
+    expect(clear(waited, { instance: claude, since: "1" })).toBeNull();
+    expect(clear(waited, { instance: codex, since: "1" })).toBe("refused");
+    expect(clear(waited, { instance: claude, since: "0" })).toBe("refused");
+    expect(clear(waited, null)).toBe("refused");
+    expect(clear(null, { instance: claude, since: "1" })).toBeNull();
+    expect(clear({ ...held, expiresAt: "3" }, null)).toBeNull();
   });
 });

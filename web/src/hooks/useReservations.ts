@@ -1,30 +1,47 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Reservation } from "../engine/reservations";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 
 const NONE: readonly Reservation[] = [];
 // why: this browser's clock can run ahead of the server's, which decides when a reservation ends.
 const MIN_REREAD_MS = 5000;
+// why: a claim through another Draugh process on the same database sends no event here, and a read can fail.
+const MAX_REREAD_MS = 30_000;
 
-export function useReservations(client: DeskClient, rev: number): readonly Reservation[] {
+const nextReadIn = (reservations: readonly Reservation[]): number => {
+  const firstEnd = Math.min(...reservations.map(({ expiresAt }) => Date.parse(expiresAt) || 0));
+  return Math.min(Math.max(firstEnd - Date.now(), MIN_REREAD_MS), MAX_REREAD_MS);
+};
+
+export function useReservations(client: DeskClient, rev: number) {
   const [reservations, setReservations] = useState(NONE);
+  const [releases, setReleases] = useState(0);
   useEffect(() => {
     if (rev === 0) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
+      clearTimeout(timer);
+      if (document.hidden) return;
       const found = await client.reservations();
-      if (stopped || found === null) return;
-      setReservations(found.length === 0 ? NONE : found);
-      if (found.length === 0) return;
-      const firstEnd = Math.min(...found.map(({ expiresAt }) => Date.parse(expiresAt) || 0));
-      timer = setTimeout(() => void read(), Math.max(firstEnd - Date.now(), MIN_REREAD_MS));
+      if (stopped || found === undefined) return;
+      if (found !== null) setReservations(found.length === 0 ? NONE : found);
+      clearTimeout(timer);
+      timer = setTimeout(() => void read(), nextReadIn(found ?? NONE));
     };
+    const onVisibility = (): void => void read();
+    document.addEventListener("visibilitychange", onVisibility);
     void read();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [client, rev]);
-  return reservations;
+  }, [client, rev, releases]);
+  const releaseReservation = useCallback(async (reservation: Reservation): Promise<boolean> => {
+    const released = await client.releaseReservation(reservation);
+    setReleases((n) => n + 1);
+    return released;
+  }, [client]);
+  return { reservations, releaseReservation };
 }

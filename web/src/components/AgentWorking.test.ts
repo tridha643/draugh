@@ -29,7 +29,8 @@ it("names who reserved a Card or Frame and who is next, and lets only an editor 
   const root = createRoot(host);
   const frame = { x: 0, y: 0, w: 90, h: 90 };
   const cards = ["a", "b"].map((id) => ({ id, kind: "html", title: "", rev: 1, order: 0, frame }) as const);
-  const until = { expiresAt: "2026-01-01T00:00:00.000Z" };
+  const until = { since: "2026-01-01T00:00:00.000Z", expiresAt: "2026-01-01T00:10:00.000Z" };
+  const end = new Date(until.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const reservations = [
     { target: { kind: "card", id: "a" }, instance: "codex@vps-1", note: "copy", wantedBy: "claude@mac", ...until },
     { target: { kind: "frame", id: "b" }, instance: "claude@mac", ...until },
@@ -42,12 +43,12 @@ it("names who reserved a Card or Frame and who is next, and lets only an editor 
   const labels = () => [...host.querySelectorAll(".agent-working__text")].map((text) => text.textContent);
 
   render();
-  expect(labels()).toEqual(["Working · codex@vps-1 · claude@mac is next · copy", "claude@mac"]);
+  expect(labels()).toEqual([`Working · codex@vps-1 · until ${end} · claude@mac is next · copy`, `claude@mac · until ${end}`]);
   expect(host.querySelectorAll("button")).toHaveLength(0);
   expect(host.querySelectorAll('[data-agent-state="reserved"] > .agent-working__pill:only-child')).toHaveLength(1);
 
   render(onRelease);
   host.querySelector<HTMLButtonElement>("[aria-label=\"Release claude@mac's reservation\"]")?.click();
-  expect(onRelease.mock.calls).toEqual([[{ kind: "frame", id: "b" }]]);
+  expect(onRelease.mock.calls).toEqual([[reservations[1]]]);
   flushSync(() => root.unmount());
 });

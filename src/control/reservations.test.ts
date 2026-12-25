@@ -6,13 +6,13 @@ import {
   humanCaller,
   iid,
   makeCard,
+  makeFakeAuthStore,
   makeFakeBoardStore,
   makeFakeEventBus,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { ShapeId } from "../domain/canvas-shapes.ts";
 import { ReserveRequest } from "../domain/reservations.ts";
-import { BoardStore } from "../ports/board-store.ts";
 import { readReservations, updateReservation } from "./reservations.ts";
 
 const card = { kind: "card", id: cid("a") } as const;
@@ -30,11 +30,12 @@ const harness = () => {
     canvasFrames: [{ id: frameId, name: "Flow", x: 0, y: 0, w: 10, h: 10 }],
   });
   const bus = makeFakeEventBus();
-  const layer = Layer.mergeAll(store.layer, bus.layer);
+  const auth = makeFakeAuthStore();
+  const layer = Layer.mergeAll(store.layer, bus.layer, auth.layer);
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.provide(effect, layer));
   const fail = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) => run(Effect.flip(effect));
-  return { bus, run, fail, store: store.shape };
+  return { bus, run, fail, store: store.shape, auth: auth.shape };
 };
 
 const minutesHeld = (hold: { readonly since: string; readonly expiresAt: string } | null) =>
@@ -57,7 +58,7 @@ describe("control/reservations", () => {
     expect(await run(readReservations(scoped("read")))).toMatchObject({ reservations: [{ instance: "claude@mac" }] });
     expect(bus.log).toHaveLength(3);
     expect(bus.log[0]).toEqual({
-      seq: 3,
+      seq: 0,
       type: "reservation.updated",
       instance: "codex@vps-1",
       authorKind: "agent",
@@ -78,8 +79,15 @@ describe("control/reservations", () => {
   it("lets a person release any reservation, after which the agent can't renew it", async () => {
     const { run, fail } = harness();
     await run(updateReservation({ action: "claim", target: card }, agentCaller));
-    await run(updateReservation({ action: "claim", target: card }, other));
-    expect(await run(updateReservation({ action: "release", target: card }, humanCaller))).toEqual({
+    const { reservation: holder } = await run(updateReservation({ action: "claim", target: card }, other));
+    if (!holder) throw new Error("expected a reservation");
+    const release = { action: "release", target: card } as const;
+    const refused = { _tag: "ConflictError", message: expect.stringContaining("It may have a new holder.") };
+    expect(await fail(updateReservation(release, humanCaller))).toMatchObject(refused);
+    expect(
+      await fail(updateReservation({ ...release, holder: { ...holder, instance: other.instance } }, humanCaller)),
+    ).toMatchObject(refused);
+    expect(await run(updateReservation({ ...release, holder }, humanCaller))).toEqual({
       held: false,
       reservation: null,
     });
@@ -91,7 +99,8 @@ describe("control/reservations", () => {
     for (const action of ["claim", "renew"] as const) {
       expect(await fail(updateReservation({ action, target: card }, humanCaller))).toMatchObject({
         _tag: "ForbiddenError",
-        message: "Only agents reserve. A person can edit anything or release it.",
+        message:
+          "Only agents reserve, and tri@mac is a person. An agent needs its own token from Account → Agent tokens.",
       });
     }
   });
@@ -117,7 +126,7 @@ describe("control/reservations", () => {
     expect(bus.log).toHaveLength(1);
   });
 
-  it("hides the reservation of a deleted card and still lets its holder release it", async () => {
+  it("forgets the reservation of a deleted card", async () => {
     const { run, store } = harness();
     await run(updateReservation({ action: "claim", target: card }, agentCaller));
     await run(updateReservation({ action: "claim", target: frame }, agentCaller));
@@ -128,11 +137,19 @@ describe("control/reservations", () => {
     });
   });
 
-  it("doesn't read the board when nothing is reserved", async () => {
-    const { store } = harness();
-    const unread = { ...store, snapshot: () => Effect.die("read"), snapshotMeta: () => Effect.die("read") };
-    const view = readReservations(agentCaller).pipe(Effect.provideService(BoardStore, unread));
-    expect(await Effect.runPromise(view)).toEqual({ reservations: [] });
+  it("refuses an agent whose token was revoked or replaced after its request began", async () => {
+    const { run, fail, auth } = harness();
+    const { token } = await run(auth.issue({ instance: iid("grok@vm"), edit: true }, humanCaller.instance));
+    const caller = await run(auth.verifyBearer(token));
+    if (!caller) throw new Error("expected a caller");
+    expect(await run(updateReservation({ action: "claim", target: card }, caller))).toMatchObject({ held: true });
+    await run(auth.revoke(caller.instance));
+    for (const action of ["claim", "renew", "release"] as const) {
+      expect(await fail(updateReservation({ action, target: card }, caller))).toMatchObject({
+        _tag: "ForbiddenError",
+        message: "grok@vm no longer has access",
+      });
+    }
   });
 
   it("accepts whole minutes up to an hour and a short note", () => {

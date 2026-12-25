@@ -534,6 +534,7 @@ export const DeskEvent = Schema.Struct({
 export type DeskEvent = typeof DeskEvent.Type;
 
 export interface Caller {
+  readonly grantedAt?: string;
   readonly apiOnly?: boolean;
   readonly remoteMcp?: boolean;
   readonly kind: "human" | "agent";
@@ -797,7 +798,12 @@ export const API_ROUTES = [
     "read",
     "Cards and frames that agents reserved, with each holder and who waits next",
   ),
-  route("POST", "/v1/reservations", "edit", "Claim, renew or release an agent's reservation; people may only release"),
+  route(
+    "POST",
+    "/v1/reservations",
+    "edit",
+    "Claim, renew or release an agent's reservation; people only release, naming its holder",
+  ),
   route("GET", "/v1/workspace", "read", "Projects and boards with settled state, card counts, and open marks"),
   route("GET", "/v1/feed", "read", "Newest cards across every active board, with board and project ids"),
   route("POST", "/v1/projects", "write", "Create a project"),
@@ -1028,10 +1034,10 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 - POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards as a tree edge (at most one parent per card, no cycles/backlinks; violations return 400); bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
-- POST /v1/viewport/focus {cardId} or {bounds} pans the camera.
+- POST /v1/viewport/focus {cardId|bounds} pans the view.
 
 ## Reservations
-- GET /v1/reservations lists advisory holds. POST /v1/reservations {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?}. On held:false, retry later.
+- GET /v1/reservations: advisory. POST {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?}. If a claim gets held:false, wait. People release with holder:{instance,since}.
 
 ## Events
 - GET /v1/stream?since=<seq> streams board events as SSE.

@@ -1841,14 +1841,24 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     const { base } = await harness({ cards: [makeCard("a")] });
     const token = await enrollAgent(base, ["read", "edit"]);
     const target = { kind: "card", id: "a" };
-    const send = (action: string, auth?: string) =>
-      call(base, "/v1/reservations", { method: "POST", json: { action, target }, ...(auth ? { token: auth } : {}) });
+    const send = (action: string, auth?: string, holder?: object) =>
+      call(base, "/v1/reservations", {
+        method: "POST",
+        json: { action, target, holder },
+        ...(auth ? { token: auth } : {}),
+      });
     expect(await body(await send("claim", token))).toMatchObject({ held: true, reservation: { target } });
     const listed = await call(base, "/v1/reservations");
     expect(listed.headers.get("cache-control")).toBe("no-store");
-    expect(await body(listed)).toMatchObject({ reservations: [{ target }] });
+    const { reservations } = (await body(listed)) as { reservations: [{ instance: string; since: string }] };
+    expect(reservations).toMatchObject([{ target }]);
+    const { instance, since } = reservations[0];
     expect((await send("claim")).status).toBe(403);
-    expect(await body(await send("release"))).toEqual({ held: false, reservation: null });
+    expect((await send("release")).status).toBe(409);
+    expect(await body(await send("release", undefined, { instance, since }))).toEqual({
+      held: false,
+      reservation: null,
+    });
     expect((await send("renew", token)).status).toBe(409);
     expect((await send("steal", token)).status).toBe(400);
     expect(await body(await call(base, "/v1/reservations"))).toEqual({ reservations: [] });

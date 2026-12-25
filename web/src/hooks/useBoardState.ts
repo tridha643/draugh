@@ -65,7 +65,7 @@ export function useBoardState(
     workspaceRef,
   });
 
-  const reservations = useReservations(client, liveStatus.reservationRev);
+  const held = useReservations(client, liveStatus.reservationRev);
 
   const { flushCanvas } = canvas;
   const { syncNote, endNoteEdit, flushNotes, persistNoteRef } = noteSaves;
@@ -105,7 +105,7 @@ export function useBoardState(
     choosePalette,
     readonly,
     agentWrites,
-    reservations,
+    ...held,
     syncNote,
     endNoteEdit,
     persistNoteNow,

@@ -333,7 +333,12 @@ describe("adapters/auth/store", () => {
     const status = await run(store.pollEnrollment(ticket.enrollmentId));
     const token = status.status === "approved" ? status.token : "";
     const caller = await run(store.verifyBearer(token));
-    expect(caller).toEqual({ kind: "agent", instance: "codex@vps-1", scopes: new Set(["read", "write"]) });
+    expect(caller).toEqual({
+      kind: "agent",
+      instance: "codex@vps-1",
+      scopes: new Set(["read", "write"]),
+      grantedAt: expect.stringMatching(/^\d{4}-/),
+    });
     const tampered = `${token.slice(0, -1)}${token.endsWith("0") ? "1" : "0"}`;
     expect(await run(store.verifyBearer(tampered))).toBeNull();
     expect(await run(store.verifyBearer(""))).toBeNull();
@@ -343,6 +348,30 @@ describe("adapters/auth/store", () => {
     expect(await run(store.revoke(iid("codex@vps-1")))).toBe(false);
     expect(await run(store.verifyBearer(token))).toBeNull();
     expect(await run(store.listGrants())).toEqual([]);
+  });
+
+  it("tells a caller's replaced or revoked token from its current one", async () => {
+    const store = makeAuthStore();
+    const callerOf = async (token: string) => (await run(store.verifyBearer(token)))!;
+    const first = await run(store.issue({ instance: iid("codex@laptop") }, human));
+    const before = await callerOf(first.token);
+    expect(store.isRevoked(before)).toBe(false);
+    const second = await run(store.issue({ instance: iid("codex@laptop"), replace: first.approvedAt }, human));
+    const after = await callerOf(second.token);
+    expect([before, after].map(store.isRevoked)).toEqual([true, false]);
+    expect(store.isRevoked({ kind: "human", instance: after.instance, scopes: new Set() })).toBe(false);
+    await run(store.revoke(iid("codex@laptop")));
+    expect(store.isRevoked(after)).toBe(true);
+    expect(store.isRevoked({ kind: "agent", instance: iid("local@mcp"), scopes: new Set() })).toBe(false);
+  });
+
+  it("stops accepting a saved token that has the name of a built-in caller", async () => {
+    const persistPath = tempAuthPath();
+    const { token } = await run(makeAuthStore({ persistPath }).issue({ instance: iid("codex@laptop") }, human));
+    writeFileSync(persistPath, readFileSync(persistPath, "utf8").replace("codex@laptop", "local@mcp"));
+    const restored = makeAuthStore({ persistPath });
+    expect(await run(restored.verifyBearer(token))).toBeNull();
+    expect(await run(restored.listGrants())).toEqual([]);
   });
 
   it("persists hashed grants to auth.json and reloads them, never the raw token after claim", async () => {

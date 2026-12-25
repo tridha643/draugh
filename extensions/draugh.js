@@ -168,7 +168,7 @@ const TOOLS = [
     name: "board_snapshot",
     label: "Draugh Board",
     description:
-      "List every card's metadata (id, kind, title, frame, baseVersion, rev, open mark count), lineage edges, and open marks on a board. Card bodies are omitted; call draugh_read_card for content.",
+      "List every card's metadata (id, kind, title, frame, baseVersion, rev, open mark count), lineage edges, and open marks on a board. Card bodies are omitted; call draugh_read_card for content. Reservations are omitted; list them with draugh_reserve_card.",
     promptSnippet: "List a Draugh board's cards, frames, edges, and open red-pen marks.",
     promptGuidelines: [
       "Start Draugh work with draugh_board_snapshot. Revise related work in place. Start with one idea. Put the answer first. Use one self-contained card for most questions or a named frame for editable diagrams. Give work that needs its own review a linked native card. Focus the decision.",
@@ -444,16 +444,23 @@ const TOOLS = [
     name: "reserve_card",
     label: "Draugh Reserve",
     description:
-      "Tell other agents that you are editing a card or frame. If held is false, reservation names the agent that has it, so work elsewhere and claim again later. Release passes it to the agent in wantedBy. Reservations end by themselves and never block a write.",
-    promptSnippet: "Claim a Draugh card or frame before editing beside other agents.",
+      "List the cards and frames that agents reserved, or reserve one while you edit it. If a claim returns held: false, reservation names the agent that has it, so work elsewhere and claim again later. Release passes it to the agent in wantedBy. Reservations end by themselves and never block a write. Changing one needs an agent token in DRAUGH_TOKEN.",
+    promptSnippet: "List or claim reserved Draugh cards and frames when working beside other agents.",
     properties: {
-      action: { type: "string", enum: ["claim", "renew", "release"], description: "claim before editing, release after." },
-      target: object("{kind: 'card' | 'frame', id}."),
+      action: {
+        type: "string",
+        enum: ["list", "claim", "renew", "release"],
+        description: "list needs nothing else. claim before editing, release after.",
+      },
+      target: object("{kind: 'card' | 'frame', id}. Required except for list."),
       minutes: number("How long to hold it from now, 1 to 60. Default 10."),
       note: string("What you are changing, shown on the board."),
     },
-    required: ["action", "target"],
-    request: (json) => ({ path: "/v1/reservations", method: "POST", json }),
+    required: ["action"],
+    request: ({ action, target, minutes, note }) =>
+      action === "list"
+        ? { path: "/v1/reservations" }
+        : { path: "/v1/reservations", method: "POST", json: { action, target, minutes, note } },
   },
   {
     name: "focus_viewport",

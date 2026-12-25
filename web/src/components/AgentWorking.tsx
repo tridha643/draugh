@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import type { Bounds } from "../../../src/domain/geo";
 import type { AgentCardState } from "../engine/agentWorking";
-import type { Reservation, ReservationTarget } from "../engine/reservations";
+import type { Reservation } from "../engine/reservations";
 import type { CanvasFrame, Card } from "../types";
 
 const LABELS = { working: "Working", updated: "Updated", reserved: null } as const;
@@ -12,12 +12,13 @@ interface AgentWorkingBoxProps {
   readonly mode: AgentCardState | "reserved";
   readonly rank: number;
   readonly reservation: Reservation | undefined;
-  readonly onRelease: ((target: ReservationTarget) => void) | undefined;
+  readonly onRelease: ((reservation: Reservation) => void) | undefined;
 }
 
 function pillText(mode: AgentWorkingBoxProps["mode"], reservation: Reservation | undefined): string {
-  const { instance, wantedBy, note } = reservation ?? {};
-  return [LABELS[mode], instance, wantedBy && `${wantedBy} is next`, note].filter(Boolean).join(" · ");
+  const { instance, expiresAt, wantedBy, note } = reservation ?? {};
+  const end = expiresAt && new Date(expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return [LABELS[mode], instance, end && `until ${end}`, wantedBy && `${wantedBy} is next`, note].filter(Boolean).join(" · ");
 }
 
 function AgentWorkingBox({ id, box, mode, rank, reservation, onRelease }: AgentWorkingBoxProps): ReactElement {
@@ -57,7 +58,7 @@ function AgentWorkingBox({ id, box, mode, rank, reservation, onRelease }: AgentW
             aria-label={`Release ${reservation.instance}'s reservation`}
             title="Release"
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => onRelease(reservation.target)}
+            onClick={() => onRelease(reservation)}
           >
             ×
           </button>
@@ -73,7 +74,7 @@ interface AgentWorkingLayerProps {
   readonly ranks: ReadonlyMap<string, number>;
   readonly frames?: readonly CanvasFrame[];
   readonly reservations?: readonly Reservation[];
-  readonly onRelease?: ((target: ReservationTarget) => void) | undefined;
+  readonly onRelease?: ((reservation: Reservation) => void) | undefined;
 }
 
 export const AgentWorkingLayer = memo(function AgentWorkingLayer({

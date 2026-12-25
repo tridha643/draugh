@@ -4,7 +4,7 @@ import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
 import { cameraTransform } from "../engine/camera";
 import { mainRevOf } from "../engine/cardOrder";
-import type { ReservationTarget } from "../engine/reservations";
+import type { Reservation } from "../engine/reservations";
 import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
@@ -79,7 +79,10 @@ export function CanvasStage({
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
   );
-  const releaseReservation = useCallback((target: ReservationTarget) => void client.releaseReservation(target), [client]);
+  const { releaseReservation } = state;
+  const onRelease = useCallback(async (reservation: Reservation) => {
+    if (!(await releaseReservation(reservation))) onNotify("Not released. Another agent may hold it now.");
+  }, [onNotify, releaseReservation]);
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
@@ -212,7 +215,7 @@ export function CanvasStage({
                 ranks={ranks}
                 frames={board.frames}
                 reservations={state.reservations}
-                onRelease={readonlyBoard ? undefined : releaseReservation}
+                onRelease={readonlyBoard ? undefined : onRelease}
               />
             </Suspense>
           )}

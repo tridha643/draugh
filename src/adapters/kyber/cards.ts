@@ -19,6 +19,7 @@ import {
 } from "./history.ts";
 import { cardSummary, versionedCard, writeVersionOf } from "./card-version.ts";
 import { loadCard, loadCards, saveBody, type ReplayedCards, type StoredCard } from "./records.ts";
+import { dropOrphanReservations } from "./reservations.ts";
 import { deleteCardRow, readRevisionNumbers, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
 import { deleteEdgeRow, deleteTouchingEdgeRows, readEdgeRows, upsertEdgeRow } from "./edge-rows.ts";
 import { detachMarkTargets } from "./mark-rows.ts";
@@ -203,6 +204,7 @@ export const cardWrites = (
       const current = await readCardRow(tx, key, id);
       if (!current) return { deleted: false, seq: currentSeq };
       await deleteCardRow(tx, key, id);
+      await dropOrphanReservations(tx, key);
       const edgeTargets = await deleteTouchingEdgeRows(tx, key, id);
       const freed = await detachMarkTargets(tx, key, seq, [{ kind: "card", id }, ...edgeTargets]);
       await commit({ deleteCardIds: [id], ...freed }, `delete ${id}`, author);

@@ -7,12 +7,15 @@ function toReservation(value: unknown): Reservation[] {
   return [{
     target: { kind: value.target.kind === "frame" ? "frame" : "card", id: value.target.id },
     instance: readString(value.instance, "An agent"),
+    since: readString(value.since, ""),
     expiresAt: readString(value.expiresAt, ""),
     note: optionalString(value.note),
     wantedBy: optionalString(value.wantedBy),
   }];
 }
 
-export function toReservations(output: unknown): readonly Reservation[] | null {
-  return isObj(output) ? toArray(output.reservations).flatMap(toReservation) : null;
+// why: Workers have no reservations and answer null, so undefined tells the page to stop asking.
+export function toReservations(output: unknown): readonly Reservation[] | null | undefined {
+  if (!isObj(output)) return null;
+  return output.reservations === null ? undefined : toArray(output.reservations).flatMap(toReservation);
 }

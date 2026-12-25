@@ -59,8 +59,8 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 - For one unique literal match use `content: {oldText, newText}` where supported, else send the full body.
 - On 409, `read_card`, reapply and use the new version and a fresh `idempotencyKey`.
 - Reuse a key only for an identical retry.
-- Use `reserve_card` to claim and release a card or frame. On `held: false`, retry later.
-  Holds are advisory. Sessions sharing a grant count as one agent.
+- Claim, then release, a card or frame with `reserve_card`. If a claim gets `held: false`, retry later.
+  Holds are advisory. Sessions with one grant are one agent.
 
 ## Layout
 

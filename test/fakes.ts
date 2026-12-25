@@ -433,6 +433,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       detaching(state, () => {
         if (!state.cards.delete(id)) return { deleted: false, seq: state.seq };
         state.revisions.delete(id);
+        state.reservations.delete(`card ${id}`);
         state.edges = state.edges.filter((e) => e.from !== id && e.to !== id);
         state.seq += 1;
         return { deleted: true, seq: state.seq };
@@ -595,7 +596,9 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
   changeReservation: (target, change) =>
     Effect.suspend(() => {
       const key = `${target.kind} ${target.id}`;
-      const next = change(state.reservations.get(key) ?? null);
+      const isOnBoard =
+        target.kind === "card" ? state.cards.has(target.id) : state.canvasFrames.some(({ id }) => id === target.id);
+      const next = change(state.reservations.get(key) ?? null, isOnBoard);
       if (next instanceof Error) return Effect.fail(next);
       if (next === null) state.reservations.delete(key);
       else state.reservations.set(key, { target, ...next });
@@ -846,6 +849,8 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
         return state.grants.delete(instance) || open.length > 0;
       }),
     listGrants: () => Effect.sync(() => [...state.grants.values()]),
+    isRevoked: ({ instance, grantedAt }) =>
+      grantedAt !== undefined && state.grants.get(instance)?.approvedAt !== grantedAt,
     verifyBearer: (token) =>
       Effect.sync(() => {
         const grant = state.grants.get(state.tokens.get(token) ?? "");
@@ -855,6 +860,7 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
               kind: "agent",
               instance: grant.instance,
               scopes: new Set(grant.scopes),
+              grantedAt: grant.approvedAt,
               ...(grant.apiOnly ? { apiOnly: true } : {}),
               ...(grant.remoteMcp ? { remoteMcp: true } : {}),
             };

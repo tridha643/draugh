@@ -1,13 +1,11 @@
-import { Schema } from "effect";
 import type { ISql } from "postgres";
 import type { MarkTargetKind, MarkTargetRef } from "../../domain/mark-record.ts";
 import type { CanvasEdit } from "../../ports/board-store.ts";
 import type { CollectionDelta, HistoryDelta } from "./records.ts";
-import { rowBatches, textKey } from "./row-values.ts";
+import { fromTextKey, rowBatches, textKey } from "./row-values.ts";
 import { detachMarkTargets } from "./mark-rows.ts";
 import { lastOrdinal } from "./edge-rows.ts";
-
-const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
+import { dropOrphanReservations } from "./reservations.ts";
 
 type CanvasTable = "draugh_canvas_shapes" | "draugh_canvas_frames" | "draugh_agent_primitives";
 
@@ -24,7 +22,7 @@ const readCollectionRows = async (
 ): Promise<ReadonlyArray<RawCollectionRow>> =>
   (await tx<RawCollectionRow[]>`select id, ord, data from ${tx(table)} where board=${key} order by ord`).map((row) => ({
     ...row,
-    id: decodeKey(`"${row.id}"`),
+    id: fromTextKey(row.id),
   }));
 
 const dedupeById = <T extends { readonly id: string }>(items: ReadonlyArray<T>): ReadonlyArray<T> => {
@@ -122,6 +120,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   const plan = planCollectionSync(key, before, after);
   if (plan.removed.length > 0) {
     await tx`delete from ${tx(table)} where board=${key} and id = any(${plan.removed.map(textKey)}::text[])`;
+    await dropOrphanReservations(tx, key);
   }
   for (const chunk of rowBatches(plan.upsertRows)) {
     await tx`

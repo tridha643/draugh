@@ -183,8 +183,8 @@ export interface BoardStoreShape {
   readonly readReservations: (now: string) => Effect.Effect<ReadonlyArray<Reservation>, InternalError>;
   readonly changeReservation: (
     target: ReservationTarget,
-    change: (saved: Hold | null) => Hold | null | ConflictError | ForbiddenError,
-  ) => Effect.Effect<Hold | null, ConflictError | ForbiddenError | InternalError>;
+    change: (saved: Hold | null, isOnBoard: boolean) => Hold | null | ConflictError | ForbiddenError | NotFoundError,
+  ) => Effect.Effect<Hold | null, ConflictError | ForbiddenError | InternalError | NotFoundError>;
 }
 
 export const readBoardMeta = (store: BoardStoreShape): Effect.Effect<BoardSummary, InternalError> =>

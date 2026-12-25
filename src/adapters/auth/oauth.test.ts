@@ -293,6 +293,7 @@ describe("adapters/auth/oauth", () => {
     for (const body of [
       { instance: owner.instance, scopes: ["read"] },
       { instance: "public@web", scopes: ["read"] },
+      { instance: "local@mcp", scopes: ["read"] },
       { instance: "nobody", scopes: ["read"] },
       { scopes: ["read"] },
       { instance: "grok@bot" },
