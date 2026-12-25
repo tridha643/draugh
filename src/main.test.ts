@@ -987,7 +987,12 @@ describe("main serve, enrollment, ack, watch", () => {
 
   it("wakes a connected thread with a sent review, also after a restart", async () => {
     const webhookUrl = "https://relay.t3.codes/v1/hooks/env/task/token";
-    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DRAUGH_URL: "https://vm.exe.xyz",
+      DRAUGH_EXE_DEV_TOKEN: "exe1.AAA",
+    });
     const hooks = recordWebhooks();
     const { fetchImpl } = hooks;
     const post = async (url: string, json: unknown) => {
@@ -1011,6 +1016,7 @@ describe("main serve, enrollment, ack, watch", () => {
     });
     expect(first).toMatchObject({ code: 0, err: "" });
     expect(hooks.deliveries[0]?.url).toBe(webhookUrl);
+    expect(hooks.deliveries[0]?.headers).not.toHaveProperty("x-exedev-authorization");
     expect(hooks.deliveries[0]?.body).toContain("Shorter please");
     const second = await cli.run(["serve"], {
       fetchImpl,
