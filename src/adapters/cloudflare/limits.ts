@@ -1,3 +1,5 @@
+import { Option, Schema } from "effect";
+import { UploadAssetRequest } from "../../domain/assets.ts";
 import {
   MAX_MARK_TEXT,
   assetBodyLimit,
@@ -17,6 +19,11 @@ export const workerUploadType = (contentType: string) => {
   const mime = mimeEssence(contentType);
   return { mime, ext: assetExtensionForMime(mime), maxBytes: assetBodyLimit(mime) };
 };
+
+const WorkerEnvelope = Schema.Struct({ ...UploadAssetRequest.fields, mimeType: Schema.optionalKey(Schema.String) });
+const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(WorkerEnvelope));
+
+export const workerEnvelope = (bytes: Uint8Array) => Option.getOrNull(decodeEnvelope(new TextDecoder().decode(bytes)));
 
 // why: only the Worker took `mimeType` before it took `contentType`, so its clients still send it.
 export const workerEnvelopeType = (body: {

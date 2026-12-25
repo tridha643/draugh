@@ -13,6 +13,7 @@ import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
 import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
 import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
+import { ARROW_DEFS, HTML_KIT_CSS } from "../../src/adapters/card-render/surface-kit.ts";
 
 import { DraughWorkspaceDO } from "./worker.mjs";
 
@@ -500,12 +501,31 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
-  it("inserts the scroll bridge before a closing body or appends it when the end tag is omitted", () => {
+  it("lays out an HTML Card like the main server: scripts first, arrowheads, then the Card's own styles", () => {
+    const origin = "https://draugh.example.workers.dev";
+    const render = (content) => renderSandboxHtml({ id: "plan", kind: "html", content }, "night", origin);
+    const inOrder = (html, ...parts) => {
+      const at = parts.map((part) => html.indexOf(part));
+      assert.ok(at.every((index, i) => index > (at[i - 1] ?? -1)), at.join());
+    };
+    const listens = 'type: "desk:asset"';
+    inOrder(render("<img src='/a/x.png'>"), listens, HTML_KIT_CSS, `</head><body>${ARROW_DEFS}<img src='/a/x.png'>`, "desk:size");
+    const page = render('<html><head><style>body{padding:0}</style></head><body class="x"><p>$&</p></body></html>');
+    inOrder(page, '<html data-palette="night"><head>', listens, HTML_KIT_CSS, "body{padding:0}", `<body class="x">${ARROW_DEFS}<p>$&</p>`, "desk:size", "</body></html>");
+  });
+
+  it("links a trace Card's file on the Worker's own address", () => {
+    const origin = "https://draugh.example.workers.dev";
+    const card = { id: "run", kind: "trace", title: "Run", content: JSON.stringify({ steps: [], assetUrl: "/a/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jsonl" }) };
+    assert.ok(renderSandboxHtml(card, "night", origin).includes(`href="${origin}/a/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jsonl"`));
+  });
+
+  it("inserts the size script before a closing body or appends it when the end tag is omitted", () => {
     const render = (end) => renderSandboxHtml(
       { id: "plan", kind: "html", content: `<html><body>Plan${end}` }, "night", "https://draugh.example.workers.dev",
     );
     const open = render("");
-    assert.ok(open.includes("desk:scroll-state"));
+    assert.match(open, /desk:size[\s\S]*<\/script>$/);
     assert.equal(render("</body></html>"), `${open}</body></html>`);
   });
 
@@ -1145,8 +1165,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const digest = { status: "open", author: "owner@cloudflare", selector: null, snippet: null };
     assert.deepEqual([review.cardId, review.markId, review.markIds, review.message], ["one", first.id, [first.id, second.id], "Please fix"]);
     assert.deepEqual(review.marks, [
-      { ...digest, id: first.id, cardId: "one", text: "Bigger", selector: "h1", snippet: "Plan", ...card("one") },
-      { ...digest, id: second.id, cardId: "one", text: "Bolder", ...card("one") },
+      { ...digest, id: first.id, cardId: "one", cardRev: 1, text: "Bigger", selector: "h1", snippet: "Plan", ...card("one") },
+      { ...digest, id: second.id, cardId: "one", cardRev: 1, text: "Bolder", ...card("one") },
     ]);
 
     await mark("Here", card("two"));
@@ -1539,9 +1559,63 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mimeType: "text/plain", dataBase64 }),
     });
     await failure(upload("not base64!"), 400, "bad_request", "dataBase64 is not valid base64");
-    await failure(upload(undefined), 400, "bad_request", "JSON asset upload requires dataBase64");
+    await assert.rejects(async () => h.assets.uploadEnvelope({}), { status: 400, message: "JSON asset upload requires dataBase64" });
     const saved = await (await upload("aGk=")).json();
     assert.equal(await (await h.req(saved.url)).text(), "hi");
+  });
+
+  it("saves raw JSON that isn't an upload envelope, and answers like the main server", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = async (body) => (await h.req("/v1/assets", { method: "POST", headers: { "content-type": "Application/JSON; charset=utf-8" }, body })).json();
+    for (const body of ['{"steps":[]}', "[1]", '{"dataBase64":7}', '{"dataBase64":"aGk=","contentType":7}', "{not json"]) {
+      const saved = await upload(body);
+      assert.deepEqual([saved.contentType, saved.mimeType, saved.bytes], ["application/json", "application/json", body.length]);
+      assert.match(saved.url, /\.json$/);
+      const file = await h.req(saved.url);
+      assert.deepEqual([file.headers.get("content-type"), await file.text()], ["application/json; charset=utf-8", body]);
+    }
+    const sha256 = createHash("sha256").update("hi").digest("hex");
+    const id = sha256.slice(0, 24);
+    const file = { id, name: `${id}.txt`, url: `/a/${id}.txt`, contentType: "text/plain", mimeType: "text/plain", bytes: 2, sha256 };
+    const envelope = JSON.stringify({ filename: "a.txt", dataBase64: "aGk=" });
+    assert.deepEqual(await upload(envelope), { ...file, deduplicated: false });
+    assert.deepEqual(await upload(envelope), { ...file, deduplicated: true });
+  });
+
+  it("saves which version and values of a Card a Mark is about", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const send = (path, body, method = "POST") => h.req(path, { method, body: JSON.stringify(body) });
+    const mark = async (body) => (await send("/v1/marks", body)).json();
+    const state = ({ cardRev, view }) => ({ cardRev, view });
+    for (const id of ["one", "two"]) await send(`/v1/cards/${id}`, { kind: "html", content: id }, "PUT");
+    await send("/v1/cards/two", { kind: "html", content: "two, again" }, "PUT");
+    const target = { cardId: "one", x: 0, y: 0, w: 10, h: 10 };
+    const view = { rev: 1, props: { size: 3, tone: "warm", on: true } };
+    const element = { selector: "h1", tag: "h1", textSnippet: "", outerHtmlSnippet: "" };
+
+    assert.deepEqual(state(await mark({ target: { ...target, cardId: "two" } })), { cardRev: 2, view: undefined });
+    assert.deepEqual(state(await mark({ target: { ...target, cardId: null }, view })), { cardRev: undefined, view: undefined });
+    const picked = await mark({ target: { ...target, element: { ...element, view: { rev: 5, props: {} } } }, view });
+    assert.deepEqual(state(picked), { cardRev: 5, view: undefined });
+    const shown = await mark({ target, view });
+    assert.deepEqual(state(shown), { cardRev: 1, view });
+    const { marks } = h.store.listMarks("main", {});
+    assert.deepEqual(state(marks.find(({ id }) => id === shown.id)), { cardRev: 1, view });
+    await send("/v1/feedback/submit", { markIds: [shown.id] });
+    const [review] = h.store.replayEvents("main").events.filter(({ type }) => type === "review.submitted");
+    assert.deepEqual(review.marks.map(state), [{ cardRev: 1, view }]);
+
+    const edit = async (body) => state(await (await send(`/v1/marks/${shown.id}`, body, "PATCH")).json());
+    assert.deepEqual(await edit({ text: "Wider", target: { ...target, w: 90 } }), { cardRev: 1, view });
+    assert.deepEqual(await edit({ target: { ...target, element } }), { cardRev: 1, view: undefined });
+    assert.deepEqual(await edit({ target: { ...target, cardId: "two" } }), { cardRev: 2, view: undefined });
+    assert.deepEqual(await edit({ target: { ...target, cardId: null } }), { cardRev: undefined, view: undefined });
+
+    for (const bad of [null, { rev: 0, props: {} }]) await failure(send("/v1/marks", { target, view: bad }), 400, "bad_request", "invalid mark view");
+    const component = { id: "button", rev: 3 };
+    await failure(send("/v1/marks", { target, view: { ...view, component } }), 400, "bad_request", "Card one never showed these values of button v3.");
   });
 
   it("takes a JSON upload's type from contentType, mimeType or the file name", async () => {

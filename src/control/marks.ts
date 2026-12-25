@@ -3,6 +3,7 @@ import type { AckMarkRequest, Caller, DeskEvent, UpdateMarkRequest } from "../do
 import { markAuthorKind, markFeedbackSeq, type MarkRecord, type MarkTarget } from "../domain/mark-record.ts";
 import type { MarkId } from "../domain/board-ids.ts";
 import type { Bounds } from "../domain/geo.ts";
+import { isRepin } from "../domain/mark-targets.ts";
 import { markSummaryView } from "../domain/mark-views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -31,11 +32,6 @@ const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): Mar
   const size = noteSize === undefined ? current : noteSize;
   return size == null ? base : { ...base, noteSize: size };
 };
-
-const isRepin = (from: MarkTarget, to: MarkTarget): boolean =>
-  from.cardId !== to.cardId ||
-  from.element?.selector !== to.element?.selector ||
-  from.element?.view?.rev !== to.element?.view?.rev;
 
 const withCardState = (
   { cardRev: _cardRev, view: _view, ...mark }: MarkRecord,

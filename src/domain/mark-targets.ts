@@ -65,3 +65,8 @@ export const detachRemovedTargets = (
     return ref && removed[ref.kind]?.has(ref.id) ? [freeFloating(mark)] : [];
   });
 };
+
+export const isRepin = (from: MarkTarget, to: MarkTarget): boolean =>
+  from.cardId !== to.cardId ||
+  from.element?.selector !== to.element?.selector ||
+  from.element?.view?.rev !== to.element?.view?.rev;

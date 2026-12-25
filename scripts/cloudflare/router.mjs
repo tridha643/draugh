@@ -6,6 +6,7 @@ import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
 import { isPublicReadable } from "../../src/adapters/http/access.ts";
 import { decodeBrowserLog, writeBrowserLog } from "../../src/adapters/http/browser-log.ts";
 import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
+import { workerEnvelope, workerUploadType } from "../../src/adapters/cloudflare/limits.ts";
 import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
@@ -126,10 +127,9 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
 async function handleAssetUpload(ctx) {
   requireScope(ctx.caller, "write");
   const contentType = ctx.request.headers.get("content-type") ?? "";
-  if (contentType.split(";")[0].trim().toLowerCase() === "application/json") {
-    return json(201, await ctx.assets.uploadEnvelope(await readJson(ctx.request)), NO_STORE);
-  }
-  return json(201, await ctx.assets.upload(new Uint8Array(await ctx.request.arrayBuffer()), contentType), NO_STORE);
+  const bytes = new Uint8Array(await ctx.request.arrayBuffer());
+  const envelope = workerUploadType(contentType).mime === "application/json" ? workerEnvelope(bytes) : null;
+  return json(201, await (envelope ? ctx.assets.uploadEnvelope(envelope) : ctx.assets.upload(bytes, contentType)), NO_STORE);
 }
 
 function handleSseStream(ctx) {

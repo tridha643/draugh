@@ -10,6 +10,7 @@ import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adap
 import { isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { boardNotFound, listenForReviews } from "../../src/adapters/cloudflare/review-receivers.ts";
+import { isWorkerRepin, workerMarkState } from "../../src/adapters/cloudflare/mark-state.ts";
 import { workerMarkPage, workerReviewMarks } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
@@ -182,7 +183,7 @@ function collectSeenBy(replies) {
 
 function optionalMarkFields(mark, textReplies) {
   const extra = {};
-  for (const key of ["tone", "noteSize", "lineRange", "submittedAt"]) {
+  for (const key of ["tone", "noteSize", "cardRev", "view", "lineRange", "submittedAt"]) {
     if (mark[key] !== undefined && mark[key] !== "") extra[key] = mark[key];
   }
   if (textReplies.length > 0) {
@@ -538,6 +539,24 @@ function checkedMarkTarget(state, target) {
   return { x, y, w, h, ...target, cardId: id };
 }
 
+/** Which version of its Card a mark is about, and the values the Card showed then. */
+function markState(state, target, shown) {
+  const found = workerMarkState(state.cards, target, shown);
+  if (typeof found === "string") throw new StorageError(400, "bad_request", found);
+  return found;
+}
+
+function repinMark(state, mark, rawTarget) {
+  const target = checkedMarkTarget(state, rawTarget);
+  if (isWorkerRepin(mark.target, target)) {
+    const found = markState(state, target);
+    delete mark.cardRev;
+    delete mark.view;
+    Object.assign(mark, found);
+  }
+  mark.target = target;
+}
+
 function detachCardMarks(marks, cardId, seq) {
   for (const mark of marks) {
     if (markCardId(mark.target) !== cardId) continue;
@@ -559,7 +578,7 @@ function applyMarkPatch(state, mark, body) {
   if (body.noteSize === null) delete mark.noteSize;
   else if (body.noteSize !== undefined) mark.noteSize = body.noteSize;
   if (body.anchor && typeof body.anchor === "object") mark.anchor = body.anchor;
-  if (body.target && typeof body.target === "object") mark.target = checkedMarkTarget(state, body.target);
+  if (body.target && typeof body.target === "object") repinMark(state, mark, body.target);
 }
 
 /**
@@ -1176,6 +1195,7 @@ export function createWorkspaceStorage(storage) {
             status: "open",
             text: typeof body.text === "string" ? body.text : "",
             target,
+            ...markState(state, target, body.view),
             anchor: body.anchor || { x: 0, y: 0 },
             strokes: pickArr(body.strokes),
             shapes: pickArr(body.shapes),
