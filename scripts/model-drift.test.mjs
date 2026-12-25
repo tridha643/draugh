@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -19,6 +19,22 @@ it("finds every model compared with the code it copies as that code is now", () 
 
 it("makes every model import the code it checks or name the code it copies", () => {
   expect(unlinkedModels(readCopies())).toEqual([]);
+});
+
+it("links each Lean proof to production code, excluding intentional trust violations", () => {
+  const proofs = globSync(
+    ["src/**/*.lean", "web/src/**/*.lean", "models/**/*.lean", "scripts/fixtures/lean-demo/**/*.lean"],
+    {
+      exclude: ["scripts/fixtures/lean-demo/Trust/Escapes.lean"],
+    },
+  );
+  const copies = Object.values(readCopies());
+  for (const proof of proofs) {
+    const linked = copies.some(
+      (refs) => refs[proof] && Object.keys(refs).some((ref) => /^(web\/)?src\/.+\.tsx?(#|$)/.test(ref)),
+    );
+    expect(linked, `Link ${proof} to the implementation in models/copies.json and run it in CI.`).toBe(true);
+  }
 });
 
 it("ignores comments, formatting and the code around a declaration", () => {
