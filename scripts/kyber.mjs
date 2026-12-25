@@ -109,8 +109,15 @@ function cleanTestDatabases() {
   }
 }
 
-export default async function setup() {
-  if (process.env.DRAUGH_TEST_DATABASE_URL) return;
+// why: mutation and watch runs reuse one setup for later files, so only a one-off run with a file filter can skip Postgres.
+async function needsDatabase(vitest) {
+  if (!vitest?.filenamePattern || vitest.config.watch) return true;
+  const specifications = await vitest.globTestSpecifications(vitest.filenamePattern);
+  return specifications.some(({ moduleId }) => /board-store|DRAUGH_TEST_DATABASE_URL/.test(readFileSync(moduleId)));
+}
+
+export default async function setup(project) {
+  if (process.env.DRAUGH_TEST_DATABASE_URL || !(await needsDatabase(project?.vitest))) return;
   cleanTestDatabases();
   const db = await startKyber(true);
   process.env.DRAUGH_TEST_DATABASE_URL = db.url;

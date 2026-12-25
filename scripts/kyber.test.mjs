@@ -47,6 +47,25 @@ test("setup removes only abandoned test databases before starting another", asyn
   ]);
 });
 
+test.each([
+  ["a filter that matches no database test", ["src/domain/board.test.ts"], false, false],
+  ["a filter that matches a database test", ["src/domain/board.test.ts", "src/adapters/kyber/store.test.ts"], false, true],
+  ["no filter", undefined, false, true],
+  ["watch mode", ["src/domain/board.test.ts"], true, true],
+])("setup with %s", async (_, filenamePattern, watch, starts) => {
+  vi.stubEnv("DRAUGH_TEST_DATABASE_URL", undefined);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    execFileSync.mockReset();
+  });
+  execFileSync.mockImplementation(() => {
+    throw new Error("starting database");
+  });
+  const globTestSpecifications = async (filters) => filters.map((moduleId) => ({ moduleId }));
+  const run = setup({ vitest: { filenamePattern, config: { watch }, globTestSpecifications } });
+  await (starts ? expect(run).rejects.toThrow("starting database") : expect(run).resolves.toBeUndefined());
+});
+
 let nextMachine = 0;
 
 /** Installs that share one container and volume, under a name that never touches the real `draugh-kyber`. */
