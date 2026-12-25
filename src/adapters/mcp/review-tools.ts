@@ -6,10 +6,12 @@ import { BoardId, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { pollBoardEvents } from "./events.ts";
 import type { PollParams } from "./event-params.ts";
-import { ReviewPage } from "./review-page.ts";
+import { pageOfReviews, Review } from "./review-page.ts";
 import { defineBoardTool, defineTool, OPEN_WORLD, READ_ONLY } from "./tool-definition.ts";
 import { jsonResult } from "./tool-output.ts";
 import { OptionalBoardId } from "./tool-schemas.ts";
+
+const ReviewPage = pageOfReviews(Review);
 
 type Session = NonNullable<(typeof PollParams.Type)["session"]>;
 

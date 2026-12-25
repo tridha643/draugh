@@ -2,13 +2,8 @@ import { createHash } from "node:crypto";
 import { Predicate, Schema } from "effect";
 import { ensureRemoteBoard, httpBoardClient, type HttpClientOptions } from "../adapters/http/client.ts";
 import { localBoardClient } from "../control/client.ts";
-import {
-  DEFAULT_BOARD_ID,
-  DEFAULT_PROJECT_ID,
-  parseBoardId,
-  BoardId,
-  type WorkspaceHandlers,
-} from "../domain/workspace.ts";
+import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, BoardId, type WorkspaceHandlers } from "../domain/workspace.ts";
+import { parseSavedBoardId } from "../domain/saved-events.ts";
 import { ConflictError } from "../ports/errors.ts";
 import { usageError } from "./cli-args.ts";
 import {
@@ -24,7 +19,7 @@ import { withRuntime } from "./desk-runtime.ts";
 
 const pinnedBoard = (raw: string | null): BoardId | null => {
   if (raw === null) return null;
-  const id = parseBoardId(raw);
+  const id = parseSavedBoardId(raw);
   if (id === null) throw usageError(`Not a valid board id: ${raw}`);
   return id;
 };

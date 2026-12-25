@@ -46,11 +46,12 @@
     "scripts/cloudflare/r2-assets.mjs#upload": "ce6a87c7b262"
   },
   "cloudflare-cards": {
-    "scripts/cloudflare/board-storage.mjs#applyCardWriteMutation": "cfc203826253",
+    "scripts/cloudflare/board-storage.mjs#nextCardRev": "52ff8078b934",
+    "scripts/cloudflare/board-storage.mjs#applyCardWriteMutation": "fc1564240649",
     "scripts/cloudflare/board-storage.mjs#buildCardRecord": "5d0892849200",
     "scripts/cloudflare/board-storage.mjs#checkPrecondition": "1f823e3c5fac",
     "src/adapters/kyber/card-version.ts#revisedBaseVersion": "413fa77876da",
-    "scripts/cloudflare/board-storage.mjs#forkCard": "e8ed241e7cff",
+    "scripts/cloudflare/board-storage.mjs#forkCard": "2a54a1fc8fcd",
     "scripts/cloudflare/board-storage.mjs#checkIdempotency": "01771484f158"
   },
   "cloudflare-marks": {
@@ -138,12 +139,12 @@
   },
   "review-watch": {
     "src/adapters/mcp/follow-reviews.ts#nextPage": "de8cc704628d",
-    "src/adapters/mcp/follow-reviews.ts#deliverReviews": "319eea1f1b8e",
+    "src/adapters/mcp/follow-reviews.ts#deliverReviews": "55920d9ccdbb",
     "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9"
   },
   "review-watch-recreate": {
     "src/adapters/mcp/follow-reviews.ts#nextPage": "de8cc704628d",
-    "src/adapters/mcp/follow-reviews.ts#deliverReviews": "319eea1f1b8e",
+    "src/adapters/mcp/follow-reviews.ts#deliverReviews": "55920d9ccdbb",
     "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9"
   },
   "review-watch-slots": {

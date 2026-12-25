@@ -501,6 +501,19 @@ export const isEphemeralEvent = (event: { readonly type: string }): boolean => E
 
 const FocusTarget = Schema.Struct({ cardId: Schema.NullOr(CardId), bounds: Schema.NullOr(FocusBounds) });
 
+export const EventMark = Schema.Struct({
+  id: MarkId,
+  cardId: Schema.NullOr(CardId),
+  text: Schema.String,
+  status: Schema.String,
+  author: InstanceId,
+  selector: Schema.NullOr(Schema.String),
+  snippet: Schema.NullOr(Schema.String),
+  ref: Schema.optionalKey(MarkTargetRef),
+  view: Schema.optionalKey(PickedView),
+  cardRev: Schema.optionalKey(Schema.Int),
+});
+
 export const DeskEvent = Schema.Struct({
   seq: Seq,
   type: Schema.Literals(DESK_EVENT_TYPES),
@@ -511,22 +524,7 @@ export const DeskEvent = Schema.Struct({
   cardId: Schema.NullOr(CardId),
   markId: Schema.NullOr(MarkId),
   markIds: Schema.optionalKey(Schema.Array(MarkId)),
-  marks: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        id: MarkId,
-        cardId: Schema.NullOr(CardId),
-        text: Schema.String,
-        status: Schema.String,
-        author: InstanceId,
-        selector: Schema.NullOr(Schema.String),
-        snippet: Schema.NullOr(Schema.String),
-        ref: Schema.optionalKey(MarkTargetRef),
-        view: Schema.optionalKey(PickedView),
-        cardRev: Schema.optionalKey(Schema.Int),
-      }),
-    ),
-  ),
+  marks: Schema.optionalKey(Schema.Array(EventMark)),
   message: Schema.optionalKey(Schema.String),
   focus: Schema.optionalKey(FocusTarget),
   boardId: Schema.optionalKey(BoardId),

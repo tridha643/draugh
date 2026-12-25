@@ -156,7 +156,7 @@ describe("adapters/http/client httpBoardClient", () => {
   });
 
   it("parses SSE frames split across chunks, even mid-character", async () => {
-    const event = { seq: 2, type: "card.written", instance: "tri@mac", at: "café", cardId: "live", markId: null };
+    const event = { seq: 2, type: "card.written", instance: "tri@mac", at: "café", cardId: "Live.V2", markId: null };
     const wire = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n: heartbeat\n\n`);
     const cut = wire.indexOf(0xa9);
     const chunked = async (): Promise<Response> =>
