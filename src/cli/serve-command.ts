@@ -45,10 +45,8 @@ const contentAtRev = async (
   return content === null ? null : { content, version: rev };
 };
 
-const REVIEW_DELIVERY_MS = 2_000;
-
 const deliverReviews = async (workspace: WorkspaceHandlers, io: CliIo, signal: AbortSignal): Promise<void> => {
-  const ticks = setInterval(REVIEW_DELIVERY_MS, undefined, { signal });
+  const ticks = setInterval(io.reviewDeliveryMs, undefined, { signal });
   while (await ticks.next().then(Boolean, () => false)) {
     await workspace.deliverReviews().catch((err: unknown) => io.error(`Could not deliver reviews: ${String(err)}`));
   }

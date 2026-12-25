@@ -112,6 +112,7 @@ const processIo = (): CliIo => ({
   home: homedir(),
   signal: new AbortController().signal,
   untilShutdown: waitForSignal,
+  reviewDeliveryMs: 2_000,
 });
 
 export const startCli = async (argv: ReadonlyArray<string>, overrides: Partial<CliIo> = {}): Promise<number> => {

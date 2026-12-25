@@ -61,6 +61,14 @@ export function shardDiff(shard) {
     .join("");
 }
 
+/** Fallow exits 0 with mutants left to test, when its time runs out or one mutant passes its own time cap. */
+export function requireAllTested({ completion, summary }) {
+  const { pending } = summary.counts;
+  if (pending > 0) {
+    throw new Error(`${pending} mutants not tested (${completion.reasons.join(", ")}). Re-run this job to continue.`);
+  }
+}
+
 /**
  * Merges the parsed `results.json` caches of all shards. Each run stamps the entries it used with a new `generation`,
  * so the shard that ran a mutant wins over shards that only carried its earlier result.

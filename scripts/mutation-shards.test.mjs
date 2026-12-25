@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
+import { mergeResults, planShards, requireAllTested, shardDiff } from "./mutation-shards-lib.mjs";
 
 /** Builds a plan from `[file, line, mutant count, function]` rows, with every file reached by `testFiles` tests. */
 const makePlan = (rows, testFiles = 0) => ({
@@ -24,6 +24,15 @@ const linesOf = (shards) =>
   );
 
 describe("scripts/mutation-shards", () => {
+  it("fails a shard that leaves mutants untested for any reason", () => {
+    const report = (pending, ...reasons) => ({ completion: { reasons }, summary: { counts: { pending } } });
+    expect(() => requireAllTested(report(0))).not.toThrow();
+    expect(() => requireAllTested(report(1, "mutant-time-cap"))).toThrow(
+      "1 mutants not tested (mutant-time-cap). Re-run this job to continue.",
+    );
+    expect(() => requireAllTested(report(3, "time-budget"))).toThrow("3 mutants not tested (time-budget)");
+  });
+
   it("returns no shards when nothing is planned", () => {
     const plan = makePlan([["src/a.ts", 1, 1]]);
     plan.mutants[0].disposition = "pruned_dead_code";

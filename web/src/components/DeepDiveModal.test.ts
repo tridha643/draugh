@@ -87,6 +87,13 @@ const drawStroke = (): void => {
 
 const button = (label: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
 
+const revisionPills = (count: number): Promise<HTMLButtonElement[]> =>
+  vi.waitFor(() => {
+    const pills = [...document.querySelectorAll<HTMLButtonElement>(".rev-pill")];
+    expect(pills).toHaveLength(count);
+    return pills;
+  }, 4_000);
+
 const roots: Array<{ root: Root; el: HTMLElement }> = [];
 
 function mountEl(): { root: Root; el: HTMLElement } {
@@ -209,9 +216,7 @@ describe("DeepDiveModal", () => {
     load();
     expect(boardInput()).toEqual([false, false]);
 
-    await new Promise((r) => setTimeout(r, 20));
-    const revButtons = [...document.querySelectorAll<HTMLButtonElement>(".rev-pill")];
-    expect(revButtons).toHaveLength(2);
+    const revButtons = await revisionPills(2);
     flushSync(() => revButtons[0]?.click());
     expect(createdIframes).toHaveLength(1);
     expect(createdIframes[0]?.src).toContain(`rev=${REVS[0]?.sha}`);
@@ -288,10 +293,10 @@ describe("DeepDiveModal", () => {
     const many: Revision[] = Array.from({ length: 40 }, (_, i) => ({ sha: `${i}`.padStart(40, "a"), label: `v${i + 1}` }));
     const client = { ...fakeClient(), cardHistory: vi.fn(async () => many) } as unknown as DeskClient;
     openDive({ client });
-    await new Promise((r) => setTimeout(r, 20));
+    const pills = await revisionPills(40);
 
     const strip = document.querySelector(".dive-revs");
-    expect(strip?.querySelectorAll(".rev-pill")).toHaveLength(40);
+    expect(pills.every((pill) => strip?.contains(pill))).toBe(true);
     const tools = document.querySelector(".dive-tools");
     expect(tools?.querySelector("[data-dive-close] button")).not.toBeNull();
     expect(strip?.contains(tools)).toBe(false);
