@@ -26,6 +26,7 @@ const SelectionToolbar = lazy(loadSelectionToolbar);
 interface ActiveToolbarInput {
   readonly onOpen: (() => void) | undefined;
   readonly onAsk: () => void;
+  readonly onExportPdf: () => void;
   readonly board: ReturnType<typeof useBoardState>["board"];
   readonly camera: CameraController["camera"];
   readonly viewport: CameraController["viewport"];
@@ -67,6 +68,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, camera, viewport, rigging, interacting, rigActive, selectedCards, selectedShapes, selection: sel } = input;
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
   if (!rigBounds) return null;
+  const cardActions = selectedCards.length ? { onAsk: input.onAsk, onExportPdf: input.onExportPdf } : {};
   const inkOnly = selectedShapes.length > 0 && !selectedCards.length;
   return (
     <SelectionToolbar
@@ -75,7 +77,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
       interacting={interacting || rigActive !== null}
       cardCount={selectedCards.length}
       onOpen={input.onOpen}
-      onAsk={selectedCards.length ? input.onAsk : undefined}
+      {...cardActions}
       chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * (isTouchScreen() ? Math.max(1, camera.z) : camera.z) : 0}
       shapes={selectedShapes}
       onStructure={inkOnly ? sel.onStructure : undefined}

@@ -868,6 +868,7 @@ export const API_ROUTES = [
     "read",
     "Card flattened to portable Markdown (text/markdown); html cards link to their live render",
   ),
+  route("POST", "/v1/cards/pdf", "read", "Download ordered Card revisions as PDF pages without Board annotations"),
   route("POST", "/v1/cards/revert", "edit", "Idempotent revert of a card to a prior commit"),
   route("POST", "/v1/cards/:id/fork", "write", "Fork a card into a sibling variant with a lineage edge"),
   route("POST", "/v1/cards/:id/instances", "write", "Place a grid of live instances of a component card"),

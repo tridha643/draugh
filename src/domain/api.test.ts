@@ -473,6 +473,7 @@ describe("domain/api", () => {
       "PATCH /v1/cards/{id}/frame edit",
       "GET /v1/cards/{id}/history read",
       "GET /v1/cards/{id}/markdown read",
+      "POST /v1/cards/pdf read",
       "POST /v1/cards/revert edit",
       "POST /v1/cards/{id}/fork write",
       "POST /v1/cards/{id}/instances write",

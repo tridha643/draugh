@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
@@ -17,7 +17,9 @@ import { StatusBadge } from "./StatusBadge";
 import { buildActiveToolbar } from "./activeToolbar";
 import type { BoardHudProps } from "./boardHudProps";
 import { useIsPhone } from "./useIsPhone";
+import type { PdfSelection } from "./PdfDialog";
 
+const PdfDialog = lazy(() => import("./PdfDialog").then((mod) => ({ default: mod.PdfDialog })));
 const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
@@ -90,7 +92,14 @@ export function BoardHud({
     (tool === "select" || tool === "hand") &&
     isBoardEmpty(board);
 
+  const [pdf, setPdf] = useState<PdfSelection | null>(null);
+  const onExportPdf = useCallback(() => {
+    const cards = orderedCards.filter(({ card }) => sel.selection.has(card.id)).map(({ card }) => card);
+    setPdf({ cards, boardId, palette });
+  }, [orderedCards, sel.selection, boardId, palette]);
+
   const activeToolbar = buildActiveToolbar({
+    onExportPdf,
     onOpen,
     onAsk,
     board,
@@ -149,6 +158,12 @@ export function BoardHud({
           menuOpen={menuOpen}
           onMenuOpenChange={chrome.onMenuOpenChange}
         />
+      )}
+
+      {pdf && (
+        <Suspense fallback={null}>
+          <PdfDialog selection={pdf} onClose={() => setPdf(null)} />
+        </Suspense>
       )}
 
       <BoardDialog state={state} selection={sel} insertions={insertions} chrome={chrome} dialog={dialog} />

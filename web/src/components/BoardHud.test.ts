@@ -40,6 +40,7 @@ const card = { id: "c1", frame: { x: 0, y: 0, w: 100, h: 100 } };
 function toolbar(over: Record<string, unknown> = {}, selOver: Record<string, unknown> = {}) {
   const input = {
     onAsk: fn("onAsk"),
+    onExportPdf: fn("onExportPdf"),
     board,
     camera: { x: 3, y: 4, z: 2 },
     viewport: { w: 800, h: 600 },
@@ -85,6 +86,7 @@ describe("buildActiveToolbar", () => {
     });
     expect(toolbar({ rigging: true, selectedCards: [card], selectedShapes: [shape] })).toMatchObject({
       onAsk: "onAsk",
+      onExportPdf: "onExportPdf",
       onStructure: undefined,
       chromePx: 68,
       cardCount: 1,

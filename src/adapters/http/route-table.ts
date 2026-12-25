@@ -5,6 +5,7 @@ import { assetRoutes } from "./routes/assets.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/board.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
+import { sendCardPdf } from "./routes/card-pdf.ts";
 import { cardRoutes } from "./routes/cards.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
@@ -40,6 +41,7 @@ const AUTHED_HANDLERS = {
   ...boardRoutes,
   ...canvasRoutes,
   ...cardRoutes,
+  "POST /v1/cards/pdf": sendCardPdf,
   ...markRoutes,
   ...feedbackRoutes,
   ...traceRoutes,

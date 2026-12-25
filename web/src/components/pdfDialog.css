@@ -1,0 +1,28 @@
+.account-panel .pdf-pages {
+  max-height: 40dvh;
+  overflow: auto;
+  margin: 0;
+  padding-inline-start: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-pages li > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  border-top: 1px solid var(--rule);
+}
+.pdf-pages span {
+  flex: 1;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-panel .pdf-pages button:not([role]) {
+  display: grid;
+  padding: 6px;
+}
+.account-panel .pdf-pages button:disabled {
+  cursor: default;
+}
