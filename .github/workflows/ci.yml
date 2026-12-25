@@ -191,7 +191,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      has_mutants: ${{ steps.plan.outputs.has_mutants }}
+      shard_count: ${{ steps.plan.outputs.shard_count }}
       shards: ${{ steps.plan.outputs.shards }}
       cache: ${{ steps.cache.outputs.prefix }}
     steps:
@@ -244,7 +244,7 @@ jobs:
   mutate:
     name: Mutations (${{ matrix.shard.id }}, ${{ matrix.shard.count }})
     needs: mutate-plan
-    if: needs.mutate-plan.outputs.has_mutants == 'true'
+    if: needs.mutate-plan.outputs.shard_count > 0
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.full_mutations && 90 || 30 }}
     strategy:
@@ -268,7 +268,13 @@ jobs:
           restore-keys: ${{ needs.mutate-plan.outputs.cache }}
       # A shard that runs out of time fails but keeps its results, so a re-run or the next push continues from them.
       - run: node scripts/mutation-shards.mjs --run-shard --time-budget ${{ inputs.full_mutations && '80m' || '15m' }}
-      - if: ${{ !cancelled() }}
+      # A single shard already has the complete cache, so it can skip the artifact and merge job.
+      - if: ${{ !cancelled() && strategy.job-total == 1 }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .fallow/mutation/results.json
+          key: ${{ needs.mutate-plan.outputs.cache }}${{ github.run_id }}-${{ github.run_attempt }}
+      - if: ${{ !cancelled() && strategy.job-total > 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mutation-results-${{ strategy.job-index }}
@@ -282,7 +288,7 @@ jobs:
   mutate-cache:
     name: Save mutation results
     needs: [mutate-plan, mutate]
-    if: ${{ !cancelled() && needs.mutate.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.mutate.result != 'skipped' && needs.mutate-plan.outputs.shard_count > 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

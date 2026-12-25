@@ -86,7 +86,7 @@ if (values["run-shard"]) {
     ? plan(["src"], { maxShards: 20 })
     : plan(["--diff-stdin"], { diff: shardDiff({ lines: changedLines(values["changed-since"], ".") }) });
   if (values["github-output"]) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `has_mutants=${shards.length > 0}\nshards=${JSON.stringify(shards)}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `shard_count=${shards.length}\nshards=${JSON.stringify(shards)}\n`);
   }
   console.log(JSON.stringify(shards));
 }
