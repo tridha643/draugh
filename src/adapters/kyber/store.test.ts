@@ -399,7 +399,8 @@ describe("adapters/kyber/store", () => {
           human,
         ),
       );
-      expect(placed).toMatchObject({ rev: 1, seq: 3, author: human, content: "<main>v1</main>" });
+      expect(placed).toMatchObject({ rev: 1, seq: 3, author: human });
+      expect(placed).not.toHaveProperty("content");
       expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 400, zIndex: 3, heightMode: "auto" });
       expect((await run(store.snapshot())).edges).toEqual([{ from: "notes", to: "welcome" }]);
 
@@ -471,6 +472,7 @@ describe("adapters/kyber/store", () => {
         changed: true,
         card: { seq: 4, author: agent, frame: { h: 880, heightMode: "auto" } },
       });
+      expect(grown?.card).not.toHaveProperty("content");
       expect((await run(store.syncAutoFitHeight(cid("welcome"), 876)))?.card.frame.h).toBe(876);
       expect((await run(store.snapshot())).cards.find((c) => c.id === "welcome")?.frame.h).toBe(876);
       expect(await messages(dir)).toHaveLength(commits);
@@ -491,8 +493,12 @@ describe("adapters/kyber/store", () => {
       await run(
         store.commitCard(input({ kind: "md", frame: { x: 0, y: 0, w: 560, h: 200, zIndex: 0, heightMode: "auto" } })),
       );
-      await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
-      expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400))).toMatchObject({ _tag: "InternalError" });
+      await sql`insert into draugh_events(board,seq,event) values(${boardKey(dir)},2,'{}')`;
+      const placed = (_: unknown, seq: number) =>
+        ({ seq, type: "card.placed", instance: human, at: "", cardId: cid("welcome"), markId: null }) as const;
+      expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400, placed))).toMatchObject({
+        _tag: "InternalError",
+      });
       const [row] = await sql<{ data: string }[]>`
         select data from draugh_cards where board=${boardKey(dir)} and id='welcome'`;
       expect(decodeStoredCard(row!.data).frame.h).toBe(200);

@@ -11,7 +11,7 @@ import type {
 } from "../domain/api.ts";
 import { CardId } from "../domain/board-ids.ts";
 import { forkCardId } from "../domain/card-meta.ts";
-import type { CardRecord, Frame } from "../domain/board.ts";
+import type { CardRecord, CardSummary, Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { childOrigin, type Scene } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
@@ -42,7 +42,7 @@ const cardSizeError = (content: string) => {
       });
 };
 
-const cardEvent = (card: CardRecord | null) => card && { seq: card.seq, cardId: card.id, markId: null };
+const cardEvent = (card: CardSummary | null) => card && { seq: card.seq, cardId: card.id, markId: null };
 
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* BoardStore;
