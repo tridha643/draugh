@@ -28,7 +28,7 @@
     "src/control/annotate.ts#annotate": "87ba4054bb08",
     "src/control/canvas.ts#addPrimitives": "e7b2ab2fe247",
     "src/control/canvas.ts#clearPrimitives": "24146792b294",
-    "src/adapters/kyber/store.ts#updateCanvas": "dc772cc21503",
+    "src/adapters/kyber/store.ts#updateCanvas": "dab6258986f6",
     "models/canvas-edits.tla.ts": "52c2f4eabdfb"
   },
   "capture-renderer": {
@@ -216,14 +216,14 @@
     "models/t3-review-delivery.tla.ts": "fcf4d6a48b3c"
   },
   "web-board-reads": {
-    "web/src/hooks/useBoardRefresh.ts#refreshRemote": "21f864c2b31e",
+    "web/src/hooks/useBoardRefresh.ts#refreshRemote": "d122ac32f572",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyEvent": "04c052e2b228",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyKnownEvent": "f29b43d39b05",
     "web/src/engine/server-sync/writeOutbox.ts#cardWritesSettled": "16bd585ae93d",
     "models/web-board-reads.tla.ts": "449d5920a2fe"
   },
   "web-canvas-saves": {
-    "web/src/hooks/useCanvasSaves.ts#flushCanvas": "6635615df5a5",
+    "web/src/hooks/useCanvasSaves.ts#flushCanvas": "56ddc19e4062",
     "web/src/hooks/useCanvasSaves.ts#isBusy": "f752b969eff1",
     "web/src/hooks/useCanvasSaves.ts#rereadMissedCanvas": "b5e0440db960",
     "web/src/hooks/useCanvasSaves.ts#keepLocalCanvas": "3e17fc5a6771",
@@ -243,7 +243,7 @@
     "models/web-card-heights.tla.ts": "aca698f20985"
   },
   "web-card-scroll": {
-    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "74d482d8f2fa",
+    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "d79bf20f7531",
     "web/src/primitives/liveCardFrames.ts#scrollCard": "8e0aa6f9961e",
     "models/web-card-scroll.tla.ts": "b9f840a3a8d2"
   },
@@ -255,10 +255,40 @@
     "models/web-card-undo.tla.ts": "e8bc1db0e3c3"
   },
   "web-drag": {
+    "web/src/engine/server-sync/frameWriteQueue.ts#sendLayout": "65a104388b23",
     "web/src/hooks/gestureMove.ts#commitMoveGesture": "b868feffae32",
     "web/src/hooks/useBoardEdits.ts#syncFrames": "eb52b2a52326",
-    "web/src/engine/server-sync/deskClient.ts#patchFrame": "09a4b4813bc1",
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
     "models/web-drag.tla.ts": "5048d1b11b9e"
+  },
+  "web-inspector": {
+    "web/src/hooks/useInspector.ts#useInspector": "2eb5bba5b72b",
+    "web/src/hooks/useInspector.ts#isOutOfDate": "5bdf99d13b6e",
+    "web/src/engine/staleInspection.ts#staleReason": "3a4ed470421b",
+    "web/src/primitives/ArtifactCard.tsx#onInspectCancel": "25b9928cbffe",
+    "models/web-inspector.tla.ts": "c85bdb0dccba"
+  },
+  "web-layout-recovery": {
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
+    "web/src/engine/server-sync/frameWriteQueue.ts#sendLayout": "65a104388b23",
+    "web/src/engine/server-sync/deskClient.ts#loadBoard": "de5e3ec4e888",
+    "web/src/engine/server-sync/layoutJournal.ts#open": "eab8774506f4",
+    "web/src/engine/server-sync/layoutJournal.ts#retired": "23f3fdd5ce82",
+    "web/src/engine/server-sync/layoutJournal.ts#advance": "3780bffc6205",
+    "web/src/engine/server-sync/layoutJournal.ts#observe": "b7caf1c90816",
+    "web/src/engine/server-sync/layoutJournal.ts#findRecovery": "d24a3c12d448",
+    "web/src/engine/server-sync/layoutRecord.ts#readLayout": "454caf0cb713",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesLayout": "f78a2c9f9a52",
+    "web/src/engine/server-sync/layoutRecord.ts#stackingValues": "0a8ec94b13dc",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesCanvas": "2af7d48decd8",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesItems": "e4197b54c5bc",
+    "web/src/engine/server-sync/layoutRecovery.ts#retry": "2648bd1da87b",
+    "web/src/hooks/useDeskEvents.ts#applyBoardEvent": "31af80d977d4",
+    "web/src/engine/server-sync/layoutJournal.ts#frame": "6f221b05d287",
+    "web/src/engine/server-sync/layoutJournal.ts#acknowledge": "2197776ec04d",
+    "web/src/engine/server-sync/layoutRecovery.ts#retryLayoutWrite": "bd92e7845656",
+    "web/src/engine/server-sync/layoutRecovery.ts#resolveLayout": "be119fe13d94",
+    "models/web-layout-recovery.tla.ts": "e6daea9f0da9"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",
@@ -272,9 +302,9 @@
   "web-outbox": {
     "web/src/engine/server-sync/frameWriteQueue.ts#sendFrame": "4bcda0b0e177",
     "web/src/engine/server-sync/frameWriteQueue.ts#flushFrames": "eefb40eb7bfd",
-    "web/src/engine/server-sync/deskClient.ts#loadBoard": "98a60b293a94",
+    "web/src/engine/server-sync/deskClient.ts#loadBoard": "de5e3ec4e888",
     "web/src/engine/server-sync/writeOutbox.ts#sendOrQueue": "5538e68c7349",
-    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "8d88913b62e1",
+    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "f6398f8f1bc9",
     "models/web-outbox.tla.ts": "eebee5b0f1ab"
   },
   "web-pen-hold": {
@@ -294,6 +324,16 @@
     "web/src/hooks/useBoardEdits.ts#patchShapeAnchor": "0ac5584dfb4a",
     "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52",
     "models/web-section-anchors.tla.ts": "fa9138d5665a"
+  },
+  "web-text-edit": {
+    "web/src/primitives/useTextEdit.tsx#useTextEdit": "38015468a9ee",
+    "web/src/primitives/TextEditor.tsx#readTarget": "d29e46fa59f1",
+    "web/src/primitives/TextEditor.tsx#TextEditor": "1100bb14d30f",
+    "web/src/primitives/TextEditor.tsx#EditorBody": "f1a821e66959",
+    "web/src/primitives/TextEditor.tsx#TextDraft": "75a59b5a0458",
+    "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
+    "src/control/cards.ts#editCard": "5e3fd2d7f4a0",
+    "models/web-text-edit.tla.ts": "6641dcd84bc2"
   },
   "web-workspace-delete": {
     "web/src/useWorkspaceEdits.ts#deleteLater": "8f48a723ac05",
@@ -329,8 +369,9 @@
     "scripts/fixtures/lean-demo/Eviction.lean": "1b67144325d1"
   },
   "react/BoardLoad": {
-    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "df7bb3e035d4",
-    "web/src/hooks/useBoardRefresh.ts#reload": "941b676858be",
+    "web/src/hooks/useBoardRefresh.ts#resetBoard": "65ed5c4f69aa",
+    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "d107a140d6b0",
+    "web/src/hooks/useBoardRefresh.ts#reload": "235d9fd413e0",
     "models/react/BoardLoad.tla": "e27e4a97712e"
   },
   "react/ToastTimer": {

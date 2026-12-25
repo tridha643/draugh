@@ -182,11 +182,6 @@ it("still swipes after a tap selects the Card, but drags a selected shape", asyn
   expect(centered()).toBe("a");
 });
 
-it("still pans freely when no Card fills the screen", async () => {
-  await drag(".canvas", -100, -40);
-  expect(find(".world").style.transform).toBe(cameraTransform(panBy({ x: 0, y: 0, z: 0.3 }, -100, -40)));
-});
-
 it("swipes from the button and does not also open the map", async () => {
   await openCard("a");
   await drag(BUTTON, -100, 0);

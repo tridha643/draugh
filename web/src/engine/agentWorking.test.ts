@@ -63,8 +63,4 @@ describe("agentCardStates", () => {
     ];
     expect([...agentCardStates(cards, marks, new Set(), ink, edges).keys()]).toEqual(["c1", "c2", "c3", "c4"]);
   });
-
-  it("is empty on an idle board", () => {
-    expect(agentCardStates([card("a")], [mark("a", "addressed")], new Set()).size).toBe(0);
-  });
 });

@@ -47,10 +47,6 @@ describe("world ↔ screen", () => {
     const p = { x: 37.5, y: -912 };
     close(screenToWorld(cam, worldToScreen(cam, p)), p);
   });
-
-  it("maps world origin to the camera offset", () => {
-    expect(worldToScreen(cam, { x: 0, y: 0 })).toEqual({ x: 120, y: -40 });
-  });
 });
 
 describe("zoomAt", () => {

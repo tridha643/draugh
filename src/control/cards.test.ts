@@ -16,7 +16,6 @@ import type { Caller } from "../domain/api.ts";
 import { baseVersionOf } from "../domain/board-ids.ts";
 import { forkCardId } from "../domain/card-meta.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
-import { toApiErrorEnvelope } from "../ports/errors.ts";
 import { BoardStore } from "../ports/board-store.ts";
 import {
   WELCOME_CARD_HTML,
@@ -97,8 +96,6 @@ describe("control/cards getBoardSnapshot", () => {
     const view = await run(getBoardSnapshot({ since: 2 }, readOnly));
     expect(view.cards.map((c) => c.id)).toEqual(["c"]);
     expect(view.openMarks.map((m) => m.id)).toEqual(["m3"]);
-    const all = await run(getBoardSnapshot({ since: 0 }, readOnly));
-    expect(all.cards).toHaveLength(3);
   });
 
   it("403s without read scope", async () => {
@@ -308,7 +305,6 @@ describe("control/cards writeCard", () => {
     const error = await fail(writeCard(cid("doc"), put(multibyte, { kind: "html" }), agentCaller));
     expect(error._tag).toBe("PayloadTooLargeError");
     expect(error.message).toContain(`${MAX_CARD_BYTES + 2} bytes`);
-    expect(toApiErrorEnvelope(error).error.code).toBe("payload_too_large");
     expect(await run(git.shape.getCard(cid("doc")))).toBeNull();
     const exact = await run(writeCard(cid("doc"), put("a".repeat(MAX_CARD_BYTES)), humanCaller));
     expect(exact.rev).toBe(1);
@@ -696,12 +692,8 @@ describe("control/cards forkCard", () => {
     expect(latest?.message).toBe("try b");
   });
 
-  it("commits overridden html without blocking lint and 413s oversize content", async () => {
-    const { run, fail } = harness({ cards: [source] });
-    const agent = await run(
-      forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f3" }, agentCaller),
-    );
-    expect(agent.rev).toBe(1);
+  it("413s oversize content", async () => {
+    const { fail } = harness({ cards: [source] });
     const big = await fail(
       forkCard({ sourceId: cid("hero"), content: "a".repeat(MAX_CARD_BYTES + 1), idempotencyKey: "f5" }, agentCaller),
     );

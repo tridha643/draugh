@@ -1,13 +1,13 @@
 import { isItemLocked } from "../engine/structure";
-import { lazy, Suspense, useCallback, useMemo, type CSSProperties, type ReactElement } from "react";
+import { lazy, Suspense, useMemo, type CSSProperties, type ReactElement } from "react";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
 import { cameraTransform } from "../engine/camera";
 import { mainRevOf } from "../engine/cardOrder";
-import type { Reservation } from "../engine/reservations";
 import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
+import { useReleaseNotice } from "../hooks/useReservations";
 import { ZOOM_FAR } from "../hooks/screenScale";
 import type { Card } from "../types";
 import { FrameLayer } from "./FrameLayer";
@@ -49,6 +49,7 @@ export function CanvasStage({
   selection: sel,
   anchors,
   notes,
+  inspector,
   insertions,
   gestures,
   tool,
@@ -79,10 +80,7 @@ export function CanvasStage({
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
   );
-  const { releaseReservation } = state;
-  const onRelease = useCallback(async (reservation: Reservation) => {
-    if (!(await releaseReservation(reservation))) onNotify("Not released. Another agent may hold it now.");
-  }, [onNotify, releaseReservation]);
+  const onRelease = useReleaseNotice(state.releaseReservation, onNotify);
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
@@ -135,6 +133,7 @@ export function CanvasStage({
         takesWheel={isSelected && selection.size === 1 && !isTouchScreen()}
         engaged={engaged === card.id}
         inspecting={inspectId === card.id}
+        inspected={inspector.inspectedId === card.id}
         propsRoom={activeCardId === card.id && !readonlyBoard
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
@@ -144,12 +143,13 @@ export function CanvasStage({
         snapshots={snapshots}
         client={client}
         onExpand={onExpandCard}
-        onInspect={sel.setInspectId}
-        onPicked={notes.onPicked}
+        onInspect={inspector.onInspect}
+        onPicked={inspector.onPicked}
         onApplied={state.refresh}
         onFork={insertions.onFork}
         onEscape={sel.onCardEscape}
         onPrompt={notes.onCardPrompt}
+        onMark={notes.onPicked}
         onNotify={onNotify}
         onContentHeight={onContentHeight}
         onAnchorLayout={anchors.onAnchorLayout}

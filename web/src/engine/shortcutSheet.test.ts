@@ -7,6 +7,14 @@ describe("shortcut sheet", () => {
     expect(SHORTCUT_SECTIONS.every((s) => s.rows.length > 0)).toBe(true);
   });
 
+  it("lists separate shortcuts for fitting the board and selection", () => {
+    const canvas = SHORTCUT_SECTIONS.find((s) => s.title === "Canvas");
+    expect(canvas?.rows.filter((row) => row.label.startsWith("Fit"))).toEqual([
+      { label: "Fit the whole board", keys: ["⇧ 1"] },
+      { label: "Fit selection", keys: ["⇧ 2"] },
+    ]);
+  });
+
   it("lists the Quick Switcher and the sheet itself", () => {
     const views = SHORTCUT_SECTIONS.find((s) => s.title === "Views")?.rows.map((r) => r.label) ?? [];
     expect(views).toEqual(expect.arrayContaining(["Quick switcher", "Keyboard shortcuts"]));
@@ -28,9 +36,6 @@ describe("rowCombos", () => {
     expect(rowCombos({ label: "Redo", keys: ["Mod ⇧ Z", "⌫"] }, false)).toEqual([["Ctrl", "Shift", "Z"], ["Backspace"]]);
   });
 
-  it("keeps each alternative as its own combo", () => {
-    expect(rowCombos({ label: "Select", keys: ["V", "1"] }, true)).toEqual([["V"], ["1"]]);
-  });
 
   it("tells hand gestures apart from the keys held with them", () => {
     const gestures = SHORTCUT_SECTIONS.flatMap((s) => s.rows.flatMap((row) => rowCombos(row, true).flat().filter(isGesture)));

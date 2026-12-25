@@ -40,7 +40,7 @@ const names = (): string[] => held.reservations.map((item) => item.instance);
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   answers = [];
-  vi.spyOn(client, "reservations").mockImplementation(async () => toReservations(answers.shift()));
+  vi.spyOn(client.reservations, "list").mockImplementation(async () => toReservations(answers.shift()));
   root = createRoot(document.createElement("div"));
 });
 
@@ -54,7 +54,7 @@ afterEach(() => {
 it("reads nothing until the Board loads, then drops a reservation when it ends", async () => {
   answers = [{ reservations: [reservation(0.4)] }, { reservations: [] }];
   await render(0);
-  expect(client.reservations).not.toHaveBeenCalled();
+  expect(client.reservations.list).not.toHaveBeenCalled();
   await render(1);
   expect(names()).toEqual(["codex@vps-1"]);
   await wait(24_000 - 1);
@@ -80,7 +80,7 @@ it("stops asking a server that has no reservations", async () => {
   answers = [{ reservations: null }];
   await render(1);
   await wait(3_600_000);
-  expect(client.reservations).toHaveBeenCalledTimes(1);
+  expect(client.reservations.list).toHaveBeenCalledTimes(1);
 });
 
 it("rests while the page is hidden and reads again once it is shown", async () => {
@@ -93,7 +93,7 @@ it("rests while the page is hidden and reads again once it is shown", async () =
   };
   await setHidden(true);
   await wait(3_600_000);
-  expect(client.reservations).toHaveBeenCalledTimes(1);
+  expect(client.reservations.list).toHaveBeenCalledTimes(1);
   await setHidden(false);
   expect(names()).toEqual(["codex@vps-1"]);
 });
@@ -125,9 +125,9 @@ it("keeps what it shows after a failed read and doesn't hammer a server whose cl
   answers = [{ reservations: [reservation(-1)] }, { reservations: [reservation(-1)] }, null];
   await render(1);
   await wait(4999);
-  expect(client.reservations).toHaveBeenCalledTimes(1);
+  expect(client.reservations.list).toHaveBeenCalledTimes(1);
   await wait(1);
-  expect(client.reservations).toHaveBeenCalledTimes(2);
+  expect(client.reservations.list).toHaveBeenCalledTimes(2);
   await render(2);
   expect(names()).toEqual(["codex@vps-1"]);
 });

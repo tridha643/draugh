@@ -68,7 +68,8 @@ export function useDeskEvents(session: BoardSession, {
       pendingNotes,
       ev,
     );
-  }, [applyRemoteLive, draggingRef, historyRef, pendingNoteIds, refreshRemote]);
+    client.layout.advance(historyRef.current.present.seq);
+  }, [applyRemoteLive, client, draggingRef, historyRef, pendingNoteIds, refreshRemote]);
 
   const onEvent = useCallback((ev: DeskEvent) => {
     const written = agentWrittenCard(ev);

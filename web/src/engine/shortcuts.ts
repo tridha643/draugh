@@ -1,6 +1,6 @@
 import type { NavDirection } from "./boardNavigation";
 
-export type NavShortcut = "palette" | "shortcuts" | "search" | "fit" | "escape" | "open" | NavDirection;
+export type NavShortcut = "palette" | "shortcuts" | "search" | "fit" | "fit-selection" | "escape" | "open" | NavDirection;
 
 interface NavKey {
   readonly key: string;
@@ -18,6 +18,7 @@ export function navShortcut(e: NavKey): NavShortcut | null {
   if (e.key === "Escape") return "escape";
   if (e.shiftKey && e.code === "Digit1") return "fit";
   if (e.altKey) return null;
+  if (e.shiftKey && e.code === "Digit2") return "fit-selection";
   if (e.key === "?") return "shortcuts";
   if (e.shiftKey) return null;
   if (e.key === "/") return "search";

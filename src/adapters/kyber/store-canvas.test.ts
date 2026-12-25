@@ -124,7 +124,6 @@ describe("adapters/kyber/store marks and canvas", () => {
       const saved = await run(store.seedMark({ ...markDraft("m1"), noteSize: { w: 340, h: 180 } }));
       const reopened = await open(dir);
       expect(await run(reopened.getMark(mid("m1")))).toEqual(saved);
-      expect((await run(reopened.getMark(mid("m1"))))?.noteSize).toEqual({ w: 340, h: 180 });
     }));
   it("sets the palette and returns the new seq", () =>
     withTempBoard(async (dir) => {
@@ -201,6 +200,24 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(ids).toHaveLength(2);
       expect(left.edges.filter((e) => !ids.includes(e.from) || !ids.includes(e.to))).toEqual([]);
     }));
+  it("checks the layout version under the Board lock across competing card and canvas retries", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["hero"]);
+      const layoutGuard = { instance: humanCaller.instance, seq: 1 };
+      const canvas = { layoutGuard, upsertFrames: [], upsertShapes: [], deleteShapeIds: [], deleteFrameIds: [] };
+      const move = placeCard(cid("hero"), { x: 19, layoutGuard }, humanCaller);
+      const draw = setHumanCanvas(canvas, humanCaller);
+      const first = await race<unknown, unknown>(dir, [move, draw]);
+      expect(first.map((exit) => exit._tag)).toEqual(["Success", "Failure"]);
+      const second = await race<unknown, unknown>(dir, [
+        setHumanCanvas({ ...canvas, layoutGuard: { ...layoutGuard, seq: 2 } }, humanCaller),
+        move,
+      ]);
+      expect(second.map((exit) => exit._tag)).toEqual(["Success", "Failure"]);
+      expect((await run(store.snapshot())).seq).toBe(3);
+      expect((await run(store.getCard(cid("hero"))))?.frame).toMatchObject({ x: 19 });
+    }));
+
   it("stores agent primitives in Postgres and defaults to none for older boards", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);

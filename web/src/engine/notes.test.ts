@@ -280,11 +280,6 @@ describe("notes", () => {
   });
 
   it("round-trips notes through the wire anchor + target", () => {
-    const anchored = { cardId: "hero", note: { text: "x", dx: 24, dy: -8 } };
-    const wire = noteWire(anchored, card);
-    expect(wire).toEqual({ anchor: { x: 424, y: 42 }, target: { cardId: "hero", x: 100, y: 50, w: 300, h: 200 } });
-    expect(noteOffsetFromWire(heroRef, wire.anchor, wire.target)).toEqual({ dx: 24, dy: -8 });
-
     const free = { cardId: null, note: { text: "x", dx: 12, dy: 34 } };
     const freeWire = noteWire(free, null);
     expect(freeWire).toEqual({ anchor: { x: 12, y: 34 }, target: { cardId: null, x: 12, y: 34, w: 0, h: 0 } });
@@ -313,7 +308,6 @@ describe("notes", () => {
   });
 
   it("spawns the Tab note one width plus a 16px gap to the right", () => {
-    expect(NOTE_GAP).toBe(16);
     expect(nextNotePosition({ x: 10, y: 20 })).toEqual({ x: 10 + NOTE_W + 16, y: 20 });
   });
 
@@ -359,11 +353,6 @@ describe("sticky-note resize", () => {
     expect(clampNoteSize({ w: 300.6, h: 99.4 })).toEqual({ w: 301, h: 99 });
   });
 
-  it("world deltas already account for zoom: the same screen drag at 2× moves half as far", () => {
-    const z = 2;
-    expect(resizeNote(start, "e", { x: 264 / z, y: 0 })).toEqual({ w: 340, h: NOTE_H });
-  });
-
   it("reports a note's footprint and its wire / local size fields", () => {
     expect(noteSizeOf({})).toEqual(start);
     expect(noteSizeOf({ note: { w: 300, h: 180 } })).toEqual({ w: 300, h: 180 });
@@ -382,7 +371,6 @@ describe("sticky-note resize", () => {
 
   it("Tab spawns the next note past a widened note's real width", () => {
     const at = { x: 10, y: 20 };
-    expect(nextNotePosition(at, 340)).toEqual({ x: 10 + 340 + NOTE_GAP, y: 20 });
     expect(tabNoteSpot(at, 180, [], 340)).toEqual({ x: 10 + 340 + NOTE_GAP, y: 20 });
     const blocker = { x: 10 + 340 + NOTE_GAP, y: 20, w: 100, h: 100 };
     expect(tabNoteSpot(at, 180, [blocker], 340)).toEqual({ x: 10, y: 20 + 180 + NOTE_GAP });

@@ -9,21 +9,22 @@ import type { RegionMark } from "../generate";
 import type { CardProps, PropValues } from "../../../../src/domain/card-props";
 import type { PropView } from "../propView";
 import { isObj } from "../loose";
-import type { Reservation } from "../reservations";
 import type { TraceStep } from "../trace";
-import { toReservations } from "./reservationDecode";
 import { readNumber } from "./wireFields";
 import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
 import { normalizeBoard } from "./boardDecode";
 import { type Revision, revisionHistory } from "./cardRevisions";
-import { boardPath, cardApiPath, cardMarkdownUrl, cardPermalink } from "./cardUrls";
+import { boardPath, cardApiPath, cardPermalink, fetchCardMarkdown } from "./cardUrls";
 import { createIdempotencyKey, DeniedError, requestJson, uploadBoardAsset } from "./deskRequest";
+import { LayoutJournal } from "./layoutJournal";
 import { WriteOutbox } from "./writeOutbox";
 import { FrameWriteQueue } from "./frameWriteQueue";
 import { openLiveFeed } from "./liveFeed";
+import type { CardTextChange } from "./cardText";
 import { CardPropsWriter } from "./cardPropsWriter";
 import { NoteWriteQueue } from "./noteWriteQueue";
+import { ReservationRequests } from "./reservationRequests";
 import { ReviewSubmitter } from "./reviewSubmitter";
 
 export interface SubmitFeedbackRequest {
@@ -36,8 +37,8 @@ function savedId(output: unknown): string | null {
 }
 
 export class DeskClient {
+  readonly layout = new LayoutJournal();
   online = false;
-  readonly #base: string;
   #denied = false;
   readonly = false;
   onPending: ((count: number) => void) | null = null;
@@ -46,17 +47,16 @@ export class DeskClient {
     (method) => this.#mayRequest(method),
     (count) => this.onPending?.(count),
   );
+  readonly reservations = new ReservationRequests(this.#outbox);
   readonly #frames = new FrameWriteQueue(this.#outbox);
   readonly #notes = new NoteWriteQueue(this.#outbox);
   readonly #props = new CardPropsWriter(this.#outbox);
   readonly #reviews = new ReviewSubmitter(this.#outbox);
 
   constructor(
-    base = apiBase(),
+    readonly base = apiBase(),
     readonly board = DEFAULT_BOARD_SLUG,
-  ) {
-    this.#base = base;
-  }
+  ) {}
 
   async loadBoard(signal?: AbortSignal): Promise<{
     board: Board;
@@ -65,12 +65,19 @@ export class DeskClient {
     readonly: boolean;
   }> {
     try {
-      const raw = await this.#json("/v1/board", { signal });
+      let owner: string | null = null;
+      const raw = await this.#json("/v1/board", { signal }, (response) => {
+        owner = response.headers?.get("X-Draugh-Layout-Owner") ?? null;
+      });
       signal?.throwIfAborted();
       const { board, palette } = normalizeBoard(raw);
+      this.readonly ||= isObj(raw) && raw.readonly === true;
+      this.layout.open(this.base, this.board, this.readonly ? null : owner, board.seq);
+      this.readonly ||= this.layout.retired;
+      await this.layout.observe(board, raw, signal);
+      signal?.throwIfAborted();
       this.online = true;
       this.#denied = false;
-      this.readonly ||= isObj(raw) && raw.readonly === true;
       return { board, palette, live: true, readonly: this.readonly };
     } catch (error) {
       this.#denied = error instanceof DeniedError;
@@ -83,9 +90,7 @@ export class DeskClient {
   }
 
   patchFrame(card: Card, zIndex: number, geomChanged = true): Promise<unknown> {
-    const { x, y, w, h, heightMode } = card.frame;
-    const body = geomChanged ? { x, y, w, h, zIndex, ...(heightMode ? { heightMode } : {}) } : { zIndex };
-    return this.#frames.sendFrame(card.id, body, true);
+    return this.#frames.sendLayout(card, zIndex, geomChanged, this.layout, this.#mayRequest("PATCH"));
   }
 
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {
@@ -98,7 +103,8 @@ export class DeskClient {
   }
 
   async saveCanvas(body: string, keepalive = false): Promise<boolean> {
-    return (await this.#outbox.sendRaw("/v1/board/canvas", "PUT", body, keepalive)) !== null;
+    const reply = await this.#outbox.sendRaw("/v1/board/canvas", "PUT", body, keepalive);
+    return this.layout.guard ? this.layout.acknowledge(reply) : reply !== null;
   }
 
   async postRegionMark(mark: RegionMark): Promise<string | null> {
@@ -120,6 +126,15 @@ export class DeskClient {
     return result !== null;
   }
 
+  async readCardText(card: Card) {
+    if (!this.#mayRequest("PUT") || card.kind !== "html" || card.component || card.srcdoc) return null;
+    return (await import("./cardText")).readCardText(this.#outbox, card);
+  }
+
+  async writeCardText(change: CardTextChange) {
+    return (await import("./cardText")).writeCardText(this.#outbox, change);
+  }
+
   applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
     return this.#mayRequest("PUT") ? this.#props.apply(card, spec, values) : Promise.resolve(false);
   }
@@ -136,7 +151,7 @@ export class DeskClient {
   }
 
   uploadAsset(file: Blob, mimeType = file.type): Promise<string | null> {
-    return this.#mayRequest("POST") ? uploadBoardAsset(this.#base, file, mimeType) : Promise.resolve(null);
+    return this.#mayRequest("POST") ? uploadBoardAsset(this.base, file, mimeType) : Promise.resolve(null);
   }
 
   postNote(mark: Mark, frame: Bounds | null, keepalive = false, view?: PropView): Promise<Mark | null> {
@@ -159,15 +174,6 @@ export class DeskClient {
     if (!isObj(output)) return null;
     const { toTraceSteps } = await import("../trace");
     return toTraceSteps(output.steps);
-  }
-
-  async reservations(): Promise<readonly Reservation[] | null | undefined> {
-    return toReservations(await this.#outbox.send("/v1/reservations", "GET"));
-  }
-
-  async releaseReservation({ target, instance, since }: Reservation): Promise<boolean> {
-    const body = { action: "release", target, holder: { instance, since } };
-    return (await this.#outbox.send("/v1/reservations", "POST", body)) !== null;
   }
 
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
@@ -215,13 +221,11 @@ export class DeskClient {
   }
 
   cardPermalink(card: Pick<Card, "id" | "url">): string {
-    return cardPermalink(this.#base, this.board, card);
+    return cardPermalink(this.base, this.board, card);
   }
 
-  async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
-    const response = await fetch(cardMarkdownUrl(card));
-    if (!response.ok) throw new Error(`markdown export → ${response.status}`);
-    return response.text();
+  cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
+    return fetchCardMarkdown(card);
   }
 
   async revertCard(cardId: string, targetSha: string): Promise<boolean> {
@@ -246,7 +250,7 @@ export class DeskClient {
     transport: LiveTransport = "sse",
   ): () => void {
     return openLiveFeed(transport, { since, onEvent, onStatus, onReconnect }, {
-      base: this.#base,
+      base: this.base,
       board: this.board,
       isOnline: () => this.online,
       isDenied: () => this.#denied,
@@ -273,7 +277,7 @@ export class DeskClient {
     return this.online && (!this.readonly || method === "GET");
   }
 
-  #json(path: string, init?: RequestInit): Promise<unknown> {
-    return requestJson(`${this.#base}${boardPath(path, this.board)}`, path, init);
+  #json(path: string, init?: RequestInit, onResponse?: (response: Response) => void): Promise<unknown> {
+    return requestJson(`${this.base}${boardPath(path, this.board)}`, path, init, onResponse);
   }
 }

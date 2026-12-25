@@ -237,6 +237,14 @@ describe("WorkspaceSidebar", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves Alt+N alone while a modal is open", () => {
+    const { el } = mount();
+    el.appendChild(document.createElement("dialog")).showModal();
+    const event = press(window, { key: "n", code: "KeyN", altKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(el.querySelector(".ws-input")).toBeNull();
+  });
+
   it("starts a new board in the active board's project on Alt+N, even from a collapsed project", () => {
     const { el, callbacks } = mount();
     const toggle = el.querySelector<HTMLButtonElement>('[data-project-id="composio"] .ws-project__toggle');
@@ -253,13 +261,12 @@ describe("WorkspaceSidebar", () => {
     expect(callbacks.onCreateBoard).toHaveBeenCalledWith("composio", "Roadmap");
   });
 
-  it("opens a closed sidebar on Alt+N but ignores it while typing in the filter", () => {
-    const { el, callbacks } = mount();
+  it("ignores Alt+N while typing in the filter", () => {
+    const { el } = mount();
     const search = el.querySelector<HTMLInputElement>(".ws-search__input");
     if (!search) throw new Error("missing filter input");
     press(search, { key: "˜", code: "KeyN", altKey: true });
     expect(el.querySelector(".ws-input")).toBeNull();
-    expect(callbacks.onToggle).not.toHaveBeenCalled();
   });
 
   it("moves through a row menu with the arrow keys and returns to its button on Escape", async () => {

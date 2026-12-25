@@ -104,3 +104,18 @@ it("pins tools from Edit toolbar and keeps the grouped shapes fixed", async () =
   await click("[data-reset-toolbar]");
   expect(host.querySelector('.dock [data-dock-tool="laser"]')).toBeNull();
 });
+
+it("keeps a shape from More shapes on the Shape button, and hides the picker while pins are edited", async () => {
+  await click(MORE);
+  const star = find('.tray-group[aria-label="More shapes"] [data-action="star"]');
+  expect(star.getAttribute("aria-label")).toBe("Star");
+  await click('[data-action="star"]');
+  expect(host.querySelector(".tool-tray")).toBeNull();
+  expect(active()).toBe("star");
+  expect(find('[data-dock-tool="star"] button').getAttribute("aria-label")).toBe("Star");
+  await click('[data-dock-tool="pen"] button');
+  expect(host.querySelector('.dock [data-dock-tool="star"]')).not.toBeNull();
+  await click(MORE);
+  await click("[data-edit-toolbar]");
+  expect(host.querySelector('[data-action="star"], [data-pin-tool="star"]')).toBeNull();
+});

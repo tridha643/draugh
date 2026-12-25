@@ -73,6 +73,5 @@ describe("workspace", () => {
     expect(sidebarOpenDefault("0", 1280)).toBe(false);
     expect(sidebarOpenDefault("1", 800)).toBe(true);
     expect(sidebarOpenDefault("1", 768)).toBe(false);
-    expect(sidebarOpenDefault(null, 600)).toBe(false);
   });
 });

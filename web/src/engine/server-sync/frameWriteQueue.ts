@@ -1,4 +1,6 @@
+import type { Card } from "../../types";
 import { cardApiPath } from "./cardUrls";
+import type { LayoutJournal } from "./layoutJournal";
 import type { WriteOutbox } from "./writeOutbox";
 
 interface FrameWrite {
@@ -17,6 +19,14 @@ export class FrameWriteQueue {
 
   constructor(outbox: WriteOutbox) {
     this.#outbox = outbox;
+  }
+
+  sendLayout(card: Card, zIndex: number, geomChanged: boolean, layout: LayoutJournal, writable: boolean): Promise<unknown> {
+    const { x, y, w, h, heightMode } = card.frame;
+    const frame = geomChanged ? { x, y, w, h, ...(heightMode ? { heightMode } : {}) } : undefined;
+    const sent = this.sendFrame(card.id, { ...frame, zIndex, layoutGuard: layout.guard }, true);
+    if (writable) layout.frame(card.id, zIndex, frame, sent);
+    return sent;
   }
 
   flushFrames(): void {

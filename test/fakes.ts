@@ -44,6 +44,7 @@ import {
   NotFoundError,
   UnavailableError,
 } from "../src/ports/errors.ts";
+import { layoutConflict, placedFrame } from "../src/ports/layout.ts";
 import { resolveSubmittedMarks } from "../src/ports/review.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import {
@@ -400,18 +401,17 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       ),
     ),
   placeCard: (id, patch, author) =>
-    Effect.suspend(() =>
+    Effect.suspend<CardRecord | null, BadRequestError | ConflictError, never>(() =>
       detaching(state, () => {
         const current = state.cards.get(id);
         if (current === undefined) return Effect.succeed(null);
-        const { edges, ...framePatch } = patch;
-        const broken = incomingError(state, id, edges);
+        const conflict = layoutConflict(patch.layoutGuard, author, state.seq);
+        if (conflict) return Effect.fail(conflict);
+        const broken = incomingError(state, id, patch.edges);
         if (broken) return Effect.fail(broken);
-        replaceEdgesInto(state, id, edges);
+        replaceEdgesInto(state, id, patch.edges);
         state.seq += 1;
-        const lock =
-          framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
-        const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
+        const card = { ...current, frame: placedFrame(current.frame, patch), seq: state.seq, author };
         return Effect.succeed(commitRevision(state, card, `place ${id}`));
       }),
     ),
@@ -568,7 +568,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       }),
     ),
   updateCanvas: (change) =>
-    Effect.map(change(snapshot()), (edit) =>
+    Effect.map(change(snapshot(), state.seq), (edit) =>
       detaching(state, () => {
         state.seq += 1;
         const { canvasShapes, canvasFrames, agentPrimitives } = { ...state, ...edit };
@@ -673,6 +673,24 @@ export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture =
       cardSizes.push(`${card.frame.w}x${card.frame.h}`);
       return render(`card:${card.id}:${palette}${scale ? `@${scale}` : ""}`);
     },
+    inspectLayout: (card, palette, options) =>
+      render(`layout:${card.id}:${palette}`).pipe(
+        Effect.map((png) => {
+          const viewport = { width: options.width ?? card.frame.w, height: card.frame.h };
+          const rect = { x: 0, y: 0, w: viewport.width, h: viewport.height };
+          const report = {
+            element: options.selector ?? "html",
+            rect,
+            visibleRect: rect,
+            styles: {},
+            overflow: [],
+            blockedAssets: [],
+            brokenAssets: [],
+            truncated: false,
+          };
+          return { viewport, report, ...(options.crop ? { crop: rect, png } : {}) };
+        }),
+      ),
     renderCanvas: (board, bounds) =>
       render(`canvas:${board.seq}:${board.palette}:${bounds.x},${bounds.y}`).pipe(
         Effect.map((png) => ({ png, width: bounds.w, height: bounds.h, pixelsPerUnit: 1 })),

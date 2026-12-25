@@ -40,7 +40,7 @@ function isModShortcut(k: ForwardedKey): boolean {
 }
 
 function isPlainShortcut(k: ForwardedKey): boolean {
-  return (k.shiftKey && k.code === "Digit1") || k.key === "?";
+  return (k.shiftKey && (k.code === "Digit1" || k.code === "Digit2")) || k.key === "?";
 }
 
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

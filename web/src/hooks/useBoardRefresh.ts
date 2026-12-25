@@ -23,17 +23,22 @@ export function useBoardRefresh(
   const { draggingRef, stashRef, applyRemoteAll } = session.remoteChanges;
   const [readonly, setReadonly] = useState(() => activeHost().readonly === true);
 
+  const resetBoard = useCallback((board: Board, locked: boolean) => {
+    setDraft(null);
+    setHistory(createVersionedHistory(resolveBindings(board), EMPTY_REMOTE_REBASE));
+    canvas.setServerCanvas(board);
+    setReadonly(locked);
+  }, [canvas, setDraft, setHistory]);
+
   const reload = useCallback(async (signal?: AbortSignal) => {
     const result = await client.loadBoard(signal);
     if (signal?.aborted) return result;
     if (!result.live && historyRef.current.present !== EMPTY_BOARD) return result;
-    setHistory(createVersionedHistory(resolveBindings(result.board), EMPTY_REMOTE_REBASE));
-    canvas.setServerCanvas(result.board);
+    resetBoard(result.board, result.readonly);
     if (result.palette) setPalette(result.palette);
-    setReadonly(result.readonly);
     notifyReady();
     return result;
-  }, [canvas, client, setHistory, setPalette]);
+  }, [client, resetBoard, setPalette]);
 
   const refreshInflightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
@@ -44,6 +49,7 @@ export function useBoardRefresh(
       return client.cardWriteCount !== writes || (latestSeq !== seq && server.seq < latestSeq);
     };
     const applyServerBoard = (server: Board, keepCanvas: boolean): void => {
+      if (client.readonly) return resetBoard(server, true);
       const synced = canvas.serverCanvas();
       const h = historyRef.current;
       const dragging = draggingRef.current;
@@ -64,7 +70,7 @@ export function useBoardRefresh(
       const nextRemote = hasDormant
         ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, server, merged, keepCanvas, pendingNotes)
         : h.remote;
-      setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+      setHistory(replacePresent(h, nextPresent, nextRemote, nextRemote !== h.remote));
       if (draftRef.current) {
         const d = draftRef.current;
         const refresh = boardRefresh(h.present, synced, server, keepCanvas, dragging, pendingNotes);
@@ -97,7 +103,7 @@ export function useBoardRefresh(
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [adoptServerPalette, applyRemoteAll, canvas, client, pendingNoteIds, restartGlowAfterRead, setDraft, setHistory]);
+  }, [adoptServerPalette, applyRemoteAll, canvas, client, pendingNoteIds, resetBoard, restartGlowAfterRead, setDraft, setHistory]);
 
   return { readonly, reload, refreshRemote };
 }

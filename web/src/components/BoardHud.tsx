@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, type ComponentProps, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
@@ -6,18 +6,20 @@ import { MOD_KEY } from "../hooks/shortcutLabels";
 import { CollapsibleDock } from "./CollapsibleDock";
 import { ViewControls } from "./ViewControls";
 import { Presence } from "./motion";
-import { loadCommandPalette, loadSearchBar, loadThemePicker } from "./panelLoaders";
+import { loadCommandPalette, loadSearchBar, loadSelectionToolbar, loadThemePicker } from "./panelLoaders";
 import { BoardDeepDive } from "./BoardDeepDive";
 import { BoardBar } from "./BoardBar";
 import { BoardDialog } from "./BoardDialog";
 import { BoardDrawers } from "./BoardDrawers";
 import { AccountDialog } from "./LoginGate";
 import { SendReviewButton } from "./SendReviewButton";
-import { StatusBadge } from "./StatusBadge";
-import { buildActiveToolbar } from "./activeToolbar";
+import { ConnectionPill, StatusBadge } from "./StatusBadge";
 import type { BoardHudProps } from "./boardHudProps";
 import { useIsPhone } from "./useIsPhone";
+import type { PdfSelection } from "./PdfDialog";
 
+const ActiveToolbar = lazy(loadSelectionToolbar);
+const PdfDialog = lazy(() => import("./PdfDialog").then((mod) => ({ default: mod.PdfDialog })));
 const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
@@ -35,6 +37,12 @@ const PhoneMap = lazy(() => import("./PhoneMap").then((mod) => ({ default: mod.P
 const ShortcutsModal = lazy(() =>
   import("./ShortcutsModal").then((mod) => ({ default: mod.ShortcutsModal })),
 );
+
+function buildActiveToolbar(props: ComponentProps<typeof ActiveToolbar>) {
+  const { selection: sel, rigging } = props;
+  if (!rigging && !sel.editingNote && !sel.selectedNotes.size && !sel.selectedEdge && !sel.selectedFrame) return null;
+  return <ActiveToolbar {...props} />;
+}
 
 export function BoardHud({
   boardId,
@@ -90,7 +98,14 @@ export function BoardHud({
     (tool === "select" || tool === "hand") &&
     isBoardEmpty(board);
 
+  const [pdf, setPdf] = useState<PdfSelection | null>(null);
+  const onExportPdf = useCallback(() => {
+    const cards = orderedCards.filter(({ card }) => sel.selection.has(card.id)).map(({ card }) => card);
+    setPdf({ cards, boardId, palette });
+  }, [orderedCards, sel.selection, boardId, palette]);
+
   const activeToolbar = buildActiveToolbar({
+    onExportPdf,
     onOpen,
     onAsk,
     board,
@@ -151,14 +166,15 @@ export function BoardHud({
         />
       )}
 
+      {pdf && (
+        <Suspense fallback={null}>
+          <PdfDialog selection={pdf} onClose={() => setPdf(null)} />
+        </Suspense>
+      )}
+
       <BoardDialog state={state} selection={sel} insertions={insertions} chrome={chrome} dialog={dialog} />
 
-      {chrome.notice && (
-        <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
-          <span className="conn-pill__dot" aria-hidden="true" />
-          {chrome.notice.text}
-        </div>
-      )}
+      <ConnectionPill state={state} chrome={chrome} onNotify={onNotify} />
 
       {!loaded && <div className="board-loading" role="status" aria-label="Loading board" />}
 

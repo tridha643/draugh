@@ -14,6 +14,7 @@ import { IconButton } from "./icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
 import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
+import { useTextEdit } from "./useTextEdit";
 import { useShownProps } from "./useShownProps";
 
 const CardPropsPanel = lazy(() => import("./CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
@@ -28,10 +29,12 @@ interface ArtifactCardProps {
   readonly instances?: number;
   readonly engaged: boolean;
   readonly inspecting: boolean;
+  readonly inspected?: boolean;
   readonly client: DeskClient;
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
+  readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
   readonly onEscape: (id: string) => void;
   readonly onPrompt: (id: string, text: string) => void;
@@ -54,10 +57,12 @@ export const ArtifactCard = memo(function ArtifactCard({
   instances = 0,
   engaged,
   inspecting,
+  inspected,
   client,
   onExpand,
   onInspect,
   onPicked,
+  onMark,
   onFork,
   onEscape,
   onPrompt,
@@ -76,13 +81,14 @@ export const ArtifactCard = memo(function ArtifactCard({
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
   const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
+  const edit = useTextEdit(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onMark, onApplied, onNotify });
   const { x, y, w, h } = card.frame;
   const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {
-    view: snapshots, hydrated, engaged, scrolls: takesWheel && overflows, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
+    view: snapshots, hydrated, engaged, scrolls: takesWheel && overflows, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || inspected || previewSha !== null, mainRev,
   });
   const still = isSafari() ? !(engaged || inspecting) : undefined;
-  const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still, mainRev }, {
+  const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, inspected, still, mainRev }, {
     onLoaded: png.onLiveLoaded,
     onUnloaded: () => onAnchorLayout?.(card.id, null),
     onUnanswered: onApplied,
@@ -107,11 +113,13 @@ export const ArtifactCard = memo(function ArtifactCard({
     },
     onPicked: (picked, switching) => {
       const rev = past ? past.rev : card.rev;
-      if (switching || !rev) return onPicked(card.id, picked);
+      if (switching || !rev) return edit.pick(picked, switching);
       const view = shownView(rev, props?.spec, propsDrafts.get(card.id));
-      onPicked(card.id, { ...picked, element: { ...picked.element, view } });
+      edit.pick({ ...picked, element: { ...picked.element, view } }, switching);
     },
-    onInspectCancel: () => onInspect(null),
+    onInspectCancel: () => {
+      if (inspecting) onInspect(null);
+    },
     onEscape: () => onEscape(card.id),
     onPrompt: (text) => onPrompt(card.id, text),
   });
@@ -153,6 +161,7 @@ export const ArtifactCard = memo(function ArtifactCard({
         </Suspense>,
         panelHost,
       )}
+      {edit.editor}
       <div className="card-chrome">
         <span className="card-ident">
           <span className="card-label">
@@ -171,6 +180,7 @@ export const ArtifactCard = memo(function ArtifactCard({
               onClick={png.toggle}
             />
           )}
+          {edit.button}
           {canInspect && (
             <IconButton
               icon="inspect"

@@ -144,6 +144,46 @@ it.each([true, false])("keeps a deleted Board's row hidden while a newer workspa
   expect(hasOld()).toBe(!accepted);
 });
 
+it("keeps Board navigation shortcuts out of a modal, including when focus falls back to the window", async () => {
+  const side = { ...SEED_WORKSPACE.boards[0]!, id: "side" };
+  vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });
+  flushSync(() => root.render(createElement(Desk)));
+  await vi.waitFor(() => expect(sidebar.groups[0]?.active).toHaveLength(2));
+  const jump = (code: string) => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, code })));
+  const toggle = () => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "b" })));
+  const open = sidebar.open;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.srcdoc = "<p>Card</p>";
+  document.body.append(frame);
+  const forwarded = () => flushSync(() => window.dispatchEvent(new MessageEvent("message", {
+    source: frame.contentWindow, origin: "null", data: { type: "desk:switch-board", step: 1 },
+  })));
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  try {
+    dialog.showModal();
+    toggle();
+    expect(sidebar.open).toBe(open);
+    forwarded();
+    jump("Digit2");
+    jump("BracketRight");
+    expect(app.boardId).toBe("main");
+    dialog.close();
+    toggle();
+    expect(sidebar.open).toBe(!open);
+    jump("BracketRight");
+    expect(app.boardId).toBe("side");
+    jump("Digit1");
+    jump("Digit9");
+    expect(app.boardId).toBe("main");
+    forwarded();
+    expect(app.boardId).toBe("side");
+  } finally {
+    frame.remove();
+    dialog.remove();
+  }
+});
+
 it("names the board in the tab title and gives each opened board its own history entry", async () => {
   const side = { ...SEED_WORKSPACE.boards[0]!, id: "side", name: "Checkout review" };
   vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });

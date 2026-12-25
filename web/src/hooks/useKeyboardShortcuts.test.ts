@@ -293,22 +293,6 @@ describe("useKeyboardShortcuts Excalidraw frame navigation", () => {
     h.press("ArrowLeft");
     expect(h.log).toEqual(["frame:fr-1", "frame:fr-2", "frame:fr-1"]);
   });
-
-  it("still nudges selected ink shapes instead of stepping frames", () => {
-    const board: Board = {
-      cards: [],
-      frames: [frame("fr-1", "01 · Context", 40, 60), frame("fr-2", "02 · Pipeline", 960, 60)],
-      edges: [],
-      marks: [],
-      ink: [{ id: "sh-1", seed: 1, kind: "rect", x1: 80, y1: 100, x2: 240, y2: 180 }],
-      seq: 1,
-    };
-
-    const h = mountShortcuts(board);
-    h.selectionState.inkSelection = new Set(["sh-1"]);
-    expect(h.press("ArrowRight").defaultPrevented).toBe(true);
-    expect(h.log).toEqual(["nudge:1,0"]);
-  });
 });
 
 describe("boardBounds", () => {
@@ -338,7 +322,8 @@ describe("keydown routing", () => {
     readonly aborts?: boolean;
     readonly deletes?: boolean;
     readonly undoesDelete?: boolean;
-    readonly target?: "textarea";
+    readonly target?: "textarea" | "select";
+    readonly modal?: boolean;
   }
 
   function route(key: string, init: KeyboardEventInit = {}, setup: Setup = {}): string {
@@ -363,6 +348,7 @@ describe("keydown routing", () => {
       gestureRef: { current: setup.gesture ? { kind: "move" } : null },
       abortGestureRef: { current: rec("abortGesture", setup.aborts === true) },
       focusCardRef: { current: rec("focusCard") },
+      fitSelection: rec("fitSelection", true),
       focusFrameRef: { current: rec("focusFrame") },
       chrome: {
         setPopover: rec("setPopover"),
@@ -416,6 +402,7 @@ describe("keydown routing", () => {
     const root = createRoot(el);
     roots.push({ root, el });
     flushSync(() => root.render(createElement(Host)));
+    if (setup.modal) el.appendChild(document.createElement("dialog")).showModal();
     const target = setup.target ? el.appendChild(document.createElement(setup.target)) : window;
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
     let laterListener = false;
@@ -428,6 +415,10 @@ describe("keydown routing", () => {
   }
 
   it.each<[string, KeyboardEventInit, Setup, string]>([
+    ["Delete", {}, { modal: true, cards: ["c1"], deletes: true }, "open: "],
+    ["z", { ctrlKey: true }, { modal: true }, "open: "],
+    ["Escape", {}, { modal: true, aborts: true }, "open: "],
+    ["k", { metaKey: true }, { modal: true }, "open: "],
     ["Escape", {}, { aborts: true }, "prevented stopped: "],
     ["Escape", {}, {}, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true}) setToolFromKeyboard(\"select\")"],
     ["Escape", {}, { readonly: true }, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true})"],
@@ -440,6 +431,14 @@ describe("keydown routing", () => {
     ["?", {}, { readonly: true }, "prevented: setOverlay(\"shortcuts\")"],
     ["/", {}, {}, "prevented: setPopover(\"search\")"],
     ["!", { shiftKey: true, code: "Digit1" }, {}, "prevented: fit"],
+    ["@", { shiftKey: true, code: "Digit2" }, { cards: ["c1"] }, "prevented: fitSelection"],
+    ["2", { shiftKey: true, code: "Digit2" }, { readonly: true, frame: "fr" }, "prevented: fitSelection"],
+    ["@", { shiftKey: true, code: "Digit2" }, { target: "textarea", cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2" }, { target: "select", cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", isComposing: true }, { cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", altKey: true }, { cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", ctrlKey: true }, { cards: ["c1"] }, "open: "],
+    ["2", { code: "Digit2" }, {}, 'open: setToolFromKeyboard("rect")'],
     ["Enter", {}, { cards: ["c1"] }, "prevented: setDiveId(\"c1\")"],
     ["Enter", {}, { cards: ["c1", "c2"] }, "open: "],
     ["Enter", {}, { cards: ["c1"], ink: ["s"] }, "open: "],

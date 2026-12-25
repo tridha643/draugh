@@ -1,4 +1,6 @@
 @import "./components/frameShortcut.css";
+@import "./primitives/textEditor.css";
+@import "./components/inspector.css";
 
 /* Excalifont: OFL-1.1, see assets/fonts/Excalifont-OFL.txt */
 @font-face {
@@ -396,17 +398,7 @@ button {
 .canvas[data-tool="select"] .card:not([data-engaged]) {
   cursor: grab;
 }
-.canvas[data-tool="pen"],
-.canvas[data-tool="highlighter"],
-.canvas[data-tool="arrow"],
-.canvas[data-tool="rect"],
-.canvas[data-tool="diamond"],
-.canvas[data-tool="oval"],
-.canvas[data-tool="line"],
-.canvas[data-tool="frame"],
-.canvas[data-tool="autoshape"],
-.canvas[data-tool="lasso"],
-.canvas[data-tool="laser"] {
+.canvas[data-tool]:not(:where([data-tool="select"], [data-tool="hand"])) {
   cursor: crosshair;
 }
 .canvas[data-tool="bucket"] {
@@ -1739,6 +1731,32 @@ button {
   opacity: 0.25;
   cursor: default;
 }
+.more-shapes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(44px, 100% / 8.5), 1fr));
+}
+.more-shapes__cell {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+}
+.more-shapes__cell[data-active] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.tool-tray .more-shapes__cell {
+  height: 44px;
+  color: var(--ink);
+}
+.tool-tray .more-shapes__cell[data-active] {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+}
 .overflow-foot {
   display: flex;
   align-items: center;
@@ -2767,6 +2785,7 @@ button {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 40%, transparent);
   }
   .overflow-pin:hover:not(:disabled),
+  .more-shapes__cell:hover,
   .overflow-item:hover,
   .icon-btn:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ink) 7%, transparent);
@@ -3299,6 +3318,10 @@ button {
     grid-template-columns: 3fr 4fr;
   }
   .tray-group[aria-label="Tools"] {
+    grid-column: 1 / -1;
+    order: -3;
+  }
+  .tray-group[aria-label="More shapes"] {
     grid-column: 1 / -1;
     order: -2;
   }
@@ -5269,6 +5292,7 @@ button.trace-step__row:hover {
 :is(
     .overflow-item,
     .overflow-pin,
+    .more-shapes__cell,
     .overflow-foot__btn,
     .ws-icon-btn,
     .ws-toggle,
@@ -5380,6 +5404,24 @@ button.trace-step__row:hover {
     translate: -50% -8px;
   }
 }
+.layout-recovery {
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: auto;
+  white-space: normal;
+  line-height: 1.4;
+  border-radius: 14px;
+  text-align: center;
+}
+.layout-recovery > span { width: 100%; }
+.layout-recovery button {
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.layout-recovery button:hover { background: var(--rule); }
 .conn-pill__dot {
   flex: none;
   width: 6px;

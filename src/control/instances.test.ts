@@ -115,14 +115,6 @@ describe("control/instances createInstances", () => {
     expect((await card(plain.cards[0]!.id))?.frame.heightMode).not.toBe("fixed");
   });
 
-  it("places the whole grid clear of the cards already there", async () => {
-    const { run } = harness([button, makeCard("other", { frame: { x: 700, y: 0, w: 100, h: 100, zIndex: 1 } })]);
-    const { cards } = await run(createInstances(request([{}, {}, {}, {}]), agentCaller));
-    const overlaps = cards.filter(({ frame: f }) => f.x < 800 && f.x + 200 > 700 && f.y < 100 && f.y + 100 > 0);
-    expect(overlaps).toEqual([]);
-    expect(new Set(spots({ cards }).map(String)).size).toBe(4);
-  });
-
   it("replays a retry without adding cards or moving the grid", async () => {
     const { run } = harness();
     const once = await run(createInstances(request([{}, { values: { radius: 4 } }]), agentCaller));

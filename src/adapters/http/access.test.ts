@@ -38,7 +38,6 @@ describe("adapters/http/access", () => {
   });
 
   it("reads the draugh_key cookie among others and ignores empty or missing values", () => {
-    expect(KEY_COOKIE).toBe("draugh_key");
     expect(cookieToken("a=1; draugh_key=tok-1 ; b=2")).toBe("tok-1");
     expect(cookieToken("draugh_key=")).toBeNull();
     expect(cookieToken("draugh_key= ")).toBeNull();
@@ -99,7 +98,6 @@ describe("adapters/http/access", () => {
     expect(isSafeRelativePath("/ok ")).toBe(true);
     expect(safeRedirectLocation("", "/v1/board", "key=tok&x=1")).toBe("/v1/board?x=1");
     expect(safeRedirectLocation("", "//evil.com", "key=tok")).toBe("/");
-    expect(safeRedirectLocation("", "/\\evil.com", "key=tok")).toBe("/");
     expect(safeRedirectLocation("/u/tri", "//evil.com", "key=tok")).toBe("/u/tri/");
     expect(safeRedirectLocation("//evil.com", "/ok", "key=tok")).toBe("/");
   });

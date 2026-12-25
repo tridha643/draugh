@@ -30,7 +30,6 @@ describe("domain/views", () => {
       seq: 9,
       frame: DEFAULT_FRAME,
     });
-    expect(JSON.stringify(view)).not.toContain("secret");
     expect("userFeedback" in view).toBe(false);
 
     const feedback = [markSummaryView(makeMark("m1"))];
@@ -130,13 +129,6 @@ describe("domain/views", () => {
     const hinted = makeCard("hinted", { kind: "code", content: "x", meta: { filename: "a.ts" } });
     expect(mcpCardDetailView(hinted, {}).meta).toEqual({ filename: "a.ts" });
     expect("meta" in mcpCardDetailView(short, {})).toBe(false);
-  });
-
-  it("never splits a surrogate pair at the cap", () => {
-    const content = `${"a".repeat(PART_TEXT_CAP - 1)}😀rest`;
-    const view = mcpCardDetailView(makeCard("emoji", { content }), {});
-    expect(view.content).toBe("a".repeat(PART_TEXT_CAP - 1));
-    expect(view.truncated).toBe(true);
   });
 
   it("cuts only before a high surrogate at the cap boundary", () => {

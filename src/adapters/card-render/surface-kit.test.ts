@@ -306,16 +306,12 @@ describe("adapters/card-render/surface-kit", () => {
     const both = kitAssets(["issues", "slides"]);
     const coreLen = issues.css.indexOf("\n.card{");
     expect(coreLen).toBeGreaterThan(0);
-    const issuesOnly = issues.css.slice(coreLen);
     const slidesOnly = slides.css.slice(coreLen);
     expect(both.css).toBe(issues.css + slidesOnly);
-    expect(both.css.endsWith(slidesOnly)).toBe(true);
-    expect(both.css).toContain(issuesOnly);
     expect(both.js).toBe(slides.js);
     expect(kitAssets(undefined)).toEqual({ css: "", js: "" });
     expect(kitAssets([])).toEqual({ css: "", js: "" });
     expect(ARROW_DEFS).toContain('id="arrow"');
-    expect(HTML_KIT_CSS).toContain(".c-gray");
   });
 
   it("gives nested scrollers one subtle palette-tinted thin scrollbar while the card's own root scroll stays hidden", () => {

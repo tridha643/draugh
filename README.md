@@ -44,7 +44,7 @@ draugh put rail-demo - --kind html --title "Seat reservation" <<'HTML'
 HTML
 ```
 
-1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**.
+1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**. In the panel, click **Add note**.
 2. Write “Show the fare on the button and use rail green.” Click **Send to agent** to submit the review.
 3. Run `draugh marks --open --json` in the same terminal to see the note and the element it targets.
 
@@ -151,11 +151,11 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 43 tools share one handler contract with the HTTP API.
+The 44 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
-| Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
+| Board and cards | `board_snapshot`, `read_card`, `inspect_card_layout`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `connect_thread`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |

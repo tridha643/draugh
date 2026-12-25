@@ -6,6 +6,7 @@ import {
   type DeskApiHandlers,
   type WebhookView,
 } from "../../domain/api.ts";
+import type { CardLayout } from "../../domain/card-layout.ts";
 import type { AssetView } from "../../domain/assets.ts";
 import { CardId, MarkId } from "../../domain/board-ids.ts";
 import type { Reservation, ReserveView } from "../../domain/reservations.ts";
@@ -80,6 +81,7 @@ type StructuredResult =
   | CardHistoryResult
   | CreateInstancesResponse
   | MarkPage
+  | (Omit<CardLayout, "png"> & { readonly boardId: BoardId })
   | CanvasShotResult
   | MarkCropResult
   | MarkCropsResult

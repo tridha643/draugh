@@ -11,6 +11,8 @@ import { type AnchorRect, SERVER_ELEMENT_CAPS, cappedText, finiteOrZero, cappedS
 export interface PickedElement {
   readonly element: MarkElement;
   readonly rect: AnchorRect;
+  readonly page?: AnchorRect;
+  readonly from?: { readonly selector: string; readonly rect: AnchorRect };
 }
 
 export interface ResolvedAnchor {
@@ -67,6 +69,8 @@ function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
       rect,
     },
     rect,
+    ...(isObj(d.page) ? { page: toRect(d.page) } : {}),
+    ...(isObj(d.from) ? { from: { selector: cappedText(d.from.selector, SERVER_ELEMENT_CAPS.selector), rect: toRect(d.from.rect) } } : {}),
   };
 }
 

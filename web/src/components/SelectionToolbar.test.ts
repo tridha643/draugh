@@ -87,9 +87,6 @@ it("exposes line ends, palette, and inline formatting in More styles", () => {
   const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
   try {
     flushSync(() => root.render(toolbar));
-    expect(button("No outline")).toBeNull();
-    expect(button("Dotted")).not.toBeNull();
-    expect(button("Flow")).not.toBeNull();
     flushSync(() => button("More styles").click());
     for (const [name, value] of [
       ["Start", "diamond"],

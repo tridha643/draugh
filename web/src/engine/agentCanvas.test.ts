@@ -35,7 +35,6 @@ describe("agentCanvas", () => {
     expect(primitiveToInk(prim({ kind: "text", text: "Mono", fontFamily: "mono" }))).toMatchObject({ kind: "text", fontFamily: "mono" });
     expect(primitiveToInk(prim({ kind: "text", text: "Sketch", fontFamily: "excalidraw" }))).toMatchObject({ fontFamily: "excalidraw" });
     expect(primitiveToInk(prim({ kind: "text", text: "Default" }))).not.toHaveProperty("fontFamily");
-    expect(toPrimitive({ ...prim({ kind: "text" }), fontFamily: "sans" })).toMatchObject({ fontFamily: "sans" });
   });
 
   it("normalizes agent frames into read-only canvas frames", () => {

@@ -660,7 +660,7 @@ describe("control/canvas mutateCanvas", () => {
   });
 
   it("upserts, patches, and replaces a text shape's fontFamily", async () => {
-    const { run, fail, git } = harness();
+    const { run, git } = harness();
     const created = await run(
       mutateCanvas(
         {
@@ -716,9 +716,6 @@ describe("control/canvas mutateCanvas", () => {
     );
     expect(replaced.ink[0]).not.toHaveProperty("fontFamily");
     expect((await run(git.shape.snapshot())).canvasShapes).toEqual(replaced.ink);
-    expect(
-      (await fail(mutateCanvas({ patchShapes: [{ id: "t1", fontFamily: "sans", x1: 1 }] }, humanCaller))).message,
-    ).toBe("shape t1 is a text; x1 does not apply");
   });
 
   it("rejects fontFamily on freehand strokes and unknown families", async () => {

@@ -23,7 +23,7 @@ export function useReservations(client: DeskClient, rev: number) {
     const read = async (): Promise<void> => {
       clearTimeout(timer);
       if (document.hidden) return;
-      const found = await client.reservations();
+      const found = await client.reservations.list();
       if (stopped || found === undefined) return;
       if (found !== null) setReservations(found.length === 0 ? NONE : found);
       clearTimeout(timer);
@@ -39,9 +39,18 @@ export function useReservations(client: DeskClient, rev: number) {
     };
   }, [client, rev, releases]);
   const releaseReservation = useCallback(async (reservation: Reservation): Promise<boolean> => {
-    const released = await client.releaseReservation(reservation);
+    const released = await client.reservations.release(reservation);
     setReleases((n) => n + 1);
     return released;
   }, [client]);
   return { reservations, releaseReservation };
+}
+
+export function useReleaseNotice(
+  release: (reservation: Reservation) => Promise<boolean>,
+  onNotify: (message: string) => void,
+): (reservation: Reservation) => Promise<void> {
+  return useCallback(async (reservation) => {
+    if (!(await release(reservation))) onNotify("Not released. Another agent may hold it now.");
+  }, [release, onNotify]);
 }
