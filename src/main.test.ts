@@ -1001,6 +1001,7 @@ describe("main serve, enrollment, ack, watch", () => {
     const send = (api: string, message: string) => post(`${api}/v1/feedback/submit`, { message });
     const first = await cli.run(["serve"], {
       fetchImpl,
+      reviewDeliveryMs: 20,
       untilShutdown: async ({ api }) => {
         const params = { name: "connect_thread", arguments: { webhookUrl } };
         await post(`${api}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/call", params });
@@ -1013,6 +1014,7 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(hooks.deliveries[0]?.body).toContain("Shorter please");
     const second = await cli.run(["serve"], {
       fetchImpl,
+      reviewDeliveryMs: 20,
       untilShutdown: async ({ api }) => {
         await send(api, "Now longer");
         await hooks.count(2);
@@ -1030,6 +1032,7 @@ describe("main serve, enrollment, ack, watch", () => {
     const failure = new Promise<string>((resolve) => (logged = resolve));
     const { code } = await cli.run(["serve"], {
       error: (line) => logged(line),
+      reviewDeliveryMs: 20,
       untilShutdown: async () => {
         await database`insert into draugh_events values(${board},9,'{"type":"review.submitted"}')`;
         await database`insert into draugh_review_threads(workspace,board,board_id,url,instance,seq)

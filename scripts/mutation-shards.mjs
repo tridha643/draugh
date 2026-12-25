@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { changedLines } from "./changed-lines.mjs";
-import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
+import { mergeResults, planShards, requireAllTested, shardDiff } from "./mutation-shards-lib.mjs";
 
 const RESULTS = ".fallow/mutation/results.json";
 const REPORT = ".fallow/mutation/last-report.json";
@@ -56,11 +56,7 @@ function runShard(shard, concurrency, timeBudget) {
     runFallow(["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, ...limits], {
       stdio: "inherit",
     });
-    // Fallow exits 0 when time runs out, even with mutants left to test.
-    const { completion, summary } = JSON.parse(readFileSync(REPORT, "utf8"));
-    if (completion.reasons.includes("time-budget")) {
-      throw new Error(`${summary.counts.pending} mutants not tested in ${timeBudget}. Re-run this job to continue.`);
-    }
+    requireAllTested(JSON.parse(readFileSync(REPORT, "utf8")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
