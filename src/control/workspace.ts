@@ -33,6 +33,7 @@ interface OpenBoard {
 }
 
 interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+  readonly boardOrigin?: string;
   readonly assetBudgetBytes?: number;
   readonly onEvent?: BoardEventTap;
 }
@@ -155,7 +156,7 @@ export const makeWorkspaceHandlers = (
 
     const summary = (record: BoardRecord) =>
       Effect.flatMap(ensureOpen(record.id), (open) =>
-        Effect.map(readBoardMeta(open.store), (state) => boardSummaryView(record, state)),
+        Effect.map(readBoardMeta(open.store), (state) => boardSummaryView(record, state, opts.boardOrigin)),
       );
 
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
@@ -166,7 +167,12 @@ export const makeWorkspaceHandlers = (
       dropBoards,
       summary,
     });
-    const { view, feed } = makeWorkspaceViews({ readRegistry, readBoards, currentPalette });
+    const { view, feed } = makeWorkspaceViews({
+      readRegistry,
+      readBoards,
+      currentPalette,
+      boardOrigin: opts.boardOrigin,
+    });
 
     const assetPolicy = {
       store: Context.get(context, AssetStore),

@@ -485,6 +485,10 @@ describe("main serve, enrollment, ack, watch", () => {
         expect(
           JSON.parse((await fromServe(socket, "/mcp", headers, snapshot)).text).result.structuredContent,
         ).toMatchObject({ cards: [] });
+        const { boards } = await (await get("/v1/workspace", exe)).json();
+        expect(boards[0].url).toBe("https://desk.ts.net/?board=main");
+        const made = await post("/v1/boards", { projectId: "default", id: "two", name: "Two" });
+        expect((await made.json()).url).toBe("https://desk.ts.net/?board=two");
         expect((await fromServe(socket, "/auth/pending", headers)).status).toBe(403);
         expect((await fromServe(socket, "/v1/board", headers)).status).toBe(200);
         expect((await post("/auth/revoke", { instance: "bot@two" })).status).toBe(200);
