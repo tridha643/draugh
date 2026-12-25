@@ -4,7 +4,7 @@
     "zones": [
       {
         "name": "testing",
-        "patterns": ["test/**", "src/**/*.test.ts"]
+        "patterns": ["test/**", "src/**/*.test.ts", "scripts/cloudflare/parity.test.mjs"]
       },
       {
         "name": "domain",
@@ -57,7 +57,7 @@
       { "from": "adapters/kyber", "allow": ["adapters/events", "domain", "ports"] },
       { "from": "adapters/mcp", "allow": ["adapters/auth", "adapters/card-render", "domain", "ports"] },
       { "from": "main", "allow": ["adapters", "control", "domain", "ports"] },
-      { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports"] },
+      { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports", "scripts"] },
       { "from": "config", "allow": [] },
       { "from": "extensions", "allow": [] },
       { "from": "plugin", "allow": [] },

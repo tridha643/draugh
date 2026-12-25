@@ -62,7 +62,7 @@
     "scripts/cloudflare/board-storage.mjs#buildCardRecord": "5d0892849200",
     "scripts/cloudflare/board-storage.mjs#checkPrecondition": "1f823e3c5fac",
     "src/adapters/kyber/card-version.ts#revisedBaseVersion": "413fa77876da",
-    "scripts/cloudflare/board-storage.mjs#forkCard": "2a54a1fc8fcd",
+    "scripts/cloudflare/board-storage.mjs#forkCard": "c53d8307eca1",
     "scripts/cloudflare/board-storage.mjs#checkIdempotency": "01771484f158",
     "models/cloudflare-cards.tla.ts": "572ce3fbdbae"
   },
