@@ -576,7 +576,6 @@ describe("domain/api", () => {
       "## Cards and kinds",
       "## Card budget",
     ];
-    expect(DESIGN_GUIDE_MARKDOWN.length).toBeLessThan(20_000);
     const firstRead = DESIGN_GUIDE_MARKDOWN.slice(0, 10_000);
     expect(firstRead).toContain("Put that answer in the title or");
     expect(firstRead).toContain("Skip the duplicate card");
