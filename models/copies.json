@@ -132,10 +132,12 @@
   },
   "review-receivers": {
     "src/adapters/kyber/review-threads.ts#makeReviewThreads": "bf6fd5c12242",
-    "src/adapters/kyber/review-threads.ts#turnOf": "d83324fcdf34",
+    "src/domain/review-turn.ts#turnOf": "d83324fcdf34",
+    "src/adapters/cloudflare/review-receivers.ts#nextReceiver": "6c4a3d401754",
+    "src/adapters/cloudflare/review-receivers.ts#listenForReviews": "0932153d31ec",
     "src/adapters/mcp/events.ts#pollBoardEvents": "c28a7a122878",
     "src/adapters/mcp/events.ts#heldCursor": "62e302972cb7",
-    "src/adapters/kyber/review-threads.ts#resumeSeq": "643b41330820"
+    "src/domain/review-turn.ts#resumeSeq": "643b41330820"
   },
   "review-watch": {
     "src/adapters/mcp/follow-reviews.ts#nextPage": "de8cc704628d",
