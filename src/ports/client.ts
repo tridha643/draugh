@@ -34,7 +34,11 @@ export const CliCard = Schema.Struct({
   totalBytes: Schema.Number,
 });
 
-export const CliRecord = Schema.Struct({ id: Schema.String });
+const CliRecord = Schema.Struct({ id: Schema.String });
+export const CliCardWrite = Schema.Struct({
+  id: Schema.String,
+  userFeedback: Schema.optionalKey(Schema.Array(CliMark)),
+});
 export const CliAsset = Schema.Struct({ id: Schema.String, url: Schema.String });
 export const CliAck = Schema.Struct({ mark: CliRecord });
 
@@ -43,7 +47,7 @@ export interface BoardClient {
   readonly listMarks: (query: typeof ListMarksQuery.Type) => Promise<typeof CliMarkPage.Type>;
   readonly waitForFeedback: (waitSeconds: number) => Promise<typeof CliMarkPage.Type>;
   readonly getCard: (id: CardId, raw?: boolean) => Promise<typeof CliCard.Type | null>;
-  readonly putCard: (id: CardId, req: typeof PutCardRequest.Type) => Promise<typeof CliRecord.Type>;
+  readonly putCard: (id: CardId, req: typeof PutCardRequest.Type) => Promise<typeof CliCardWrite.Type>;
   readonly ackMark: (id: MarkId, req: typeof AckMarkRequest.Type) => Promise<typeof CliAck.Type | null>;
   readonly uploadAsset: (upload: AssetUpload) => Promise<typeof CliAsset.Type>;
   readonly events: (since: number, signal: AbortSignal) => AsyncIterable<DeskEvent>;

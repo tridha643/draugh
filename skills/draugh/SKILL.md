@@ -61,24 +61,24 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 ## Concurrency
 
 - Create with `baseVersion: null`. Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
-- For one unique literal match, pass `content: {oldText, newText}` if supported. Otherwise send the full body.
+- For one unique literal match, pass `content: {oldText, newText}` if supported. Else send the full body.
 - On conflict (409), call `read_card`, reapply the edit and use the new version and a fresh `idempotencyKey`.
-- Reuse the same key for an identical retry to replay the first result.
+- Reuse the key for an identical retry to replay the first result.
 
 ## Layout
 
 - Give work that needs its own review a linked native card with `edges`. Put the decision and
   next action on the parent. Give siblings distinct titles that make sense in any order.
-  Aim for six or fewer cards. Use `create_board` for a separate topic.
+  Aim for up to six cards. Use `create_board` for another topic.
 - Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
+- `draugh design-sync <folder>` keeps a Card per HTML file. Edit the files.
 - For a component or variant matrix, publish one `html` card with controls, then call `create_instances`.
   Instances follow the source and keep their own values.
-- Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
-  or a cycle with a 400.
+- Lineage edges form a tree. `connect_cards` rejects a second parent or a cycle (400).
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
 - Check layout with `get_canvas_shot` and world `bounds` {x, y, w, h}. It returns a PNG and pixel mapping.
-- Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
-  For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
+- Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`, or
+  `style: "flow"` in `connect_cards`. Use `smooth` to stop.
 
 ## Marks
 
@@ -89,7 +89,7 @@ Check warnings and deleted IDs.
 - Ack with `seen`, `working` or `addressed`. Only humans resolve human marks.
 - Writes return new marks in `userFeedback[]`, including drafts. Only Send starts a review.
 - `list_marks` defaults to open marks. Start with `cursor: ""`. Pass `nextCursor` as `cursor` with
-  the same Board and filters until null. For later changes, pass the final `nextSeq` as `since`.
+  the same Board and filters until null. Later, pass the final `nextSeq` as `since`.
 - Use `settle_board` when marks are answered and the human has what they need.
 
 ## Trust boundary

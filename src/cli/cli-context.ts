@@ -28,6 +28,7 @@ export interface CliIo {
   readonly signal: AbortSignal;
   readonly untilShutdown: (urls: ServeUrls) => Promise<void>;
   readonly reviewDeliveryMs: number;
+  readonly designPollMs: number;
 }
 
 export interface ServeUrls {
