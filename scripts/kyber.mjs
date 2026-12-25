@@ -20,6 +20,9 @@ if [ ! -s "$file" ]; then
 fi
 cat "$file"`;
 
+// Test data is thrown away, so tests don't wait for the disk. CI passes the same settings.
+const FAST = ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"];
+
 async function ready(id) {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
@@ -60,9 +63,10 @@ async function launch(temporary, name, config) {
         "-v",
         `${name}:/var/lib/postgresql`,
       ];
+  const command = temporary === "fast" ? FAST : [];
   const id = reuse
     ? docker("start", name)
-    : execFileSync("docker", ["run", "-d", ...options, "-e", "POSTGRES_PASSWORD", image], {
+    : execFileSync("docker", ["run", "-d", ...options, "-e", "POSTGRES_PASSWORD", image, ...command], {
         encoding: "utf8",
         env: { ...process.env, POSTGRES_PASSWORD: password },
       }).trim();
@@ -119,7 +123,7 @@ async function needsDatabase(vitest) {
 export default async function setup(project) {
   if (process.env.DRAUGH_TEST_DATABASE_URL || !(await needsDatabase(project?.vitest))) return;
   cleanTestDatabases();
-  const db = await startKyber(true);
+  const db = await startKyber("fast");
   process.env.DRAUGH_TEST_DATABASE_URL = db.url;
   return () => {
     db.stop();

@@ -27,7 +27,11 @@ test("setup removes only abandoned test databases before starting another", asyn
   const removed = [];
   execFileSync.mockImplementation((command, args) => {
     expect(command).toBe("docker");
-    if (args[0] === "run") throw new Error("starting next database");
+    if (args[0] === "run") {
+      const flags = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"];
+      expect(args.slice(-7)).toEqual(["postgres", ...flags]);
+      throw new Error("starting next database");
+    }
     if (args[0] === "ps") {
       expect(args).toEqual(["ps", "-a", "--filter", "label=draugh.test.pid", "--format", '{{.Names}} {{.Label "draugh.test.pid"}}']);
       return "running 101\nprotected 102\ndraugh-kyber 103\norphan 103";
@@ -151,6 +155,7 @@ describe.concurrent("kyber containers", () => {
     try {
       const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
       expect(row.temporary).toBe(true);
+      expect(await sql`show fsync`).toEqual([{ fsync: "on" }]);
     } finally {
       await sql.end();
     }

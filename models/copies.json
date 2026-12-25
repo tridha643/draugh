@@ -95,7 +95,7 @@
     "scripts/install.sh": "2463a3ad6724",
     "scripts/kyber.mjs#volumePassword": "e7ae57d357d4",
     "scripts/kyber.mjs#credentials": "f8a856c49903",
-    "scripts/kyber.mjs#launch": "1139d2791c40",
+    "scripts/kyber.mjs#launch": "1116ef61717e",
     "scripts/kyber.mjs#startKyber": "e65d31a3ec55",
     "scripts/kyber.mjs#installKyber": "22e0ad325b8f"
   },
