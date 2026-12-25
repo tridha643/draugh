@@ -4,12 +4,13 @@ import { REMOTE_SCOPES, callerIdentity, hasScope } from "../../src/adapters/auth
 import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth } from "../../src/adapters/auth/oauth.ts";
 import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
 import { decodeBrowserLog, writeBrowserLog } from "../../src/adapters/http/browser-log.ts";
+import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
 import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
-import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml, sandboxCsp } from "./sandbox.mjs";
+import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml } from "./sandbox.mjs";
 
 const ALL_SCOPES = new Set([...REMOTE_SCOPES, "admin", "webhooks"]);
 const PUBLIC_READER = { kind: "agent", instance: "public@viewer", scopes: new Set(["read"]) };
@@ -114,6 +115,7 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
   return text(200, ctx.method === "HEAD" ? null : html, "text/html; charset=utf-8", {
     "content-security-policy": sandboxCsp(ctx.origin),
     "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
     "cache-control": "no-store",
   });
 }
