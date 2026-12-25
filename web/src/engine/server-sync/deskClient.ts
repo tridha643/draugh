@@ -88,11 +88,7 @@ export class DeskClient {
   }
 
   patchFrame(card: Card, zIndex: number, geomChanged = true): Promise<unknown> {
-    const { x, y, w, h, heightMode } = card.frame;
-    const frame = geomChanged ? { x, y, w, h, ...(heightMode ? { heightMode } : {}) } : undefined;
-    const sent = this.#frames.sendFrame(card.id, { ...frame, zIndex, layoutGuard: this.layout.guard }, true);
-    if (this.online && !this.readonly) this.layout.frame(card.id, zIndex, frame, sent);
-    return sent;
+    return this.#frames.sendLayout(card, zIndex, geomChanged, this.layout, this.#mayRequest("PATCH"));
   }
 
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {

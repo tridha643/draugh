@@ -249,9 +249,10 @@
     "models/web-card-undo.tla.ts": "e8bc1db0e3c3"
   },
   "web-drag": {
+    "web/src/engine/server-sync/frameWriteQueue.ts#sendLayout": "65a104388b23",
     "web/src/hooks/gestureMove.ts#commitMoveGesture": "b868feffae32",
     "web/src/hooks/useBoardEdits.ts#syncFrames": "eb52b2a52326",
-    "web/src/engine/server-sync/deskClient.ts#patchFrame": "e42e67d1e9c4",
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
     "models/web-drag.tla.ts": "5048d1b11b9e"
   },
   "web-inspector": {
@@ -262,6 +263,8 @@
     "models/web-inspector.tla.ts": "c85bdb0dccba"
   },
   "web-layout-recovery": {
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
+    "web/src/engine/server-sync/frameWriteQueue.ts#sendLayout": "65a104388b23",
     "web/src/engine/server-sync/deskClient.ts#loadBoard": "de5e3ec4e888",
     "web/src/engine/server-sync/layoutJournal.ts#open": "eab8774506f4",
     "web/src/engine/server-sync/layoutJournal.ts#retired": "23f3fdd5ce82",

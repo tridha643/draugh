@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, type ComponentProps, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
@@ -13,7 +13,7 @@ import { BoardDialog } from "./BoardDialog";
 import { BoardDrawers } from "./BoardDrawers";
 import { AccountDialog } from "./LoginGate";
 import { SendReviewButton } from "./SendReviewButton";
-import { StatusBadge } from "./StatusBadge";
+import { ConnectionPill, StatusBadge } from "./StatusBadge";
 import type { BoardHudProps } from "./boardHudProps";
 import { useIsPhone } from "./useIsPhone";
 import type { PdfSelection } from "./PdfDialog";
@@ -24,7 +24,6 @@ const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
 
-const LayoutRecovery = lazy(() => import("./LayoutRecovery").then((mod) => ({ default: mod.LayoutRecovery })));
 const Minimap = lazy(() => import("./Minimap").then((mod) => ({ default: mod.Minimap })));
 const BoardCommandPalette = lazy(loadCommandPalette);
 const BoardWelcome = lazy(() =>
@@ -38,22 +37,6 @@ const PhoneMap = lazy(() => import("./PhoneMap").then((mod) => ({ default: mod.P
 const ShortcutsModal = lazy(() =>
   import("./ShortcutsModal").then((mod) => ({ default: mod.ShortcutsModal })),
 );
-
-function ConnectionPill({ state, chrome, onNotify }: Pick<BoardHudProps, "state" | "chrome" | "onNotify">) {
-  const layout = state.client.layout;
-  const recovery = useSyncExternalStore(layout.subscribe, layout.snapshot);
-  if (recovery === "account-changed" || (recovery && !state.readonly && state.status !== "denied")) return (
-    <Suspense fallback={null}>
-      <LayoutRecovery client={state.client} record={recovery} seq={state.board.seq} refresh={state.refresh} notify={onNotify} />
-    </Suspense>
-  );
-  return chrome.notice && (
-    <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
-      <span className="conn-pill__dot" aria-hidden="true" />
-      {chrome.notice.text}
-    </div>
-  );
-}
 
 function buildActiveToolbar(props: ComponentProps<typeof ActiveToolbar>) {
   const { selection: sel, rigging } = props;
