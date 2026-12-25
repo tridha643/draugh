@@ -1766,8 +1766,8 @@ describe("main watch against a running Draugh", () => {
       polls: [{ boardId: "side", cursor: "9" }],
       tokens: new Set(["Bearer tok"]),
     });
-    expect(await firstPoll({ DRAUGH_TOKEN: "env-tok" }, ["--since", "3", "--board", "flagged"])).toEqual({
-      polls: [{ boardId: "flagged", cursor: "3" }],
+    expect(await firstPoll({ DRAUGH_TOKEN: "env-tok" }, ["--since", "3", "--board", "Flagged.V2"])).toEqual({
+      polls: [{ boardId: "Flagged.V2", cursor: "3" }],
       tokens: new Set(["Bearer env-tok"]),
     });
     const bad = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "Not A Board" }).run(

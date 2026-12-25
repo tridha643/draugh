@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Option, Schema } from "effect";
-import { DeskEvent } from "../../domain/api.ts";
+import type { DeskEvent } from "../../domain/api.ts";
+import { escapeHtml } from "../../domain/html-escape.ts";
 import { formatReview } from "../../domain/review-notice.ts";
+import { SavedBoardId, SavedEvent } from "../../domain/saved-events.ts";
 import { eventNameOf } from "../../domain/events.ts";
 import { splitSseChunk } from "../../domain/sse-chunks.ts";
-import { BoardId } from "../../domain/workspace.ts";
-import { type Review, ReviewPage } from "./review-page.ts";
+import type { BoardId } from "../../domain/workspace.ts";
+import { pageOfReviews, Review } from "./review-page.ts";
 
 const DEFAULT_RECONNECT_MS = 3_000;
 const DEFAULT_BOARD_REFRESH_MS = 5_000;
@@ -45,7 +47,7 @@ const getDecoded = async <S extends Schema.Decoder<unknown>>(
 const BoardCard = Schema.Struct({ id: Schema.String, title: Schema.String, rev: Schema.optionalKey(Schema.Int) });
 const BoardCards = Schema.Struct({ cards: Schema.Array(BoardCard) });
 
-const WorkspaceBoards = Schema.Struct({ boards: Schema.Array(Schema.Struct({ id: BoardId })) });
+const WorkspaceBoards = Schema.Struct({ boards: Schema.Array(Schema.Struct({ id: SavedBoardId })) });
 
 const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardId>> => {
   if (opts.boardId !== null) return [opts.boardId];
@@ -53,7 +55,11 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
   return workspace.boards.map((board) => board.id);
 };
 
-const ReviewResponse = Schema.Struct({ result: ReviewPage });
+// why: each review is decoded on its own, so one that cannot be read does not hold back the rest.
+const ReviewResponse = Schema.Struct({ result: pageOfReviews(Schema.Unknown) });
+const Refusal = Schema.Struct({ error: Schema.Struct({ message: Schema.String }) });
+
+class RefusedPoll extends Error {}
 
 // why: this follows every board, so it never claims one from a session that connected to it or changed it.
 const SESSION = { id: `watch-${randomUUID()}`, claims: false };
@@ -62,7 +68,10 @@ const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string
   const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor, session: SESSION };
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params });
   const res = await postMcp(opts, body);
-  return Schema.decodeUnknownSync(ReviewResponse)(await res.json()).result;
+  const reply: unknown = await res.json();
+  const refusal = Schema.decodeUnknownOption(Refusal)(reply);
+  if (Option.isSome(refusal)) throw new RefusedPoll(refusal.value.error.message);
+  return Schema.decodeUnknownSync(ReviewResponse)(reply).result;
 };
 
 const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
@@ -83,7 +92,14 @@ const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: Review):
   return formatReview({ event: review, boardId, marks, current: review.markSource === "current" });
 };
 
-const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
+const announce = async (opts: FollowOptions, boardId: BoardId, data: unknown): Promise<string | null> => {
+  const review = Schema.decodeUnknownOption(Review)(data);
+  if (Option.isNone(review))
+    return `A review on board ${escapeHtml(boardId)} could not be read here. Call list_marks on that board to see its marks.`;
+  return review.value.authorKind === "agent" ? null : noticeFor(opts, boardId, review.value);
+};
+
+const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(SavedEvent));
 
 export const parseFrame = (frame: string): Option.Option<DeskEvent> => {
   const data = frame
@@ -132,6 +148,7 @@ const followSignals = async (opts: FollowOptions, wake: () => void): Promise<voi
 interface Cursor {
   readonly seq: string | null;
   readonly generation?: string | undefined;
+  readonly refusal?: string;
 }
 type Cursors = Map<BoardId, Cursor>;
 
@@ -141,18 +158,29 @@ const nextPage = async (opts: FollowOptions, boardId: BoardId, last: Cursor | un
   return recreated ? pollReviews(opts, boardId, "0") : page;
 };
 
+// why: every poll meets the same refusal, so it is said once until a poll works again.
+const reportRefusal = (cursors: Cursors, boardId: BoardId, refusal: string, emit: Emit): void => {
+  const last = cursors.get(boardId);
+  if (last === undefined || last.refusal === refusal) return;
+  cursors.set(boardId, { ...last, refusal });
+  emit(`Draugh keeps trying, but cannot get reviews on board ${escapeHtml(boardId)}: ${escapeHtml(refusal)}`);
+};
+
 const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: BoardId, emit: Emit): Promise<void> => {
   try {
     let more = true;
     while (more) {
       const page = await nextPage(opts, boardId, cursors.get(boardId));
       for (const { data } of page.events) {
-        if (data.authorKind !== "agent") emit(await noticeFor(opts, boardId, data));
+        const notice = await announce(opts, boardId, data);
+        if (notice !== null) emit(notice);
       }
       cursors.set(boardId, { seq: page.cursor, generation: page.boardGeneration });
       more = page.hasMore;
     }
-  } catch {}
+  } catch (err) {
+    if (err instanceof RefusedPoll) reportRefusal(cursors, boardId, err.message, emit);
+  }
 };
 
 const syncCursors = (cursors: Cursors, listed: ReadonlyArray<BoardId>, since: string | null): void => {

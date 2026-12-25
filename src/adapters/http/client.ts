@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
-import { DeskEvent } from "../../domain/api.ts";
+import type { DeskEvent } from "../../domain/api.ts";
+import { SavedEvent } from "../../domain/saved-events.ts";
 import { parseLine } from "../mcp/json-rpc.ts";
 import { statelessHeaders } from "../mcp/stateless.ts";
 import { splitSseChunk } from "../../domain/sse-chunks.ts";
@@ -69,7 +70,7 @@ export const ensureRemoteBoard = async (
   await res.arrayBuffer();
 };
 
-const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
+const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(SavedEvent));
 
 const frameEvent = (frame: string): ReadonlyArray<DeskEvent> =>
   frame

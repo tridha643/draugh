@@ -501,6 +501,9 @@ describe("adapters/mcp/events events/poll", () => {
     expect(
       code(await rpc(h, "events/poll", { name: "draugh.mark.created", arguments: { boardId: bid("ghost") } })),
     ).toBe(-32023);
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", arguments: { boardId: "Side.V2" } }))).toBe(
+      -32023,
+    );
     const blind = { ...agentCaller, scopes: new Set<never>() };
     expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created" }, blind))).toBe(-32024);
     const line = await handleMcpLineJson(

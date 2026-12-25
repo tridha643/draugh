@@ -7,6 +7,7 @@ import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
+import { isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { workerMarkPage, workerReviewMarks } from "../../src/adapters/cloudflare/mark-pages.ts";
 
@@ -113,31 +114,14 @@ function syncShortSha(text) {
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
-function slugId(raw, fallback) {
-  const cleaned = String(raw ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-  return cleaned || `${fallback}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 function boardName(raw) {
   const name = String(raw ?? "").trim();
   if (!name) throw new StorageError(400, "bad_request", "board name is required");
   return name;
 }
 
-function uniqueSlug(list, name, fallback) {
-  const base = slugId(name, fallback);
-  let id = base;
-  let suffix = 2;
-  while (list.some((item) => item.id === id)) id = `${base}-${suffix++}`;
-  return id;
-}
-
-function isValidId(raw) {
+// Older versions took capitals and dots, so ids already saved can have them.
+function isSavedId(raw) {
   return typeof raw === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(raw);
 }
 
@@ -747,6 +731,13 @@ export function createWorkspaceStorage(storage) {
     return existing ? existing.frame : defaultFrameFor(state, null);
   }
 
+  function nextCardRev(boardId, cardId, existing) {
+    // A restored or recreated card is behind its own history, so its rev can't number the next revision.
+    const { rev } = queryOne("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM card_revisions WHERE board_id = ? AND card_id = ?", boardId, cardId);
+    if (!existing && rev === 1 && !isNewCardId(cardId)) throw new StorageError(400, "bad_request", "invalid card id");
+    return rev;
+  }
+
   function applyCardWriteMutation(state, nextSeq, now, params) {
     const { boardId, cardId, body, caller, idem, fingerprint, baseVersion, message } = params;
     const replayed = checkIdempotency(boardId, caller.instance, idem, fingerprint);
@@ -756,8 +747,7 @@ export function createWorkspaceStorage(storage) {
     if (caller.kind === "agent" && !hasScope(caller.scopes, "write-or-edit", existing?.baseVersion ?? null))
       throw new StorageError(403, "forbidden", existing ? "missing edit scope" : "missing write scope");
     checkPrecondition(body.baseVersion, existing);
-    // A restored or recreated card is behind its own history, so its rev can't number the next revision.
-    const { rev } = queryOne("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM card_revisions WHERE board_id = ? AND card_id = ?", boardId, cardId);
+    const rev = nextCardRev(boardId, cardId, existing);
     const record = buildCardRecord(cardId, body, existing, baseVersion, rev, resolvePutFrame(state, existing, body.frame), nextSeq, now, caller.instance);
     if (idx === -1) state.cards.push(record);
     else state.cards[idx] = record;
@@ -767,7 +757,7 @@ export function createWorkspaceStorage(storage) {
   }
 
   function normalizeCardInput(cardId, rawBody) {
-    if (!isValidId(cardId)) throw new StorageError(400, "bad_request", "invalid card id");
+    if (!isSavedId(cardId)) throw new StorageError(400, "bad_request", "invalid card id");
     const body = rawBody ?? {};
     const kind = body.kind || "html";
     if (!CARD_KINDS.includes(kind)) throw new StorageError(400, "bad_request", `invalid card kind: ${kind}`);
@@ -846,7 +836,7 @@ export function createWorkspaceStorage(storage) {
       if (!cleanName) throw new StorageError(400, "bad_request", "project name is required");
       return storage.transactionSync(() => {
         const registry = readRegistry();
-        const id = uniqueSlug(registry.projects, cleanName, "project");
+        const id = workerProjectId(cleanName, registry.projects);
         registry.projects.push({ id, name: cleanName, createdAt: new Date().toISOString() });
         writeRegistry(registry);
         return { id, name: cleanName };
@@ -889,7 +879,7 @@ export function createWorkspaceStorage(storage) {
       return storage.transactionSync(() => {
         const registry = readRegistry();
         if (!registry.projects.some((p) => p.id === projectId)) throw new StorageError(404, "not_found", `project ${projectId} not found`);
-        const id = uniqueSlug(registry.boards, cleanName, "board");
+        const id = workerBoardId(cleanName, registry.boards);
         const board = { id, projectId, name: cleanName, settled: false, createdAt: new Date().toISOString() };
         registry.boards.push(board);
         writeRegistry(registry);
@@ -1025,7 +1015,7 @@ export function createWorkspaceStorage(storage) {
       const body = rawBody ?? {};
       const key = idempotencyKey || body.idempotencyKey || crypto.randomUUID();
       const suffix = (await sha256Hex(`${sourceId}:${caller.instance}:${key}`)).slice(0, 6);
-      const forkId = isValidId(body.id) ? body.id : `${sourceId.slice(0, 50)}-${suffix}`;
+      const forkId = body.id ?? workerForkId(sourceId, suffix);
       const defaults = {
         kind: source.kind,
         title: `${source.title} (fork)`,

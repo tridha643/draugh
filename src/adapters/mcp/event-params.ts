@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { CardId } from "../../domain/board-ids.ts";
-import { BoardId } from "../../domain/workspace.ts";
+import { SavedBoardId } from "../../domain/saved-events.ts";
 
-const EventArgs = Schema.Struct({ boardId: Schema.optionalKey(BoardId), cardId: Schema.optionalKey(CardId) });
+const EventArgs = Schema.Struct({ boardId: Schema.optionalKey(SavedBoardId), cardId: Schema.optionalKey(CardId) });
 export type EventArgs = typeof EventArgs.Type;
 
 const NonNegativeInt = Schema.Int.pipe(

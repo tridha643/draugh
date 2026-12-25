@@ -1190,6 +1190,76 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.doesNotMatch(all, /Before it watched/);
   });
 
+  /** Older versions let a Card or Board id have capitals and dots. */
+  const renameSaved = (h, from, to) => {
+    const swap = `replace(%, '"${from}"', '"${to}"')`;
+    const swapped = (column) => `${column} = ${swap.replace("%", column)}`;
+    h.sqlStorage.sql.exec(`UPDATE workspace_meta SET ${swapped("registry")}`);
+    for (const table of ["boards", "board_snapshots"]) h.sqlStorage.sql.exec(`UPDATE ${table} SET ${swapped("state")}`);
+    h.sqlStorage.sql.exec(`UPDATE board_events SET ${swapped("event")}`);
+    h.sqlStorage.sql.exec("UPDATE card_revisions SET card_id = ? WHERE card_id = ?", to, from);
+    for (const table of ["boards", "board_snapshots", "card_revisions", "board_events"])
+      h.sqlStorage.sql.exec(`UPDATE ${table} SET board_id = ? WHERE board_id = ?`, to, from);
+  };
+
+  it("tells `draugh watch --marks` about reviews on Cards and Boards saved with capitals and dots", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const send = (path, body, method = "POST") => h.req(path, { method, body: JSON.stringify(body) });
+    h.store.createBoard({ name: "side" });
+    await send("/v1/cards/plan", { kind: "md", title: "Plan", content: "plan" }, "PUT");
+    renameSaved(h, "side", "Side.V2");
+    renameSaved(h, "plan", "Plan.V2");
+    await send("/v1/marks", { text: "Bigger title", target: { cardId: "Plan.V2" } });
+    await send("/v1/feedback/submit", {});
+    await send("/v1/marks?board=Side.V2", { text: "Wrong colour" });
+    await send("/v1/feedback/submit?board=Side.V2", {});
+    const stop = new AbortController();
+    const notices = [];
+    const watching = followReviews(
+      { baseUrl: "https://draugh.example.workers.dev", token: h.ownerToken, boardId: null, since: 0, fetchImpl: (url, init) => h.router(new Request(url, init)), signal: stop.signal, reconnectMs: 5, boardRefreshMs: 5 },
+      (notice) => notices.push(notice),
+    );
+    onTestFinished(async () => { stop.abort(); await watching; });
+    await vi.waitFor(() => assert.equal(notices.length, 2));
+    const all = notices.join("\n");
+    assert.match(all, /on board main[\s\S]*\(on card "Plan" \(Plan\.V2\)\): "Bigger title"/);
+    assert.match(all, /on board Side\.V2[\s\S]*Wrong colour/);
+  });
+
+  it("refuses new Card ids the main server refuses, and keeps saved ones working", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const caller = { instance: "owner@cloudflare", kind: "human" };
+    const put = (id, fields) => h.req(`/v1/cards/${id}`, { method: "PUT", body: JSON.stringify({ kind: "md", content: "new", ...fields }) });
+    const fork = (id, fields = {}) => h.req(`/v1/cards/${id}/fork`, { method: "POST", body: JSON.stringify(fields) });
+    for (const id of ["Plan", "plan.v2", "-plan", "%20plan"]) await failure(put(id), 400, "bad_request", "invalid card id");
+    assert.equal((await put("plan", { content: "one" })).status, 200);
+    for (const id of ["Copy", "copy.v2", 7]) await failure(fork("plan", { id }), 400, "bad_request", "invalid card id");
+    assert.match((await (await fork("plan")).json()).id, /^plan-[0-9a-f]{6}$/);
+
+    renameSaved(h, "plan", "Plan.V2");
+    const [{ sha }] = h.store.cardHistory("main", "Plan.V2");
+    const saved = await (await h.req("/v1/cards/Plan.V2")).json();
+    assert.deepEqual([saved.id, saved.content], ["Plan.V2", "one"]);
+    assert.equal((await put("Plan.V2", { content: "two", baseVersion: saved.baseVersion })).status, 200);
+    assert.equal((await h.store.revertCard("main", { cardId: "Plan.V2", targetSha: sha }, caller)).card.content, "one");
+    assert.match((await (await fork("Plan.V2")).json()).id, /^plan-v2-[0-9a-f]{6}$/);
+    assert.equal((await h.req("/v1/cards/Plan.V2", { method: "DELETE" })).status, 200);
+    assert.equal((await put("Plan.V2", { content: "back" })).status, 200);
+  });
+
+  it("keeps the ids of long Board and Project names within 64 characters", () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const name = "a".repeat(80);
+    const stem = "a".repeat(48);
+    const boards = [name, name, "é"].map((each) => h.store.createBoard({ name: each }).id);
+    assert.deepEqual(boards, [stem, `${stem}-2`, "board"]);
+    const projects = [name, name, "é"].map((each) => h.store.createProject(each).id);
+    assert.deepEqual(projects, [stem, `${stem}-2`, "project"]);
+  });
+
   it("polls events with the main server's cursors, names and permissions", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());

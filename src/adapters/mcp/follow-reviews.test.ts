@@ -9,6 +9,7 @@ import { startDraugh } from "../../../test/http.ts";
 import { MAX_HOLD_CONNECTIONS, MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { followReviews, parseFrame } from "./follow-reviews.ts";
 import type { DeskEvent } from "../../domain/api.ts";
+import type { BoardId } from "../../domain/workspace.ts";
 
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -348,6 +349,44 @@ describe("adapters/mcp/follow-reviews followReviews", () => {
     ]);
   });
 
+  it("says when a review cannot be read, and still delivers the ones after it", async () => {
+    const desk = await reviewDesk({
+      poll: ({ cursor }) => ({
+        events: cursor === "0" ? [review(1, { instance: 7 }), review(2, { message: "after" })] : [],
+        cursor: "2",
+      }),
+    });
+    const follower = openFollower(desk.base, { since: 0, boardId: "<Side>" as BoardId });
+    expect(await follower.next()).toBe(
+      "A review on board &lt;Side&gt; could not be read here. Call list_marks on that board to see its marks.",
+    );
+    expect(await follower.next()).toContain("after");
+    await follower.stop();
+  });
+
+  it("says once why a board refuses its reviews, and again if it refuses after recovering", async () => {
+    let refusal: string | null = "board <gone> not found";
+    const desk = await reviewDesk({
+      boards: () => ["<Bad>", "good"],
+      poll: ({ boardId, cursor }) => {
+        if (boardId === "<Bad>" && refusal !== null) return { refusal };
+        return { events: cursor === "0" ? [review(1, { message: `hi ${boardId}` })] : [], cursor: "1" };
+      },
+    });
+    const follower = openFollower(desk.base, { since: 0, boardId: null, boardRefreshMs: 5 });
+    const refused = (why: string) => `Draugh keeps trying, but cannot get reviews on board &lt;Bad&gt;: ${why}`;
+    const first = [await follower.next(), await follower.next()];
+    expect(first).toContain(refused("board &lt;gone&gt; not found"));
+    expect(first.join()).toContain("hi good");
+    await desk.seen("<Bad>@0");
+    await desk.seen("<Bad>@0");
+    refusal = null;
+    expect(await follower.next()).toContain("hi &lt;Bad&gt;");
+    refusal = "busy";
+    expect(await follower.next()).toBe(refused("busy"));
+    await follower.stop();
+  });
+
   it("skips the board lookup when a submitted review has no markIds", async () => {
     const desk = await reviewDesk({ poll: () => ({ events: [review(1, { message: "hi" })], cursor: "1" }) });
     const follower = openFollower(desk.base, { since: 0 });
@@ -480,15 +519,23 @@ const review = (seq: number, data: Record<string, unknown>) => ({
 
 interface ReviewDesk {
   readonly boards?: () => ReadonlyArray<string> | null;
-  readonly poll?: (req: { readonly boardId: string; readonly cursor: string | null }) => {
-    readonly events: ReadonlyArray<unknown>;
-    readonly cursor: string;
-    readonly hasMore?: boolean;
-    readonly boardGeneration?: string;
-  } | null;
+  readonly poll?: (req: { readonly boardId: string; readonly cursor: string | null }) =>
+    | {
+        readonly events: ReadonlyArray<unknown>;
+        readonly cursor: string;
+        readonly hasMore?: boolean;
+        readonly boardGeneration?: string;
+      }
+    | { readonly refusal: string }
+    | null;
   readonly stream?: (res: ServerResponse) => void;
   readonly board?: (res: ServerResponse) => void;
 }
+
+type PollAnswer = NonNullable<ReturnType<NonNullable<ReviewDesk["poll"]>>>;
+
+const pollReply = (page: PollAnswer) =>
+  "refusal" in page ? { error: { code: -32603, message: page.refusal } } : { result: { hasMore: false, ...page } };
 
 const reviewDesk = async (desk: ReviewDesk) => {
   const requests: string[] = [];
@@ -518,7 +565,7 @@ const reviewDesk = async (desk: ReviewDesk) => {
     if (jsonrpc !== "2.0") return answer(res, null);
     const { boardId } = params.arguments;
     const page = desk.poll === undefined ? { events: [], cursor: "1" } : desk.poll({ boardId, cursor: params.cursor });
-    answer(res, page === null ? null : { result: { hasMore: false, ...page } });
+    answer(res, page === null ? null : pollReply(page));
     requests.push(`${boardId}@${params.cursor}`);
     arrivals.emit(`${boardId}@${params.cursor}`);
     return undefined;
