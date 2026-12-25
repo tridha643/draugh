@@ -102,15 +102,16 @@ export function createR2AssetStore(bucket, index, rawBudget = DEFAULT_CF_ASSET_B
     const hash = await sha256Hex(bytes);
     const id = hash.slice(0, 24);
     const name = `${id}.${ext}`;
-    const existing = index.getAssetIndex(name);
-    if (existing) {
+    // `mimeType` is what the Worker called `contentType` before it matched the main server.
+    const view = { id, name, url: `/a/${name}`, contentType: mime, mimeType: mime, bytes: bytes.byteLength, sha256: hash };
+    if (index.getAssetIndex(name)) {
       index.touchAssetIndex(name);
-      return { id, name, url: `/a/${name}`, mimeType: mime, bytes: existing.size, deduplicated: true };
+      return { ...view, deduplicated: true };
     }
     await evictLruForSize(bucket, index, bytes.byteLength, budgetBytes);
     await bucket.put(name, bytes, { httpMetadata: { contentType: mime }, customMetadata: { sha256: hash } });
     index.upsertAssetIndex({ name, mime, size: bytes.byteLength });
-    return { id, name, url: `/a/${name}`, mimeType: mime, bytes: bytes.byteLength, deduplicated: false };
+    return { ...view, deduplicated: false };
   }
 
   // Other requests run while R2 answers, so uploads take turns to keep the index and the bucket in step.
