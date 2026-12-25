@@ -1398,9 +1398,11 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     const base = await serve(createSandboxServer(deps));
     expect((await fetch(`${base}/health`)).status).toBe(200);
     expect((await fetch(`${base}/s/missing`)).status).toBe(404);
+    const beforeInvalidPaths = loads.length;
     expect((await fetch(`${base}/s/BAD!`)).status).toBe(404);
     expect((await fetch(`${base}/s/%E0%A4%A`)).status).toBe(404);
     expect((await fetch(`${base}/elsewhere`)).status).toBe(404);
+    expect(loads).toHaveLength(beforeInvalidPaths);
     expect((await fetch(`${base}/s/hero`, { method: "POST" })).status).toBe(405);
     const boom = await fetch(`${base}/s/boom`);
     expect(boom.status).toBe(500);

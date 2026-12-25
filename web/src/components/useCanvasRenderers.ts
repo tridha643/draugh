@@ -19,12 +19,21 @@ function useRenderer<T>(load: () => Promise<T>, needed: boolean) {
   return renderer;
 }
 
-export function useCanvasRenderers({ board, readonly: readonlyBoard }: CanvasStageProps["state"], tool: CanvasStageProps["tool"]) {
+type RendererState = Pick<CanvasStageProps["state"], "board" | "readonly" | "loaded">;
+
+export function useCanvasRenderers({ board, readonly: readonlyBoard, loaded }: RendererState, tool: CanvasStageProps["tool"]) {
   const draft = useRenderer(loadDraft, !readonlyBoard);
   const hasInk = board.ink.length + board.marks.length + (board.primitives?.length ?? 0) > 0;
   const ink = useRenderer(loadInk, hasInk || (tool !== "select" && tool !== "hand"));
   const hasArtifacts = useMemo(() => board.cards.some(hydratesOnSight), [board.cards]);
   const artifact = useRenderer(loadArtifact, hasArtifacts);
   const loading = (hasInk && !ink) || (hasArtifacts && !artifact);
-  return { artifact, ink, draft, loading };
+  return { artifact, ink, draft, loading: useInitialLoad(loaded, loading) };
+}
+
+// why: making an interactive canvas inert again steals focus from the first note.
+function useInitialLoad(loaded: boolean, waiting: boolean) {
+  const [ready, setReady] = useState(false);
+  if (!ready && loaded && !waiting) setReady(true);
+  return !ready && waiting;
 }

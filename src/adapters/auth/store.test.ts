@@ -61,6 +61,15 @@ describe("adapters/auth/store", () => {
     expect(instanceFromWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: owner } })).toBeNull();
   });
 
+  it("rejects tagged devices even when the reported login maps directly to a human", async () => {
+    const owner = "owner@example.org";
+    const store = makeAuthStore({
+      tailscaleLogins: new Map([[owner, human]]),
+      runCommand: async () => JSON.stringify({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: owner } }),
+    });
+    expect(await run(store.whois("100.64.0.1"))).toBeNull();
+  });
+
   it("accepts only allowed exe.dev accounts from the loopback proxy", async () => {
     const exeDevEmails = new Set(["owner@example.org"]);
     const store = makeAuthStore({ exeDevEmails, tailscaleLogins: new Set(["tailnet@example.org"]) });
