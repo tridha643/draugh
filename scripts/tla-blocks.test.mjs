@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { compile, parseConfig } from "tla";
 import { expect, test } from "vitest";
 import { modelBlocks } from "./tla-blocks.mjs";
+import "./tla-test-setup.mjs";
 
 const ts = createRequire(createRequire(import.meta.url).resolve("tla/package.json"))("@typescript/typescript6");
 

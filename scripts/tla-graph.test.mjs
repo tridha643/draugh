@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { stateDiagram } from "./review-diagrams.mjs";
 import { clearestGrouping, groupStates, stateGraph } from "./tla-graph.mjs";
+import "./tla-test-setup.mjs";
 
 const checkerTest = (name, run) => test(name, run, 30_000);
 

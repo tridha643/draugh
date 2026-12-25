@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { blocksInCard } from "./review-blocks.mjs";
 import { modelCard, valueChanges } from "./tla-card.mjs";
+import "./tla-test-setup.mjs";
 
 const folders = [];
 const fileOf = (source, name = "example") => {

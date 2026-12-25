@@ -7,6 +7,7 @@ import { extractCard, runLeanCard as leanCard } from "./lean-card.mjs";
 import { codeHash, DRIFT_ADVICE, runModelDrift as modelDrift } from "./model-drift.mjs";
 import { blocksInCard, printCard, renderBlocks } from "./review-blocks.mjs";
 import { runModelCard as tlaCard } from "./tla-card.mjs";
+import "./tla-test-setup.mjs";
 
 const home = process.cwd();
 const eviction = readFileSync("scripts/fixtures/lean-demo/eviction.jsonl", "utf8");
