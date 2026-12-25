@@ -54,6 +54,8 @@ describe("first-paint module graph", () => {
         "components/PhoneTools.tsx",
         "components/ToolTray.tsx",
         "components/SelectionToolbar.tsx",
+        "components/activeToolbar.tsx",
+        "components/PdfDialog.tsx",
         "components/SearchBar.tsx",
         "components/AgentWorking.tsx",
         "components/DeepDiveModal.tsx",

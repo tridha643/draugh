@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { NO_SHAPES } from "../hooks/emptyCollections";
-import { buildActiveToolbar } from "./activeToolbar";
+import { ActiveToolbar } from "./activeToolbar";
 
-type Input = Parameters<typeof buildActiveToolbar>[0];
+type Input = Parameters<typeof ActiveToolbar>[0];
 
 const fn = (name: string) => Object.defineProperty(() => undefined, "name", { value: name });
 const sel = {
@@ -56,13 +56,13 @@ function toolbar(over: Record<string, unknown> = {}, selOver: Record<string, unk
     targets: () => ({ x: 100, y: 100, w: 50, h: 50 }),
     ...over,
   } as unknown as Input;
-  const el = buildActiveToolbar(input);
+  const el = ActiveToolbar(input);
   if (!el) return null;
   const props = el.props as Record<string, unknown>;
   return Object.fromEntries(Object.entries(props).map(([k, v]) => [k, typeof v === "function" ? v.name : v]));
 }
 
-describe("buildActiveToolbar", () => {
+describe("ActiveToolbar", () => {
   it("anchors the rig toolbar to the selection and offers Structure only for ink", () => {
     expect(toolbar({ rigging: true, selectedShapes: [shape, { ...shape, id: "i2" }], rigActive: { kind: "move" } })).toEqual({
       anchor: { x: 3, y: 4, w: 20, h: 20 },

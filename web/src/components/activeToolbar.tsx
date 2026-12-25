@@ -1,5 +1,5 @@
 import { isItemLocked } from "../engine/structure";
-import { lazy, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { edgeGeometry } from "../engine/edgeGeometry";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { FRAME_LABEL_H } from "../engine/canvasFrames";
@@ -19,9 +19,7 @@ import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card, Edge, Frame, InkShape, Mark, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../hooks/useBoardState";
-import { loadSelectionToolbar } from "./panelLoaders";
-
-const SelectionToolbar = lazy(loadSelectionToolbar);
+import { SelectionToolbar } from "./SelectionToolbar";
 
 interface ActiveToolbarInput {
   readonly onOpen: (() => void) | undefined;
@@ -42,7 +40,7 @@ interface ActiveToolbarInput {
   readonly targets: TargetLookup;
 }
 
-export function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
+export function ActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, selection: sel } = input;
   const editingMark: Mark | undefined =
     sel.editingNote === null ? undefined : findNote(board.marks, sel.editingNote);
