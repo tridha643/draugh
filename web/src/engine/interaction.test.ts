@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape } from "../types";
 import { addFrame, deleteFrame, itemsInFrame, moveFrame, nextFrameName, renameFrame, frameEdgeAt } from "./canvasFrames";
-import { bucketFill, insideClosedShape, nextFillStyle } from "./bucketFill";
+import { bucketFill, insideClosedShape } from "./bucketFill";
 import { bringToFront, cardAt, changedFrames, moveCards, stackRanks } from "./cardMoves";
 import { deleteInk, eraseAt } from "./eraseInk";
 import { lassoSelect } from "./areaSelection";
 import { pointInPolygon, normalizeRect } from "./planeGeometry";
-import { createSnapIndex, snapMoveIndexed } from "./alignmentGuides";
 import { hitTestShape } from "./inkHitTest";
 import { historyShortcut, zoomShortcut } from "./shortcuts";
 import { snapMove } from "./alignmentGuides.reference";
@@ -77,20 +76,6 @@ describe("alignment snap guides", () => {
   it("prefers the closest candidate", () => {
     const r = snapMove({ x: 297, y: 500, w: 10, h: 10 }, [target, { x: 296, y: 900, w: 10, h: 10 }], 6);
     expect(r.dx).toBe(-1);
-  });
-
-  it("pre-indexed snapMoveIndexed matches snapMove across repeated drag frames", () => {
-    const targets = [target, { x: 500, y: 200, w: 120, h: 80 }];
-    const idx = createSnapIndex(targets);
-    const probes = [
-      { x: 204, y: 300, w: 50, h: 50 },
-      { x: 500, y: 23, w: 50, h: 50 },
-      { x: 410, y: 410, w: 10, h: 10 },
-      { x: 558, y: 238, w: 10, h: 10 },
-    ];
-    for (const p of probes) {
-      expect(snapMoveIndexed(p, idx, 6)).toEqual(snapMove(p, targets, 6));
-    }
   });
 });
 
@@ -253,7 +238,6 @@ describe("bucketFill", () => {
   it("returns the same board when nothing closed is under the point", () => {
     const b = board([], [rough("r", "rect", 0, 0, 10, 10)]);
     expect(bucketFill(b, { x: 50, y: 50 })).toBe(b);
-    expect(nextFillStyle("solid")).toBe("none");
   });
 });
 

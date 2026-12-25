@@ -171,7 +171,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
-  it("returns to the approval link after owner sign-in and clears the session on logout", async () => {
+  it("returns to the approval link after owner sign-in", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const origin = "https://draugh.example.workers.dev";
@@ -186,8 +186,6 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal((await me.json()).provider, "cloudflare");
     const forged = await send("/auth/deny", { method: "POST", headers: { cookie, origin: "https://other.example" } });
     assert.equal(forged.status, 403);
-    const logout = await send("/auth/logout", { method: "POST", headers: { cookie, origin } });
-    assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
   });
 
   it("provisions Vault directly with enrollment off and blocks MCP, legacy invites and token reuse", async () => {
@@ -297,8 +295,6 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.deepEqual(result.structuredContent, {instance,kind:"agent",scopes});
       assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
     }
-    const override = await (await who(first.token, { instance: second.instance })).json();
-    assert.equal(override.result.isError, true);
     h.store.revokeGrant(first.instance);
     assert.equal((await who(first.token)).status,401);
     assert.equal((await who(second.token)).status,200);

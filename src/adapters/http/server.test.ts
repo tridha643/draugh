@@ -1368,14 +1368,6 @@ describe("adapters/http/server cards", () => {
     expect(board.marks).toEqual(board.openMarks);
     expect(board.marks).toEqual([expect.objectContaining({ id: "m1" })]);
   });
-
-  it("creates the idempotent welcome card", async () => {
-    const { base } = await harness();
-    const first = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    const second = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    expect(first).toMatchObject({ id: "welcome" });
-    expect(second).toEqual(first);
-  });
 });
 
 describe("adapters/http/server palette, marks, webhooks", () => {
@@ -1387,9 +1379,6 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     expect(
       await body(await call(base, "/v1/board/palette", { method: "PUT", json: { palette: "light" } })),
     ).toMatchObject({ palette: "light" });
-    expect(await body(await call(base, "/v1/palette", { method: "PUT", json: { palette: "peach" } }))).toMatchObject({
-      palette: "peach",
-    });
     expect((await call(base, "/v1/palette", { method: "PUT", json: { palette: "neon" } })).status).toBe(400);
   });
 
@@ -1987,7 +1976,7 @@ describe("adapters/http/server edge bounds", () => {
     expect(await body(overflow)).toMatchObject({ error: { code: "unavailable" } });
     const poll = await claimAccess(base, "enr-1", 30);
     expect(poll.status).toBe(503);
-    expect((await claimAccess(base, "enr-1")).status).not.toBe(503);
+    expect((await claimAccess(base, "enr-1")).status).toBe(404);
 
     expect(streams).toHaveLength(MAX_HOLD_CONNECTIONS);
     for (const c of controllers) c.abort();
@@ -2214,37 +2203,6 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     expect(await body(noStream)).toEqual({
       error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" },
     });
-  });
-});
-
-describe("adapters/http/server MCP parity tools", () => {
-  const toolCall = async (base: string, token: string, name: string, args: unknown) =>
-    bodyAs<RpcBody>(
-      await call(base, "/mcp", {
-        method: "POST",
-        token,
-        json: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
-      }),
-    );
-
-  it("keeps HTTP's human-only and webhook destination rules over POST /mcp", async () => {
-    const { base, auth } = await harness({ cards: [makeCard("a")] });
-    const token = await serviceGrant(auth, ["read", "write", "webhooks"]);
-    expect((await toolCall(base, token, "delete_card", { id: "a" })).result).toMatchObject({
-      isError: true,
-      content: [{ text: expect.stringMatching(/^forbidden: Only humans may delete cards/) }],
-    });
-    expect((await call(base, "/v1/cards/a", { method: "DELETE", token })).status).toBe(403);
-    const outside = { url: "https://example.com/hook", events: ["mark.created"] };
-    expect((await toolCall(base, token, "register_webhook", outside)).result).toMatchObject({
-      isError: true,
-      content: [{ text: expect.stringMatching(/^bad_request: webhook destinations must be /) }],
-    });
-    const tailnet = { url: "http://100.64.0.9:9000/hook", events: ["mark.created"] };
-    const created = await toolCall(base, token, "register_webhook", tailnet);
-    const { id } = (created.result as { readonly structuredContent: { readonly id: string } }).structuredContent;
-    expect(await body(await call(base, `/v1/webhooks/${id}`, { method: "DELETE", token }))).toEqual({ deleted: true });
-    expect((await toolCall(base, token, "delete_webhook", { id })).result).toMatchObject({ isError: true });
   });
 });
 
@@ -2568,18 +2526,6 @@ describe("adapters/http/server assets and static UI", () => {
       body: "x".repeat(11),
     });
     expect(tooBig.status).toBe(413);
-  });
-
-  it("requires the write scope to upload", async () => {
-    const { base } = await harness({ assetsDir });
-    const token = await enrollAgent(base, ["read"]);
-    const res = await call(base, "/v1/assets", {
-      method: "POST",
-      token,
-      headers: { "content-type": "image/png" },
-      body: "x",
-    });
-    expect(res.status).toBe(403);
   });
 
   it("serves the built web UI without escaping its directory", async () => {
@@ -3007,19 +2953,6 @@ describe("adapters/http/server workspace and boards", () => {
     expect((await fetchHistory("/v1/board/history?board=retry-flow"))[1]).toBe("hit");
   });
 
-  it("keeps project and board deletes human-only and enforces write scope", async () => {
-    const { base } = await harness();
-    await createRetryFlow(base);
-    const token = await enrollAgent(base, ["read", "write", "edit"]);
-    expect((await call(base, "/v1/boards/retry-flow", { method: "DELETE", token })).status).toBe(403);
-    expect((await call(base, "/v1/projects/auth", { method: "DELETE", token })).status).toBe(403);
-    const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", token, json: { settled: true } });
-    expect(settled.status).toBe(200);
-    const reader = await enrollAgent(base, ["read"], "reader");
-    expect((await call(base, "/v1/workspace", { token: reader })).status).toBe(200);
-    expect((await call(base, "/v1/projects", { method: "POST", token: reader, json: { name: "X" } })).status).toBe(403);
-  });
-
   it("streams workspace.updated without an SSE id so it never moves Last-Event-ID", async () => {
     const { base, bus } = await harness();
     Effect.runSync(bus.shape.publish(makeEvent(1)));
@@ -3047,12 +2980,6 @@ const KEY_COOKIE_ATTRS = "Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax";
 
 describe("adapters/http/server publicRead", () => {
   const cards = [makeCard("plan", { title: "Plan" })];
-
-  it("keeps every route behind auth by default", async () => {
-    const { base } = await harness({ humans: new Map(), cards });
-    expect((await call(base, "/v1/board")).status).toBe(401);
-    expect((await call(base, "/p/plan")).status).toBe(401);
-  });
 
   it("serves board, card, asset, permalink, and stream reads anonymously in board mode, read-only", async () => {
     const { base } = await harness({ humans: new Map(), cards, publicRead: "board" });

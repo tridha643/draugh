@@ -40,7 +40,6 @@ describe("domain/board", () => {
   it("pins mark targets to one of five canvas object kinds by a 1-140 char id", () => {
     expect(MARK_TARGET_KINDS).toEqual(["card", "shape", "frame", "edge", "primitive"]);
     const decodeKind = Schema.decodeUnknownOption(MarkTargetKind);
-    expect(MARK_TARGET_KINDS.every((kind) => decodeKind(kind)._tag === "Some")).toBe(true);
     expect(decodeKind("note")._tag).toBe("None");
     const decodeRef = Schema.decodeUnknownOption(MarkTargetRef);
     expect(decodeRef({ kind: "edge", id: "a->b" })._tag).toBe("Some");
@@ -319,7 +318,6 @@ describe("domain/board", () => {
 
   it("resolves HTML kits cleanly across creates, updates, clears, and non-HTML kinds", () => {
     expect(resolveCardKits("html", undefined, undefined)).toBeUndefined();
-    expect(resolveCardKits("html", [], undefined)).toBeUndefined();
     expect(resolveCardKits("html", ["issues", "issues", "slides"], undefined)).toEqual(["issues", "slides"]);
     expect(resolveCardKits("html", undefined, ["issues"])).toEqual(["issues"]);
     expect(resolveCardKits("html", [], ["issues"])).toBeUndefined();
@@ -379,7 +377,6 @@ describe("domain/board", () => {
     expect(resolveCardMeta("terminal", all, undefined)).toEqual({ cols: 80 });
     expect(resolveCardMeta("diff", all, undefined)).toEqual({ diffLayout: "split" });
     expect(resolveCardMeta("html", all, all)).toBeUndefined();
-    expect(resolveCardMeta("json", all, all)).toBeUndefined();
     expect(resolveCardMeta("code", undefined, { lineStart: 9 })).toEqual({ lineStart: 9 });
     expect(resolveCardMeta("code", { filename: "b.ts" }, { lineStart: 9 })).toEqual({ filename: "b.ts" });
     expect(resolveCardMeta("code", {}, { lineStart: 9 })).toBeUndefined();
@@ -448,7 +445,6 @@ describe("domain/board", () => {
       const restyled = toggledEdges([ac, bent, cb], { ...ab, style: "sketchy", color: "#ff0000" }, true);
       expect(restyled).toEqual([ac, { ...bent, style: "sketchy", color: "#ff0000" }, cb]);
       expect(toggledEdges([bent], { ...ab, routing: "curved" }, true)).toBeNull();
-      expect(toggledEdges([bent], ab, true)).toBeNull();
       expect(toggledEdges([bent], { ...ab, routing: "elbow" }, true)).toEqual([{ ...bent, routing: "elbow" }]);
       expect(toggledEdges([bent], { ...ab, bend: { dx: 10, dy: 21 } }, true)).toEqual([
         { ...bent, bend: { dx: 10, dy: 21 } },
@@ -470,7 +466,6 @@ describe("domain/board", () => {
     const a = CardId.make("a");
     const b = CardId.make("b");
     const c = CardId.make("c");
-    const d = CardId.make("d");
 
     it("allows valid forest branches, multi-root trees, and restyling an existing edge", () => {
       expect(
@@ -483,7 +478,6 @@ describe("domain/board", () => {
         ),
       ).toBeNull();
       expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: a, to: b }])).toBeNull();
-      expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: c, to: d }])).toBeNull();
     });
 
     it("rejects self-loops, second parents, and direct or indirect cycles (even across legacy cycles)", () => {

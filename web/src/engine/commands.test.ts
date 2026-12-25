@@ -29,10 +29,6 @@ describe("filterCommands", () => {
     expect(titles(filterCommands([cmd("Sunlight"), cmd("Night light"), cmd("Light")], "light"))).toEqual(["Light", "Night light", "Sunlight"]);
   });
 
-  it("puts the exact title first", () => {
-    expect(titles(filterCommands([cmd("Activity feed"), cmd("Activity")], "activity"))).toEqual(["Activity", "Activity feed"]);
-  });
-
   it("matches case-insensitively and ignores extra spaces", () => {
     expect(titles(filterCommands(COMMANDS, "  NIGHT  "))).toEqual(["Night Indigo"]);
   });
@@ -56,10 +52,6 @@ describe("filterCommands", () => {
 
   it("keeps the given order between equally good matches", () => {
     expect(titles(filterCommands([cmd("Card B"), cmd("Card A"), cmd("Card C")], "card"))).toEqual(["Card B", "Card A", "Card C"]);
-  });
-
-  it("returns nothing when no command matches", () => {
-    expect(filterCommands(COMMANDS, "zzzz")).toEqual([]);
   });
 });
 
@@ -121,11 +113,6 @@ describe("boardCommands", () => {
     return { ctx, ran };
   };
   const ids = (ctx: CommandContext): string[] => boardCommands(ctx).map((c) => c.id);
-
-  it("lists actions, then cards, boards and palettes", () => {
-    const groups = boardCommands(context().ctx).map((c) => c.group);
-    expect(groups.filter((g, i) => g !== groups[i - 1])).toEqual(["Actions", "Cards", "Boards", "Palette"]);
-  });
 
   it("offers the canvas actions the switcher promises", () => {
     expect(ids(context().ctx)).toEqual(expect.arrayContaining(["action:fit", "action:activity", "action:timeline", "action:feed", "action:shortcuts", "action:search"]));

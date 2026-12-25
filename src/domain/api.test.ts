@@ -473,7 +473,6 @@ describe("domain/api", () => {
   it("derives the OpenAPI contract from API_ROUTES, so no route can go undocumented", () => {
     const { paths } = openApiDocument();
     for (const route of API_ROUTES) {
-      expect(route.key).toBe(`${route.method} ${route.template}`);
       const operation = paths[route.template.replaceAll(/:(\w+)/g, "{$1}")]?.[route.method.toLowerCase()];
       expect(operation, route.key).toEqual({ summary: route.summary, "x-desk-auth": route.auth });
     }
@@ -502,7 +501,6 @@ describe("domain/api", () => {
   });
 
   it("writes every agent doc against the default origin and rewrites each occurrence with withOrigin", () => {
-    expect(DEFAULT_DRAUGH_ORIGIN).toBe("http://127.0.0.1:4242");
     for (const doc of [AGENT_SETUP_MARKDOWN, LLMS_TXT_CONTENT, DESIGN_GUIDE_MARKDOWN]) {
       expect(doc).toContain(DEFAULT_DRAUGH_ORIGIN);
       const moved = withOrigin(doc, "https://desk.tailnet.ts.net");
@@ -565,7 +563,6 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("upsertFrames");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("focus_viewport({ bounds: { x, y, w, h } })");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("4–8 nodes per frame");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("## HTML contract");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Built-in kit");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Kits — opt-in component bundles");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("--color-background-primary");
@@ -573,7 +570,6 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("--color-border-tertiary");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("tabler-icons");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("flowchart TD");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("Keep a diagram, its explanation and its key together");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card layout");

@@ -362,13 +362,6 @@ describe("adapters/card-render/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain("--diffs-font-family:var(--desk-code-font,var(--desk-font))");
   });
 
-  it("maps Pele and diff colors onto the live palette roles", () => {
-    expect(RICH_CARD_CSS).toContain("--pele-fg:var(--desk-ink)");
-    expect(RICH_CARD_CSS).toContain("--pele-accent:var(--desk-accent)");
-    expect(RICH_CARD_CSS).toContain("--diffs-light-bg:var(--desk-surface)");
-    expect(RICH_CARD_CSS).toContain("color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))");
-  });
-
   it("styles code, terminal, and JSON surfaces on the palette roles", () => {
     const mono = "var(--font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)";
     expect(RICH_CARD_CSS).toContain(

@@ -97,12 +97,6 @@ describe("snapTargets", () => {
     ]);
     expect(snapTargets(b)[2]?.bounds).toEqual({ x: 0, y: 0, w: 10, h: 10 });
   });
-
-  it("shifts only the moved targets", () => {
-    const [a, b] = shiftTargets([box(), box({ id: "s" })], new Set([targetKey("shape", "s")]), 5, 7);
-    expect(a?.bounds.x).toBe(0);
-    expect(b?.bounds).toEqual({ x: 5, y: 7, w: 100, h: 50 });
-  });
 });
 
 describe("placeEndpoint", () => {

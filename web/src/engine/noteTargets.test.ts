@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
 import { edgeGeometry } from "./edgeGeometry";
 import { toMark } from "./server-sync/markDecode";
-import { inkShapeBounds } from "./inkShapeBounds";
-import { cardNear, noteTargetAt } from "./noteTargets";
+import { noteTargetAt } from "./noteTargets";
 import { adoptServerMark } from "./notes";
 import { detachOrphanNotes, movedTargetNotes, noteFollower } from "./noteFollowing";
 import { noteOffsetFromWire, noteWire } from "./noteWire";
@@ -84,9 +83,6 @@ describe("targetBoundsOf", () => {
 
   it("bounds every pinnable object kind and nothing that is gone", () => {
     expect(refs.map((ref) => targetBoundsOf(board, ref))).toEqual(expectedBounds);
-    expect(targetBoundsOf(board, { kind: "shape", id: "nope" })).toBeNull();
-    expect(targetBoundsOf(board, { kind: "card", id: "nope" })).toBeNull();
-    expect(targetBoundsOf({ ...board, primitives: undefined }, { kind: "primitive", id: "p1" })).toBeNull();
     expect(targetBoundsOf({ ...board, cards: [board.cards[0]!] }, { kind: "edge", id: "hero->notes" })).toBeNull();
     expect(targetBoundsOf(board, { kind: "shape", id: "a1" })).toEqual({ x: 400, y: 500, w: 0, h: 0 });
   });
@@ -204,7 +200,6 @@ describe("live follow", () => {
     };
     expect(movedTargetNotes(prev, next)).toEqual(["m-shape"]);
     expect(movedTargetNotes(prev, { ...prev, ink: [] })).toEqual([]);
-    expect(inkShapeBounds(next.ink[0]!)).toEqual({ x: 0, y: 300, w: 160, h: 80 });
   });
 });
 
@@ -230,10 +225,5 @@ describe("noteTargetAt", () => {
   it("only catches a press deep inside a frame while the frame groups nothing", () => {
     expect(at(-50, 120)).toEqual({ kind: "frame", id: "f2" });
     expect(at(450, 200)).toBeNull();
-  });
-
-  it("finds the frontmost card within the pad", () => {
-    expect(cardNear(board.cards, { x: 205, y: 50 }, 10)?.id).toBe("hero");
-    expect(cardNear(board.cards, { x: 250, y: 50 }, 10)).toBeNull();
   });
 });

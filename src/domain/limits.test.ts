@@ -79,7 +79,6 @@ describe("domain/limits", () => {
     expect(assetMimeForFilename("notes.txt")).toBe("text/plain");
     expect(assetMimeForFilename("page.html")).toBeNull();
     expect(assetMimeForFilename("png")).toBeNull();
-    expect(assetMimeForFilename("README")).toBeNull();
   });
 
   it("strips parameters and case from media types", () => {

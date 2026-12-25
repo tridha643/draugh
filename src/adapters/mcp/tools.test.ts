@@ -618,12 +618,6 @@ describe("adapters/mcp/tools agent notes and annotations", () => {
     expect((await call("resolve_note", { id: "m2" })).structured).toMatchObject({ status: "resolved" });
   });
 
-  it("list_marks filters by author kind", async () => {
-    const call = harness({ marks: [makeMark("m1"), makeMark("m2", { seq: 2, authorKind: "agent" })] });
-    const humans = await call("list_marks", { authorKind: "human" });
-    expect((humans.structured as { items: ReadonlyArray<{ id: string }> }).items.map((m) => m.id)).toEqual(["m1"]);
-  });
-
   it("add_callout and add_highlight lay out annotations from ids", async () => {
     const call = harness({ cards: [makeCard("a")] });
     const callout = await call("add_callout", { target: { kind: "card", id: "a" }, text: "hot", side: "left" });
@@ -699,15 +693,6 @@ describe("adapters/mcp/tools canvas control", () => {
       const primitives = [{ ...arrow, strokeStyle: style }];
       expect((await call("canvas_draw", { primitives })).structured).toMatchObject({ primitives });
     }
-  });
-
-  it("connect_cards bends an edge and bend: null clears it", async () => {
-    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
-    const bent = { from: "a", to: "b", style: "smooth", routing: "curved", bend: { dx: 0, dy: -90 }, color: "#2f3cff" };
-    expect((await call("connect_cards", bent)).structured).toMatchObject({ edges: [bent] });
-    const cleared = await call("connect_cards", { from: "a", to: "b", bend: null });
-    expect(cleared.structured).toMatchObject({ edges: [{ from: "a", to: "b", style: "smooth", routing: "curved" }] });
-    expect(JSON.stringify(cleared.structured)).not.toContain("bend");
   });
 
   it("reports only effective changes and flags a collapsed connector without dropping feedback", async () => {

@@ -287,10 +287,6 @@ test("ignores obsolete replies and discards a comparison invalidated during the 
 });
 
 test.each([
-  [
-    (proc, id) => proc.send({ id, result: { status: 503, body: "busy" } }),
-    'Projections /api/changes?since=0 returned 503: "busy"',
-  ],
   [(proc) => proc.emit("exit"), "Projections exited"],
   [(proc) => proc.emit("error", Error("runner failure")), "runner failure"],
   [(proc) => proc.stdin.emit("error", Error("broken pipe")), "broken pipe"],

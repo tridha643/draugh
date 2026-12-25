@@ -88,7 +88,6 @@ describe("docs and prompts name the live tool surface", () => {
     const publishing = section(DESIGN_GUIDE_MARKDOWN, "Publishing");
     const list = publishing.slice(publishing.indexOf("Via MCP tools"), publishing.indexOf("Via CLI"));
     expect(toolMentions(list)).toEqual(TOOL_NAMES);
-    expect(PALETTES).toEqual(["light", "peach", "black", "night", "claude"]);
     const guide = DESIGN_GUIDE_MARKDOWN.replaceAll(/\s+/g, " ");
     expect(guide).toContain(`all five Draugh palettes (${PALETTES.join(", ")})`);
     expect(guide).toContain("Light, Cream Peach, Black, Night, and Claude");

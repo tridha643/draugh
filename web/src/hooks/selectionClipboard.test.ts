@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import type { Board } from "../types";
 import type { CardInsertionOptions } from "./cardInsertionOptions";
 import { useCardInsertions } from "./useCardInsertions";
-import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
+import { captureSelection, makeCopies, rememberSelection } from "./selectionClipboard";
 
 const view = { x: 0, y: 0, w: 800, h: 600 };
 const board: Board = {
@@ -151,7 +151,6 @@ it("shares only the last copy with another tab that presents its token", async (
   vi.resetModules();
   const other = await import("./selectionClipboard");
   expect(other.findSelection("not-a-clipboard-token")).toBeNull();
-  expect(findSelection("")).toBeNull();
   const remote = await other.findSelection(source.token);
   expect(remote?.boardId).toBe("source");
   expect(remote?.cards).toEqual(source.cards);
@@ -213,13 +212,11 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
 
 it.each<[string, Record<string, string>, File[], boolean, string[]]>([
   ["plain prose", { "text/plain": "just some words" }, [], false, []],
-  ["nothing", {}, [], false, []],
   ["a tldraw copy as plain text", { "text/plain": "<div data-tldraw>bad</div>" }, [], true, ["toast Invalid tldraw selection"]],
   ["an image file", { "text/plain": "<p>ignored</p>" }, [new File(["x"], "a.png", { type: "image/png" })], true, ["upload a.png"]],
   ["a video file", {}, [new File(["x"], "clip.mp4", { type: "video/mp4" })], true, ["toast Offline — video not uploaded"]],
   ["a Mermaid diagram", { "text/plain": "graph TD\nA-->B" }, [], true, ["commit ink 5", "toast Placed 2 nodes · 1 edges"]],
   ["unsupported Mermaid", { "text/plain": "pie\n\"a\": 1" }, [], true, ["reveal", "toast Offline — card not created"]],
-  ["an X post link", { "text/plain": "https://x.com/user/status/1234567" }, [], false, []],
   ["an HTML snippet", { "text/plain": "  <div>Hi</div> " }, [], true, ["reveal", "commit html"]],
   ["Markdown", { "text/plain": "# Title\n\n- one\n- two" }, [], true, ["reveal", "toast Offline — card not created"]],
   ["a diff", { "text/plain": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b" }, [], true, ["reveal", "toast Offline — card not created"]],

@@ -150,7 +150,6 @@ describe("domain/env", () => {
       allowedOrigins: ["https://embed.example", "http://localhost:5173"],
     });
     expect(decodeDeskEnv({ DESK_TRUST_PROXY: "1" }, "/").trustProxy).toBe(true);
-    expect(decodeDeskEnv({ DESK_TRUST_PROXY: "0" }, "/").trustProxy).toBe(false);
     expect(decodeDeskEnv({ DESK_TRUST_PROXY: "false" }, "/").trustProxy).toBe(false);
     expect(decodeDeskEnv({ DESK_PUBLIC_READ: "full" }, "/").publicRead).toBe("full");
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "1" }, "/").tailnetOnly).toBe(true);

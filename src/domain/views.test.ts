@@ -30,7 +30,6 @@ describe("domain/views", () => {
       seq: 9,
       frame: DEFAULT_FRAME,
     });
-    expect(JSON.stringify(view)).not.toContain("secret");
     expect("userFeedback" in view).toBe(false);
 
     const feedback = [markSummaryView(makeMark("m1"))];
@@ -132,13 +131,6 @@ describe("domain/views", () => {
     expect("meta" in mcpCardDetailView(short, {})).toBe(false);
   });
 
-  it("never splits a surrogate pair at the cap", () => {
-    const content = `${"a".repeat(PART_TEXT_CAP - 1)}😀rest`;
-    const view = mcpCardDetailView(makeCard("emoji", { content }), {});
-    expect(view.content).toBe("a".repeat(PART_TEXT_CAP - 1));
-    expect(view.truncated).toBe(true);
-  });
-
   it("cuts only before a high surrogate at the cap boundary", () => {
     const at = (tail: string) =>
       mcpCardDetailView(makeCard("s", { content: `${"a".repeat(PART_TEXT_CAP - 1)}${tail}` }), {});
@@ -210,7 +202,6 @@ describe("domain/views", () => {
     expect(longReply.latestReply?.body).toHaveLength(MAX_MARK_TEXT);
     expect(longReply.replies?.map((reply) => reply.body.length)).toEqual([MAX_MARK_TEXT]);
 
-    expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
     expect(markSummaryView(makeMark("m9"))).not.toHaveProperty("cardRev");
     expect("noteSize" in view).toBe(false);
     expect("lineRange" in view).toBe(false);

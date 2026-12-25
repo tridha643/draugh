@@ -507,7 +507,6 @@ it("lets a constrained auto card grow when the card below moves away and restore
   window.dispatchEvent(new Event("pagehide"));
   await now().client.cardWritesSettled();
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
-  await now().client.cardWritesSettled();
 });
 
 it("sends a move that waits for an earlier one when the page closes", async () => {

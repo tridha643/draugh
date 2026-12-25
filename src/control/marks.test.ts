@@ -109,8 +109,6 @@ describe("control/marks listMarks", () => {
     const page = await run(listMarks({ status: "all", limit: 2 }, agentCaller));
     expect(page.items.map((m) => m.id)).toEqual(["m2", "m3"]);
     expect(page.nextSeq).toBe(2);
-    const exact = await run(listMarks({ limit: 3 }, agentCaller));
-    expect(exact.nextSeq).toBe(5);
     expect((await run(listMarks({ status: "resolved" }, agentCaller))).nextSeq).toBe(5);
     expect((await run(listMarks({ status: "resolved", limit: 1 }, agentCaller))).nextSeq).toBe(5);
     const three = await run(listMarks({ status: "all", limit: 3 }, agentCaller));

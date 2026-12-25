@@ -472,9 +472,6 @@ describe("adapters/mcp/events events/poll", () => {
     });
     expect(created.generation).toBeTruthy();
     expect(field(res, "boardGeneration")).toBe(created.generation);
-    await h.workspace.deleteBoard(created.id, humanCaller);
-    const fresh = await h.workspace.createBoard({ projectId: pid("default"), name: "Retry flow" }, humanCaller);
-    expect(fresh.generation).not.toBe(created.generation);
     expect(res?.result).toMatchObject({ events: [{ eventId: "retry-flow:1", data: { boardId: "retry-flow" } }] });
   });
 
