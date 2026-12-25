@@ -11,8 +11,8 @@ function estimateMs(mutant, testFileCount) {
 /** Run time of each mutant beyond its recorded test time, mostly loading its test files. */
 const OVERHEAD_MS = 800;
 
-/** GitHub runs at most 20 jobs at once on a Free account. More shards would only wait for a runner. */
-const MAX_SHARDS = 20;
+/** GitHub runs at most 20 jobs at once on a Free account. Half of them stay free for other pull requests. */
+const MAX_SHARDS = 10;
 
 /** Mutant time per shard, which four workers share. Setup takes about 25 seconds, so smaller shards gain little. */
 const TARGET_MS = 30_000;
