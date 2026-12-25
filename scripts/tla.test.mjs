@@ -114,3 +114,25 @@ describe("scripts/tla", () => {
     expect(lockedPackages(lockEntries(lock), ["tla", "missing"])).toEqual([tlaImport, dep, real, tla, tlaLinks]);
   });
 });
+
+it("names the failing TLA-ts batch and prints its counterexample", async () => {
+  const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+  const model = join(root, "broken.tla.ts");
+  writeFileSync(model, "let n = 0;\nexport const step = () => { n = 1; };\nexport const staysZero = () => n === 0;\n");
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const summary = vi.spyOn(console, "error").mockReturnValue();
+  vi.spyOn(process, "argv", "get").mockReturnValue(["node", "scripts/tla.mjs", model]);
+  vi.stubEnv("TLA_CACHE", "");
+  vi.spyOn(process, "exit").mockImplementation((code) => {
+    throw Error(`exit ${code}`);
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+  await expect(import("./tla.mjs")).rejects.toThrow("exit 1");
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`--- TLA-ts failed (${model}) ---`));
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("staysZero"));
+  expect(summary).toHaveBeenCalledWith(expect.stringContaining("TLA-ts failed in 1 batch(es) (0/1 models passed"));
+}, 30_000);

@@ -32,7 +32,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: node scripts/model-drift.mjs
+      - name: Check model and implementation drift
+        run: node scripts/model-drift.mjs
       - run: node models/react/check.mjs
       - name: Typecheck, lint, format, fallow, FTA, and whitespace
         shell: bash
@@ -85,6 +86,9 @@ jobs:
           lake-package-directory: scripts/fixtures/lean-demo
           build-args: Eviction Trust
           use-github-cache: false
+      - uses: ./.github/actions/setup
+      - name: Compare TypeScript asset eviction with the Lean specification
+        run: pnpm lean:check
       - name: Check extracted declarations and kernel results
         working-directory: scripts/fixtures/lean-demo
         shell: bash

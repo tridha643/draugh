@@ -1,543 +1,359 @@
 {
   "schema_version": "1",
+  "id_epoch": 2,
   "verdicts": [
     {
-      "review_key": "2379dcdcf9db6295",
+      "review_key": "340068971bb75ba7",
       "verdict": "equivalent",
       "note": "Schema.brand(\"ProjectId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
     },
     {
-      "review_key": "174b5a7a7d5ae72d",
+      "review_key": "060af38c733dd3c1",
       "verdict": "equivalent",
       "note": "Schema.brand(\"BoardId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
     },
     {
-      "review_key": "971915eb7c4a7d8b",
-      "verdict": "equivalent",
-      "note": "String.prototype.split always returns at least one element, so frames.pop() is never undefined and the fallback string is unreachable."
-    },
-    {
-      "review_key": "50b310f270267eed",
-      "verdict": "equivalent",
-      "note": "Performance guard: starting listMarks from an earlier seq only returns extra marks, and the result is looked up by mark id, so the poll output is unchanged."
-    },
-    {
-      "review_key": "3b0d737dd17ec66c",
-      "verdict": "equivalent",
-      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
-    },
-    {
-      "review_key": "1047f7cf4add5289",
-      "verdict": "equivalent",
-      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
-    },
-    {
-      "review_key": "117a4d5b7d5ed08d",
-      "verdict": "equivalent",
-      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
-    },
-    {
-      "review_key": "b1aed13a0c26813f",
+      "review_key": "5d3461c1bbe5fb9a",
       "verdict": "equivalent",
       "note": "rejectSocket: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
     },
     {
-      "review_key": "92be003748152352",
+      "review_key": "b1fe7035ebeed926",
       "verdict": "equivalent",
       "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
     {
-      "review_key": "88bb933ac9f39e1c",
+      "review_key": "fccdfcb6ac10a6d9",
       "verdict": "equivalent",
       "note": "trackLiveSockets: removing the close listener only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
     {
-      "review_key": "3600bba97c27e2bb",
-      "verdict": "equivalent",
-      "note": "mermaidDiagnostics renders the whole markdown once; @pierre/words' incomplete flag only affects streaming tails, so every closed mermaid fence reaches the collecting plugin either way."
-    },
-    {
-      "review_key": "e40b8a6e25c6bc37",
-      "verdict": "equivalent",
-      "note": "noteTarget's result is only spread into the create_note request; spreading {} and spreading undefined add the same (no) keys."
-    },
-    {
-      "review_key": "f08c223f8e6dfbb9",
-      "verdict": "equivalent",
-      "note": "create_note passes tone to createMark, which stores it only when req.tone !== undefined, so an explicit undefined tone and a missing tone store the same note."
-    },
-    {
-      "review_key": "18f718acda000983",
-      "verdict": "equivalent",
-      "note": "create_note passes anchor to createMark, which reads it only through req.anchor === undefined checks, so an explicit undefined anchor and a missing anchor place the note the same way."
-    },
-    {
-      "review_key": "4d05a09bf9de4ef3",
-      "verdict": "equivalent",
-      "note": "The ink count is a sum of two array lengths, so it is never negative and > 0 and != 0 agree for every input."
-    },
-    {
-      "review_key": "287dd40bc47b81c9",
-      "verdict": "equivalent",
-      "note": "requireLoneSection runs only after targets[0] is a section, so targets.length is at least 1 and > 1 and != 1 agree."
-    },
-    {
-      "review_key": "c91ec90b715a37d4",
+      "review_key": "0acf734a8cb69dac",
       "verdict": "equivalent",
       "note": "writeAtomicFile: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
     },
     {
-      "review_key": "cfdba0d9ac7ab87c",
-      "verdict": "equivalent",
-      "note": "auth/store persist: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
-    },
-    {
-      "review_key": "e7a8e318a00a6921",
-      "verdict": "equivalent",
-      "note": "parseBatchBlob: nl < offset vs nl <= offset only differs when nl === offset (an empty header line ''), which splits into [''] and is still rejected as null by parts.length !== 3."
-    },
-    {
-      "review_key": "091fa09b83a1e0b2",
-      "verdict": "equivalent",
-      "note": "parseCatFileBatch: parseBatchBlob enforces end + 1 <= raw.length and returns nextOffset = end + 1, so offset never exceeds raw.length and offset < raw.length agrees with offset != raw.length for every input."
-    },
-    {
-      "review_key": "901bcd9352816fc1",
-      "verdict": "equivalent",
-      "note": "With || a placement is also computed when the writer passes a frame or the card exists, but the store prefers frame, then the current frame, over placement, so the committed card is identical."
-    },
-    {
-      "review_key": "b817045e616c9d7d",
-      "verdict": "equivalent",
-      "note": "hit is an array, so its length is never negative and > 0 and != 0 agree."
-    },
-    {
-      "review_key": "cd9173653d2a56f6",
-      "verdict": "equivalent",
-      "note": "The start vertex of each closed polygon edge is the end of the previous edge. Excluding t = 0 gives the same reach for all 18 outlines and all eight port directions."
-    },
-    {
-      "review_key": "3cf0bed79c4e67a5",
-      "verdict": "equivalent",
-      "note": "The end vertex of each closed polygon edge is the start of the next edge. Excluding t = 1 gives the same reach for all 18 outlines and all eight port directions."
-    },
-    {
-      "review_key": "cc728c01325cfe06",
-      "verdict": "equivalent",
-      "note": "All 18 outlines strictly enclose their center. None of the eight port rays intersects an edge there, so the distance cannot equal zero."
-    },
-    {
-      "review_key": "3b4982e3d3b31a32",
-      "verdict": "equivalent",
-      "note": "Without a remote URL the guarded prefix becomes \"undefined/\", which no request URL starts with, so every request still passes through unchanged."
-    },
-    {
-      "review_key": "e95244b7558ceeb5",
+      "review_key": "db1be05703652587",
       "verdict": "equivalent",
       "note": "Performance fast-path in preferredEncoding: skipping the exact 'gzip' check falls through to the general Accept-Encoding parser, which returns 'gzip' identically."
     },
     {
-      "review_key": "f8fd51fb937ba882",
+      "review_key": "51740d836ab3ce82",
       "verdict": "equivalent",
       "note": "Performance fast-path in preferredEncoding: changing 'gzip' to '' only affects empty header (already returned null on line 91) and falls through to the general parser for 'gzip'."
     },
     {
-      "review_key": "80a5e04731936622",
+      "review_key": "2d1051e02d052c8f",
       "verdict": "equivalent",
       "note": "Performance fast-path in preferredEncoding: skipping the exact 'br' check falls through to the general Accept-Encoding parser, which returns 'br' identically."
     },
     {
-      "review_key": "983649a721d58f70",
+      "review_key": "b9d5df91915d1d12",
       "verdict": "equivalent",
       "note": "Performance fast-path in preferredEncoding: changing 'br' to '' only affects empty header (already returned null on line 91) and falls through to the general parser for 'br'."
     },
     {
-      "review_key": "636f57a447a50217",
+      "review_key": "5add11b52c30169a",
       "verdict": "equivalent",
       "note": "Performance cache in kyber/workspace keyOf: boardKey(dirOf(id)) is a pure deterministic SHA-256, so omitting boardKeys.set recomputes the exact same key."
     },
     {
-      "review_key": "8e934bcf10b89aca",
+      "review_key": "e1582388e8012997",
       "verdict": "equivalent",
       "note": "Performance cache in kyber/workspace dropBoard: boardKey(dirOf(id)) is a pure deterministic function of id, so retaining the entry in boardKeys produces the same key on recreate (memory only)."
     },
     {
-      "review_key": "970de016c90c3a97",
+      "review_key": "4c445d6285da2586",
       "verdict": "equivalent",
       "note": "Performance fast-path in kyber/workspace boardVersions: skipping the empty-array guard executes WHERE board = ANY('{}'::text[]), which returns 0 rows and the same empty Map."
     },
     {
-      "review_key": "98c84a41fcc66e02",
-      "verdict": "equivalent",
-      "note": "Performance cache bound in sandbox BODY_CACHE_LIMITS: shrinking maxBytes disables body caching and falls back to rendering the identical cardBody HTML."
-    },
-    {
-      "review_key": "bf86a7be553eb544",
-      "verdict": "equivalent",
-      "note": "Performance cache bound in sandbox BODY_CACHE_LIMITS: shrinking maxBytes disables body caching and falls back to rendering the identical cardBody HTML."
-    },
-    {
-      "review_key": "75060009c167a333",
-      "verdict": "equivalent",
-      "note": "Performance cache in sandbox cachedCardBody: omitting bodies.set recomputes cardBody(card, assetOrigin) on document cache misses and returns the exact same HTML."
-    },
-    {
-      "review_key": "8f0e13ba99138fe4",
+      "review_key": "d670e5afaca4db2a",
       "verdict": "equivalent",
       "note": "Performance cache bound in server CARD_HISTORY_CACHE_LIMITS: shrinking maxBytes skips caching and falls through to handlers.cardHistory, returning identical JSON."
     },
     {
-      "review_key": "c7c93d4da45cb13d",
+      "review_key": "6791d8892c5c2caf",
       "verdict": "equivalent",
       "note": "Performance cache bound in server CARD_HISTORY_CACHE_LIMITS: shrinking maxBytes skips caching and falls through to handlers.cardHistory, returning identical JSON."
     },
     {
-      "review_key": "dac0381d13292699",
+      "review_key": "3ed678cbba42f3d8",
       "verdict": "equivalent",
       "note": "Performance cache in server cardHistory: omitting caches.cardHistory.set falls through to handlers.cardHistory and returns the exact same JSON body and headers."
     },
     {
-      "review_key": "474da168bf2dc007",
+      "review_key": "c53ad4e0c61a2fd5",
       "verdict": "equivalent",
       "note": "Performance cache in server memoJsonBuf: omitting cache.set re-serializes Buffer.from(JSON.stringify(value), 'utf8') with identical bytes."
     },
     {
-      "review_key": "832b2abd651fa797",
+      "review_key": "99bdd417f1d96c8c",
       "verdict": "equivalent",
       "note": "Performance cache in server cardMarkdownBuf: omitting cardMarkdownCache.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
     },
     {
-      "review_key": "5986985364809a0e",
+      "review_key": "21aafb68f8ee4b92",
       "verdict": "equivalent",
       "note": "Performance cache bound in server cardMarkdownBuf: byUrl.size starts at 0 and increments by 1 up to MAX_MARKDOWN_URLS, so < and != are equivalent (and caching does not alter HTTP output)."
     },
     {
-      "review_key": "9b306890fe4a684a",
+      "review_key": "672d015435585f64",
       "verdict": "equivalent",
       "note": "Performance cache bound in server cardMarkdownBuf: allowing 9 vs 8 cached URLs per CardDetailView changes only cache capacity, never HTTP response bytes."
     },
     {
-      "review_key": "9861c9bbbc397e86",
+      "review_key": "6771412af42c81c1",
       "verdict": "equivalent",
       "note": "Performance cache in server cardMarkdownBuf: omitting byUrl.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
     },
     {
-      "review_key": "8b39c9c43fe280c2",
+      "review_key": "65c0e3e312cb51b9",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server readTrace: when fields is null, projectList(view.steps, null) returns view.steps unchanged, so sendJson serializes the exact same JSON as traceBuf(view)."
     },
     {
-      "review_key": "ae445450173f7828",
+      "review_key": "5caaf50344f637a8",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server listMarks: when fields is null, projectList(page.items, null) returns page.items unchanged, so sendJson serializes the exact same JSON as marksBuf(page)."
     },
     {
-      "review_key": "56fd2c825c6e5253",
+      "review_key": "639ffb9d47cd3cf5",
       "verdict": "equivalent",
       "note": "Performance cache bypass in server feed: when fields is null, projectList(view.items, null) returns view.items unchanged, so sendJson serializes the exact same JSON as feedBuf(view)."
     },
     {
-      "review_key": "f8ab4ce37f42672f",
-      "verdict": "equivalent",
-      "note": "In annotationsView, openAnnotationsCache and resolvedAnnotationsCache are symmetric private WeakMaps; swapping which WeakMap holds includeResolved === true vs !== true keeps both partitions disjoint with identical behavior."
-    },
-    {
-      "review_key": "04d08f0cdddf8367",
-      "verdict": "equivalent",
-      "note": "Performance cache bound in sandbox cachedCsp: removing the MAX_CSP_CACHE_ENTRIES cap only changes memory retention, never the pure deterministic CSP header string."
-    },
-    {
-      "review_key": "cb407f7a09b3394f",
-      "verdict": "equivalent",
-      "note": "Performance cache bound in sandbox cachedCsp: inverting !== to === disables caching on cold cache and recomputes the identical deterministic sandboxCsp(...) header string."
-    },
-    {
-      "review_key": "7d93f5d74265859e",
-      "verdict": "equivalent",
-      "note": "Performance cache in sandbox cachedCsp: omitting cache.set recomputes the identical deterministic sandboxCsp(...) header string."
-    },
-    {
-      "review_key": "1d626772bd7cb603",
+      "review_key": "bc444dbd4d120adb",
       "verdict": "equivalent",
       "note": "A subscriber starts at zero and only receives versions from its own session. The version only increases, so seen can never exceed version and both comparisons detect the same changes."
     },
     {
-      "review_key": "0da62f738b7c3813",
-      "verdict": "equivalent",
-      "note": "open in oauth.ts is module-private and only passed into Schema.fromJsonString decoders, which return None identically for null and undefined."
-    },
-    {
-      "review_key": "4f2eeb43474fb0f8",
-      "verdict": "equivalent",
-      "note": "open in oauth.ts is module-private and only passed into Schema.fromJsonString decoders, which return None identically for null and undefined."
-    },
-    {
-      "review_key": "c9f40e341090f1fa",
+      "review_key": "14b38827330d27c8",
       "verdict": "equivalent",
       "note": "exchange in oauth.ts immediately checks grant?.status !== 'approved', so catching pollEnrollment rejections to undefined or null returns the same invalid_grant error."
     },
     {
-      "review_key": "ce1993eb520b594d",
+      "review_key": "a4672b09c84eb785",
       "verdict": "equivalent",
       "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
     },
     {
-      "review_key": "240e78606c2f4c8d",
+      "review_key": "04520eafdf587c11",
       "verdict": "equivalent",
       "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
     },
     {
-      "review_key": "14acb9188b2285f8",
+      "review_key": "eba57fa8f0f12d2a",
       "verdict": "equivalent",
       "note": "requestAccess in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
     },
     {
-      "review_key": "2daa32932518491b",
+      "review_key": "528940bce4b4ddee",
       "verdict": "equivalent",
       "note": "requestAccess in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
     },
     {
-      "review_key": "c6411172135fb02a",
+      "review_key": "b58419dcae6abd22",
       "verdict": "equivalent",
       "note": "call in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
     },
     {
-      "review_key": "0fe3c6598a68d151",
+      "review_key": "873a5f5ddcedc401",
       "verdict": "equivalent",
       "note": "agentToken only checks isOAuthDelivery(enrollmentId) (startsWith('oauth:')); both '' and 'fallow' return false and mint the same drg_ token."
     },
     {
-      "review_key": "d216178d0e7a0299",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in auth/store verifyBearer: skipping token === '' hashes '' and misses bearerIndex (every stored grant hashes a non-empty token), still returning null."
-    },
-    {
-      "review_key": "e5bcfa18f02a0fe0",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in auth/store verifyBearer: replacing || with && falls through to bearerIndex.get, which returns undefined and null identically for empty tokens or an empty map."
-    },
-    {
-      "review_key": "d899bb20d9d037a0",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in auth/store verifyBearer: skipping bearerIndex.size === 0 still misses the empty Map and returns null."
-    },
-    {
-      "review_key": "66b59097bea1785b",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in auth/store verifyBearer: comparing token === 'fallow' skips the fast-path for '' (which still misses bearerIndex) and no minted Draugh token equals 'fallow'."
-    },
-    {
-      "review_key": "0400d853208d06d8",
+      "review_key": "53273e0a8460af59",
       "verdict": "equivalent",
       "note": "Set.prototype.size is always a non-negative integer, so exeDevEmails.size > 0 and exeDevEmails.size != 0 agree for every input."
     },
     {
-      "review_key": "fbdcea3eb12b4be1",
-      "verdict": "equivalent",
-      "note": "Set.prototype.size is always a non-negative integer, so env.exeDevEmails.size > 0 and != 0 agree for every input."
-    },
-    {
-      "review_key": "b289b35b08a6492b",
-      "verdict": "equivalent",
-      "note": "Set.prototype.size is always a non-negative integer, so env.tailscaleLogins.size > 0 and != 0 agree for every input."
-    },
-    {
-      "review_key": "85a16dd5f7a6ae44",
+      "review_key": "4e4c514646f784c0",
       "verdict": "equivalent",
       "note": "handleSessionPost in worker-core.mjs is module-private and its only caller checks if (response), where null and undefined behave identically."
     },
     {
-      "review_key": "fe25b744798ea5ed",
+      "review_key": "1f19626358a173d5",
       "verdict": "equivalent",
       "note": "requireScope in cloudflare/mcp.mjs is only called inside callTool's try/catch, which converts any thrown Error using error.message alone and never reads error.code."
     },
     {
-      "review_key": "07ddc6b6a0905301",
+      "review_key": "fe9a2585031e441d",
       "verdict": "equivalent",
       "note": "Performance fast-path in board-storage verifyGrantToken: skipping !token hashes '' and finds no matching row in auth_grants, still returning null."
     },
     {
-      "review_key": "b9c3cdc096eac696",
+      "review_key": "7568a5220a784da5",
       "verdict": "equivalent",
       "note": "Performance fast-path in board-storage pollEnrollment: skipping the pre-hash status !== 'approved' check repeats the exact same guard inside storage.transactionSync before any DB write."
     },
     {
-      "review_key": "20e39f430248c994",
+      "review_key": "dfc83ee0d01fc445",
       "verdict": "equivalent",
       "note": "approveOAuth only destructures { userCode, expiresAt } from createTicket and discards approveUrl, which is the only field that uses the base argument."
     },
     {
-      "review_key": "ae5603e2ec20d7a2",
+      "review_key": "c13d61bf458d6222",
       "verdict": "equivalent",
       "note": "approveOAuth inserts status = 'approved'; the host column is only ever queried by pending() where status = 'pending'."
     },
     {
-      "review_key": "cdf82701c1e899ed",
+      "review_key": "3e6c93c3ebea362c",
       "verdict": "equivalent",
       "note": "publicOAuth only matches contentType against 'application/json' and 'application/x-www-form-urlencoded', so missing Content-Type defaulting to '' or 'fallow' behaves identically."
     },
     {
-      "review_key": "9676812d78d995fa",
+      "review_key": "c631372b247a0f94",
       "verdict": "equivalent",
       "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests behaves identically."
     },
     {
-      "review_key": "462c100d216a7c4f",
-      "verdict": "equivalent",
-      "note": "Claim schema restricts waitSeconds to integers in [0, 60] with default 0, so wait is always non-negative and wait > 0 agrees with wait != 0."
-    },
-    {
-      "review_key": "540a71a2725e1e4a",
+      "review_key": "df499f9f9e283ddc",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "0873530b99ac6dd4",
+      "review_key": "c89c69446809569d",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.url as a string; the ?? '/' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "faade722ee9a2723",
+      "review_key": "957b6595eb7381f6",
       "verdict": "equivalent",
       "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests in oauthEndpoint behaves identically."
     },
     {
-      "review_key": "857c262dfbb5b09e",
+      "review_key": "10f950283712ed32",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in oauthEndpoint is unreachable on HTTP requests."
     },
     {
-      "review_key": "2243c5c767e42734",
+      "review_key": "1d2344dcb14bdc69",
       "verdict": "equivalent",
       "note": "publicOAuth only matches contentType against 'application/json' and 'application/x-www-form-urlencoded', so mimeEssence('') and mimeEssence('fallow') behave identically."
     },
     {
-      "review_key": "699e77baf430d0f3",
+      "review_key": "4199eab23f51f684",
       "verdict": "equivalent",
       "note": "Neither '' nor 'fallow' is a valid minted bearer token, so bearerToken(req) ?? '' and ?? 'fallow' both fail verifyBearer and return 401."
     },
     {
-      "review_key": "d6d81c1c0d988ec9",
+      "review_key": "afef79ab3d1ce72e",
       "verdict": "equivalent",
       "note": "POST /auth/oauth checks mimeEssence(...) !== 'application/json', so defaulting a missing Content-Type to '' or 'fallow' both throw the same 403 ForbiddenError."
     },
     {
-      "review_key": "9817508b8c9e47da",
+      "review_key": "c509a91736467022",
       "verdict": "equivalent",
       "note": "Both isTailnetOrLoopbackIp('') and isTailnetOrLoopbackIp('fallow') return false when socket.remoteAddress is undefined."
     },
     {
-      "review_key": "924b1fc5e1914d59",
+      "review_key": "9001b50429c6685e",
       "verdict": "equivalent",
       "note": "The remoteMcp server already calls res.setHeader('Cache-Control', 'no-store') before dispatching, and sendJson preserves it via writeHead merge regardless of sendFailure's noStore flag."
     },
     {
-      "review_key": "8b1a6e6c516aac46",
+      "review_key": "b553b680ef452bee",
       "verdict": "equivalent",
       "note": "createHoldGate: held starts at 0 and grows by one only after this check, so it never passes max and >= agrees with ==."
     },
     {
-      "review_key": "ed02ac3782995170",
+      "review_key": "c1aa3596fa362ad4",
       "verdict": "equivalent",
       "note": "putStaticCache: each insert grows the map by at most one and evicts first at the limit, so its size never passes MAX_STATIC_CACHE_ENTRIES and >= agrees with ==."
     },
     {
-      "review_key": "1e093aada41ffb78",
+      "review_key": "b7b17c98f8654e3e",
       "verdict": "equivalent",
       "note": "trimTrailingSlashes: a pathname always starts with '/', so end starts at 1 or more and drops by one; > 1 agrees with != 1."
     },
     {
-      "review_key": "3c447dab5065a38f",
+      "review_key": "91ced1a7dcc2f88c",
       "verdict": "equivalent",
       "note": "readBodyBytes: without req.off, later chunks of an oversized body only repeat req.resume() and a reject on a promise that is already settled; nothing is buffered either way."
     },
     {
-      "review_key": "6585fe9eb4b194dc",
+      "review_key": "5c6691ec4624a37d",
       "verdict": "equivalent",
       "note": "Performance cache in cardMarkdownBuf: always starting a new per-card map only forgets earlier URLs, which are rendered again with identical bytes."
     },
     {
-      "review_key": "e672ad352b0d4ba7",
+      "review_key": "06f108ac24283a03",
       "verdict": "equivalent",
       "note": "Performance cache bound in cardMarkdownBuf: ignoring MAX_MARKDOWN_URLS changes only how many rendered copies are kept, never the response bytes."
     },
     {
-      "review_key": "42ce9d93cc3b44cf",
+      "review_key": "2da297932462cba3",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in dispatch is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "c1dbf17329c89d26",
+      "review_key": "3f167753df648668",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in rejectCrossSite is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "dd693e2f76ee5d01",
+      "review_key": "716ac4eb3cdb7f2b",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in readJsonBody is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "f41c2f7aa8b6b4de",
+      "review_key": "41454bf35842a564",
       "verdict": "equivalent",
       "note": "Node http.Server always populates IncomingMessage.url as a string; the ?? '/' fallback in requestUrl is only for TypeScript narrowing and is unreachable on HTTP requests."
     },
     {
-      "review_key": "477470be0c07f9ed",
+      "review_key": "6eb1c9f8996abc98",
       "verdict": "equivalent",
       "note": "requestUrl: a bare 'fallow' query adds only a parameter no route reads, so it behaves like an empty query."
     },
     {
-      "review_key": "8d713064c294ed67",
+      "review_key": "11c2a04198b64511",
       "verdict": "equivalent",
       "note": "readBodyBytes: req.off('') leaves the data listener in place, which is the same as removing the req.off call: later chunks only repeat req.resume() and a reject on a settled promise."
     },
     {
-      "review_key": "99baf788da5c2876",
+      "review_key": "4b6af1acafaa9142",
       "verdict": "equivalent",
       "note": "With includes('') every route goes through the ordered pattern scan instead of the exact-path map. No :id pattern in API_ROUTES matches a fixed path of the same method, so the scan finds the same route with the same empty params."
     },
     {
-      "review_key": "261a8bf58997024d",
+      "review_key": "e414ac08c72c67e7",
       "verdict": "equivalent",
       "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
     },
     {
-      "review_key": "57811528133763b0",
-      "verdict": "equivalent",
-      "note": "sendErrorResponse: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
-    },
-    {
-      "review_key": "4da2b7bd2e29b369",
+      "review_key": "5cf83abbd20efec9",
       "verdict": "equivalent",
       "note": "tooLarge: Node drains the rest of a rejected body without req.resume(). A stream that was already being read keeps flowing after its data listener is removed, and an unread one is dumped when the 413 response finishes. Tests check that the next request on the connection still works."
     },
     {
-      "review_key": "b31619087cb93959",
+      "review_key": "a9d86b0cf352bb96",
       "verdict": "equivalent",
       "note": "readBodyBytes: an oversized body has already rejected the promise, so resolving it at 'end' does nothing. The check only saves joining up to 16 MiB that nobody reads."
     },
     {
-      "review_key": "6cc0605b61c44aaf",
+      "review_key": "ef6b1089bf05fe13",
       "verdict": "equivalent",
       "note": "decodePathParam: every caller runs on a route whose pattern has a named :id group that matches one or more characters, so the default is only for TypeScript narrowing."
     },
     {
-      "review_key": "f5681d2f5f111f86",
+      "review_key": "d768a1c8569b4255",
       "verdict": "equivalent",
       "note": "oauthEndpoint: returning false after the OAuth reply was sent falls through to a 'route not found' error, which sendErrorResponse drops because the headers are already sent. An OAuth path never reaches the /mcp branch."
     },
     {
-      "review_key": "ebe30d774d9a1ece",
+      "review_key": "7759af626b52f3f7",
       "verdict": "equivalent",
       "note": "isSpan: a zero step divides by zero in fitsRange, so the tick distance is NaN and no default fits. isControls rejects the control either way."
     },
     {
-      "review_key": "87e45bbbc63ee523",
+      "review_key": "a488eb13144d987c",
       "verdict": "equivalent",
       "note": "requireLoneSection runs only when planHighlight has found a section at targets[0]. The array length is therefore at least one, so > 1 and != 1 reject exactly the same lengths. HighlightFields also rejects empty targets."
     },
     {
-      "review_key": "0855c77d15e7f401",
+      "review_key": "500b1ce44d2d0564",
       "verdict": "equivalent",
       "note": "breaksOf parses text that has no file. ScriptKind.TS sets how it is parsed, and nothing reads the file name."
     }
