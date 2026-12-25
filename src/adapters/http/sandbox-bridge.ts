@@ -321,7 +321,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     const mod = event.metaKey || event.ctrlKey;
     if (mod) return !event.altKey && (ZOOM_KEYS.has(event.key) || ZOOM_CODES.has(event.code) || String(event.key).toLowerCase() === "k");
     if (event.altKey || isEditable(event.target)) return false;
-    return event.code === "Space" || (event.shiftKey && event.code === "Digit1") || event.key === "?";
+    return event.code === "Space" || (event.shiftKey && (event.code === "Digit1" || event.code === "Digit2")) || event.key === "?";
   };
   const forwardKey = (event, phase) => post({
     type: "desk:key", phase, key: String(event.key), code: String(event.code),

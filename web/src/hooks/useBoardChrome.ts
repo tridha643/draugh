@@ -45,6 +45,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     camera,
     selection,
     insertions,
+    fitSelection,
     focusCard,
     focusFrame,
     showToast,
@@ -162,6 +163,9 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
         case "fit":
           camera.fit();
           return;
+        case "fit-selection":
+          fitSelection();
+          return;
         case "zoom-reset":
           camera.onZoomReset();
           return;
@@ -200,7 +204,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
         }
       }
     },
-    [camera, focusCard, focusFrame, nav, setDrawer, setOverlay, setPopover, state.choosePalette],
+    [camera, fitSelection, focusCard, focusFrame, nav, setDrawer, setOverlay, setPopover, state.choosePalette],
   );
 
   const commandContext = useCommandContext(options, overlay, runCommand);

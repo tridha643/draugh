@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
-import { primitiveFrames } from "./engine/agentCanvas";
-import { noteWritingCamera, phoneInsets, type Camera } from "./engine/camera";
+import { selectionBounds } from "./engine/inkShapeBounds";
+import { MAX_ZOOM, noteWritingCamera, phoneInsets, type Camera } from "./engine/camera";
 import { openNoteBoxes, type TargetLookup } from "./engine/noteTargetBounds";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
-import { GLIDE_OMEGA_AUTO } from "./engine/cameraMotion";
+import { GLIDE_OMEGA_AUTO, GLIDE_OMEGA_KEY } from "./engine/cameraMotion";
 import { FRAME_LABEL_H } from "./engine/canvasFrames";
-import { NO_PRIMITIVES } from "./hooks/emptyCollections";
+import { findBoardFrame, selectedBoardBounds } from "./hooks/boardBounds";
+import type { Card, InkShape } from "./types";
 import type { TextDraft } from "./hooks/textDraft";
 import type { Gesture } from "./hooks/gestureTypes";
 import type { CameraController } from "./hooks/useCameraController";
@@ -24,6 +25,8 @@ export function useBoardFocus({
   textDraft,
   state,
   targets,
+  selectedCards,
+  selectedShapes,
   revealCardId,
   onCardRevealed,
 }: {
@@ -36,6 +39,8 @@ export function useBoardFocus({
   readonly textDraft: TextDraft | null;
   readonly state: ReturnType<typeof useBoardState>;
   readonly targets: TargetLookup;
+  readonly selectedCards: readonly Card[];
+  readonly selectedShapes: readonly InkShape[];
   readonly revealCardId: string | null;
   readonly onCardRevealed: (() => void) | undefined;
 }) {
@@ -79,12 +84,7 @@ export function useBoardFocus({
 
   const focusFrame = useCallback(
     (frameId: string) => {
-      const present = stateRef.current.present();
-      const frame =
-        present.frames.find((candidate) => candidate.id === frameId) ??
-        primitiveFrames(present.primitives ?? NO_PRIMITIVES).find(
-          (candidate) => candidate.id === frameId,
-        );
+      const frame = findBoardFrame(stateRef.current.present(), frameId);
       if (!frame) return;
       selectionState.selectOnlyFrame(frameId);
       cameraController.glideToBounds(
@@ -110,5 +110,13 @@ export function useBoardFocus({
     if (bounds) cameraController.glideToBounds(bounds, undefined, GLIDE_OMEGA_AUTO);
   };
 
-  return { focusCard, focusCardRef, focusFrame, focusFrameRef };
+  const fitSelection = (): boolean => {
+    const cardsAndInk = selectionBounds(selectedCards, selectedShapes);
+    const bounds = selectedBoardBounds(state.board, selectionState, cardsAndInk, targets);
+    if (!bounds) return false;
+    cameraController.glideToBounds(bounds, 72, GLIDE_OMEGA_KEY, MAX_ZOOM);
+    return true;
+  };
+
+  return { fitSelection, focusCard, focusCardRef, focusFrame, focusFrameRef };
 }

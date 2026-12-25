@@ -67,7 +67,7 @@ export function stepIndex(index: number, step: number, count: number): number {
 }
 
 export type CommandAction =
-  | { readonly kind: "fit" | "zoom-reset" | "search" | "shortcuts" | "activity" | "timeline" | "tidy" | "feed" | "sidebar" }
+  | { readonly kind: "fit" | "fit-selection" | "zoom-reset" | "search" | "shortcuts" | "activity" | "timeline" | "tidy" | "feed" | "sidebar" }
   | { readonly kind: "card" | "frame" | "board" | "palette"; readonly id: string };
 
 export interface CommandContext {
@@ -115,6 +115,7 @@ export function boardCommands(ctx: CommandContext): Command[] {
   return [
     ...linked,
     action("fit", "fit", "Zoom to fit", "fit all overview", keyLabel("⇧1", apple)),
+    action("fit-selection", "fit", "Fit selection", "zoom to selected", keyLabel("⇧2", apple)),
     action("zoom-reset", "search", "Zoom to 100%", "reset actual size", keyLabel("⌘0", apple)),
     action("search", "inspect", "Find a card", "search filter", "/"),
     action("shortcuts", "ask", "Keyboard shortcuts", "help keys cheatsheet", "?"),

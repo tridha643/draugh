@@ -162,7 +162,7 @@ export function App({
   const openImagePicker = useCallback(() => imageInputRef.current?.click(), []);
   const preloadCommandPalette = useCallback(() => void loadCommandPalette(), []);
 
-  const { focusCard, focusCardRef, focusFrame, focusFrameRef } = useBoardFocus({
+  const { fitSelection, focusCard, focusCardRef, focusFrame, focusFrameRef } = useBoardFocus({
     stateRef,
     cameraController,
     selectionState,
@@ -172,6 +172,8 @@ export function App({
     textDraft,
     state,
     targets,
+    selectedCards,
+    selectedShapes,
     revealCardId,
     onCardRevealed,
   });
@@ -186,6 +188,7 @@ export function App({
     selection: selectionState,
     insertions: cardInsertions,
     orderedCards,
+    fitSelection,
     focusCard,
     focusFrame,
     toasts,
@@ -236,6 +239,7 @@ export function App({
     toolLockedRef,
     gestureRef,
     abortGestureRef: gestures.abortGestureRef,
+    fitSelection,
     focusCardRef,
     focusFrameRef,
     chrome,

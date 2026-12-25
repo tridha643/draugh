@@ -13,6 +13,7 @@ export interface UseKeyboardShortcutsOptions {
   readonly toolLockedRef: React.RefObject<boolean>;
   readonly gestureRef: React.RefObject<Gesture | null>;
   readonly abortGestureRef: React.RefObject<() => boolean>;
+  readonly fitSelection: () => boolean;
   readonly focusCardRef: React.RefObject<(cardId: string) => void>;
   readonly focusFrameRef: React.RefObject<(frameId: string) => void>;
   readonly chrome: BoardChromeController;
