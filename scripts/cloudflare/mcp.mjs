@@ -50,8 +50,8 @@ const TOOLS = [
   toolSpec("update_note", "Edit an existing sticky note.", { id: { type: "string" }, text: { type: "string" }, board: { type: "string" } }, ["id", "text"]),
   toolSpec("resolve_note", "Resolve a note/mark.", { id: { type: "string" }, board: { type: "string" } }, ["id"]),
   toolSpec("connect_cards", "Add or remove a lineage edge between two cards.", { from: { type: "string" }, to: { type: "string" }, disconnect: { type: "boolean" }, board: { type: "string" } }, ["from", "to"]),
-  toolSpec("canvas_draw", "Merge, replace, or clear cobalt agent canvas primitives.", { mode: { type: "string" }, primitives: { type: "array" }, ids: { type: "array" }, board: { type: "string" } }),
-  toolSpec("mutate_canvas", "Upsert or delete canvas shapes and frames.", { upsertShapes: { type: "array" }, deleteShapes: { type: "array" }, upsertFrames: { type: "array" }, deleteFrames: { type: "array" }, board: { type: "string" } }),
+  toolSpec("canvas_draw", "Add or clear cobalt agent canvas primitives. Clear removes the given ids, or everything without ids.", { action: { type: "string", enum: ["add", "clear"] }, primitives: { type: "array" }, ids: { type: "array" }, board: { type: "string" } }),
+  toolSpec("mutate_canvas", "Upsert, patch or delete canvas shapes and frames. In a patch, dx and dy move an item and null clears a field.", { upsertShapes: { type: "array" }, patchShapes: { type: "array" }, deleteShapeIds: { type: "array" }, upsertFrames: { type: "array" }, patchFrames: { type: "array" }, deleteFrameIds: { type: "array" }, board: { type: "string" } }),
   toolSpec("focus_viewport", "Smoothly glide connected browsers to a card or bounds.", { cardId: { type: "string" }, bounds: { type: "object" }, board: { type: "string" } }),
   {
     ...toolSpec("get_identity", "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting."),

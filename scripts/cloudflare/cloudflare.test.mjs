@@ -702,6 +702,143 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("patches and deletes canvas items by the names the main server uses", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    const box = { kind: "rect", x1: 0, y1: 0, x2: 10, y2: 10 };
+    const binding = { targetKind: "shape", targetId: "a", anchor: "n" };
+    const made = await patch({
+      upsertShapes: [
+        { ...box, id: "a", label: "old", richText: [] },
+        { ...box, id: "arrow", kind: "arrow", curve: { x: 5, y: 5 }, waypoints: [{ x: 1, y: 1 }], startBinding: binding, endBinding: binding },
+        { ...box, id: "in-frame", parentId: "inner" },
+        { ...box, id: "in-group", groupId: "g" },
+        { kind: "stroke", points: [[1, 2, 0.5]] },
+        null,
+      ],
+      upsertFrames: [
+        { id: "outer", name: "Outer", x: 0, y: 0, w: 50, h: 50, groupId: "g" },
+        { id: "inner", name: "Inner", x: 0, y: 0, w: 20, h: 20, parentId: "outer" },
+        { name: "No id", x: 0, y: 0, w: 5, h: 5 },
+      ],
+    });
+    const [stroke, spare] = [made.ink.at(-1).id, made.frames.at(-1).id];
+    assert.match(`${stroke} ${spare}`, /^sh-\d+ fr-\d+$/);
+
+    const { ink, frames } = await patch({
+      patchShapes: [{ id: "a", label: "new", x2: 30 }, { id: "arrow", x1: 3, curve: null }, { id: "arrow", dy: 2, endBinding: binding }, { id: stroke, dx: 1 }],
+      patchFrames: [{ id: "outer", dx: 100 }, { id: "outer", dx: 1, name: "Moved" }],
+      deleteFrameIds: [spare],
+    });
+    assert.deepEqual(ink, [
+      { ...box, id: "a", label: "new", x2: 30 },
+      { ...box, id: "arrow", kind: "arrow", x1: 3, y1: 2, y2: 12, waypoints: [{ x: 1, y: 3 }], endBinding: binding },
+      { ...box, id: "in-frame", parentId: "inner", x1: 101, x2: 111 },
+      { ...box, id: "in-group", groupId: "g", x1: 101, x2: 111 },
+      { id: stroke, kind: "stroke", points: [[2, 2, 0.5]] },
+    ]);
+    assert.deepEqual(frames.map(({ id, name, x }) => [id, name, x]), [["outer", "Moved", 101], ["inner", "Inner", 101]]);
+
+    const missing = await patch({ deleteShapeIds: ["a"], patchShapes: [{ id: "gone", dx: 1 }] });
+    assert.deepEqual(missing, { error: { code: "not_found", message: "shape gone not found" } });
+    const left = await patch({ deleteShapeIds: ["a", "arrow"], deleteFrameIds: ["inner"] });
+    assert.deepEqual([left.ink, left.frames].map((items) => items.map((item) => item.id)), [["in-frame", "in-group", stroke], ["outer"]]);
+    const old = await patch({ deleteShapes: ["in-frame"], deleteFrames: ["outer"] });
+    assert.deepEqual([old.ink.length, old.frames.length], [2, 0]);
+  });
+
+  it("moves every part of a canvas item and whatever belongs to it", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    const at = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const frame = (id, extra) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9, ...extra });
+    await patch({
+      upsertShapes: [
+        at("arrow", { curve: { x: 5, y: 5 }, waypoints: [{ x: 1, y: 1 }] }),
+        { id: "stroke", kind: "stroke", points: [[1, 2, 0.5]] },
+        at("held", { parentId: "moved" }), at("lead", { groupId: "pair" }), at("mate", { groupId: "pair" }),
+        at("looped", { parentId: "loop-a" }), at("still"), "junk",
+      ],
+      upsertFrames: [frame("moved"), frame("loop-a", { parentId: "loop-b" }), frame("loop-b", { parentId: "loop-a" })],
+    });
+    const { ink, frames } = await patch({
+      patchShapes: [{ id: "arrow", dx: 4, dy: 2 }, { id: "stroke", dx: 1, dy: 3 }, { id: "held", label: "Held" }, { id: "lead", dx: 7 }],
+      patchFrames: [{ id: "moved", dx: 100, dy: 10 }, { id: "moved", dx: 1, dy: 1 }, { id: "moved", dy: 5 }],
+    });
+    assert.deepEqual(ink, [
+      at("arrow", { x1: 4, y1: 2, x2: 13, y2: 11, curve: { x: 9, y: 7 }, waypoints: [{ x: 5, y: 3 }] }),
+      { id: "stroke", kind: "stroke", points: [[2, 5, 0.5]] },
+      at("held", { parentId: "moved", label: "Held", x1: 101, y1: 16, x2: 110, y2: 25 }),
+      at("lead", { groupId: "pair", x1: 7, x2: 16 }),
+      at("mate", { groupId: "pair", x1: 7, x2: 16 }),
+      at("looped", { parentId: "loop-a" }),
+      at("still"),
+    ]);
+    assert.deepEqual(frames.map(({ x, y }) => [x, y]), [[101, 16], [0, 0], [0, 0]]);
+
+    const later = await patch({ patchFrames: [{ id: "moved", dy: 1 }] });
+    assert.deepEqual([later.frames[0].y, later.ink[2].y1], [17, 17]);
+    const missing = await patch({ patchFrames: [{ id: "gone" }, { id: "lost" }] });
+    assert.deepEqual(missing, { error: { code: "not_found", message: "frame gone, lost not found" } });
+  });
+
+  it("detaches only the arrow end that a patch moves, and drops styling only with its text", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    const binding = { targetKind: "shape", targetId: "a", anchor: "n" };
+    const arrow = { id: "arrow", kind: "arrow", x1: 0, y1: 0, x2: 9, y2: 9, startBinding: binding, endBinding: binding, richText: [] };
+    const kept = {
+      color: ["startBinding", "endBinding", "richText"],
+      dx: ["richText"], dy: ["richText"],
+      x1: ["endBinding", "richText"], y1: ["endBinding", "richText"],
+      x2: ["startBinding", "richText"], y2: ["startBinding", "richText"],
+      text: ["startBinding", "endBinding"], label: ["startBinding", "endBinding"],
+    };
+    for (const [field, fields] of Object.entries(kept)) {
+      const { ink } = await patch({ upsertShapes: [arrow], patchShapes: [{ id: "arrow", [field]: 1 }] });
+      assert.deepEqual(["startBinding", "endBinding", "richText"].filter((key) => key in ink[0]), fields, field);
+    }
+  });
+
+  it("lists the canvas tools' arguments over MCP", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const list = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const { tools } = (await list.json()).result;
+    const argumentTypes = (name) => {
+      const { description, inputSchema } = tools.find((tool) => tool.name === name);
+      assert.match(description, /canvas/);
+      return Object.fromEntries(Object.entries(inputSchema.properties).map(([key, { type }]) => [key, type]));
+    };
+    assert.deepEqual(argumentTypes("canvas_draw"), { action: "string", primitives: "array", ids: "array", board: "string" });
+    assert.deepEqual(tools.find((tool) => tool.name === "canvas_draw").inputSchema.properties.action.enum, ["add", "clear"]);
+    assert.deepEqual(argumentTypes("mutate_canvas"), {
+      upsertShapes: "array", patchShapes: "array", deleteShapeIds: "array",
+      upsertFrames: "array", patchFrames: "array", deleteFrameIds: "array", board: "string",
+    });
+  });
+
+  it("adds agent drawings without ids and clears them by action", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const draw = async (body) => {
+      const reply = await h.req("/v1/canvas/primitives", { method: "POST", body: JSON.stringify(body) });
+      return (await reply.json()).primitives.map((item) => item.id);
+    };
+    const [first, second] = await draw({ primitives: [{ kind: "rect" }, { kind: "text" }] });
+    assert.notEqual(first, second);
+    assert.deepEqual(await draw({ action: "add", primitives: [{ id: "mine" }] }), [first, second, "mine"]);
+    assert.deepEqual(await draw({ action: "clear", ids: [first] }), [second, "mine"]);
+    assert.deepEqual(await draw({ mode: "clear", ids: ["mine"] }), [second]);
+    assert.deepEqual(await draw({ mode: "replace", primitives: [{ id: "only" }] }), ["only"]);
+    assert.deepEqual(await draw({ action: "clear" }), []);
+    assert.deepEqual(await draw({ primitives: [{ id: "p2" }] }), ["p2"]);
+    assert.deepEqual(await draw({ primitives: [{ kind: "rect" }, { kind: "rect" }] }), ["p2", "p3", "p4"]);
+  });
+
   it("checks card pins on create and edit, then keeps the note on the floor after deletion", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
