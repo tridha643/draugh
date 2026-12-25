@@ -768,6 +768,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
       await put({ ...human, upsertShapes: [at("new")] });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top", "new"], ["f2"]]);
+      await put({ ink: [at("top"), at("bottom")], frames: [] });
+      assert.deepEqual(await canvas(), [["top", "bottom"], []]);
     } finally {
       h.sqlStorage.close();
     }
@@ -1152,6 +1154,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const box = { kind: "rect", x: 0, y: 0, w: 9, h: 9 };
     const [first, second] = await draw({ primitives: [box, { ...box, kind: "text" }] });
     assert.notEqual(first, second);
+    assert.equal(h.store.boardHistory("main")[0].message, "draw primitives");
     assert.deepEqual(await draw({ action: "add", primitives: [{ ...box, id: "mine" }] }), [first, second, "mine"]);
     assert.deepEqual(await draw({ action: "clear", ids: [first] }), [second, "mine"]);
     assert.deepEqual(await draw({ mode: "clear", ids: ["mine"] }), [second]);
