@@ -27,6 +27,7 @@ export const LayoutReport = Schema.Struct({
   visibleRect: Rect,
   styles: Schema.Record(cappedString(40), cappedString(160)).pipe(Schema.check(Schema.isMaxProperties(24))),
   overflow: Schema.Array(Overflow).pipe(Schema.check(Schema.isMaxLength(20))),
+  blockedAssets: Schema.Array(cappedString(240)).pipe(Schema.check(Schema.isMaxLength(20))),
   brokenAssets: Schema.Array(cappedString(240)).pipe(Schema.check(Schema.isMaxLength(20))),
   truncated: Schema.Boolean,
 });

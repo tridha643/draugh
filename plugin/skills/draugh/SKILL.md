@@ -71,7 +71,7 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
   or a cycle with a 400.
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
 - Use `inspect_card_layout` with `id`, optional `width`, CSS `selector` and `crop: true` for a PNG.
-  Check clipping and broken assets. For canvas PNGs use `get_canvas_shot` with world `bounds` {x, y, w, h}.
+  Check clipping and broken assets. `blockedAssets` are unverified offline. For canvas PNGs use `get_canvas_shot` with world `bounds` {x, y, w, h}.
 - Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
   For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 

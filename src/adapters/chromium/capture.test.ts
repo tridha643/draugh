@@ -564,7 +564,13 @@ describe("adapters/chromium/capture", () => {
     expect(decode(await renderer.render({ html: "<p>3</p>", width: 200, height: 90 }))).toBe("shot-1");
     expect(events).toContain("route:1:**/*");
     expect(events).toContain("abort:1:blockedbyclient");
-    expect(events).toContain("resize:1:200x90");
+    await renderer.render({ html: "", width: 201, height: 90 });
+    await renderer.render({ html: "", width: 201, height: 91 });
+    expect(events.filter((event) => event.startsWith("resize:"))).toEqual([
+      "resize:1:200x90",
+      "resize:1:201x90",
+      "resize:1:201x91",
+    ]);
     expect(events).toContain("goto:1:about:blank");
     expect(events).toContain("clearCookies:1");
 
@@ -601,6 +607,10 @@ describe("adapters/chromium/capture", () => {
     }));
     expect(events.slice(-2)).toEqual(["disconnected", "exit"]);
     expect(launchOpts).toEqual({ headless: true });
+    await expect(launched.inspect({ html: "", width: 64, height: 64 }, {})).rejects.toThrow(
+      "Layout inspection needs Chromium",
+    );
+    expect(events.at(-1)).toBe(`close:${contextSeq}`);
     expect(decode(await launched.render({ html: "<p>via-launch</p>", width: 64, height: 64 }))).toMatch(/^shot-/);
   });
 });

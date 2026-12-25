@@ -4,58 +4,121 @@ import type { LayoutCapture, LayoutReport } from "../../domain/card-layout.ts";
 export async function measureLayout(
   selector: string,
   failedStyles: readonly string[],
+  assetOrigin: string,
 ): Promise<LayoutCapture["report"]> {
   await document.fonts.ready;
   let target;
   try {
-    target = document.querySelector(selector);
+    target = Document.prototype.querySelector.call(document, selector);
   } catch {
     return "invalid selector";
   }
   if (!target) return "no matching element";
 
+  // why: IntersectionObserver uses Chromium's actual clipping chain, including positioned and transformed boxes.
+  const intersection = (node: Element) =>
+    new Promise<IntersectionObserverEntry>((resolve) => {
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) resolve(entry);
+        observer.disconnect();
+      });
+      observer.observe(node);
+    });
+  const { boundingClientRect, intersectionRect } = await intersection(target);
+  const rect = ({ x, y, width: w, height: h }: DOMRectReadOnly) => ({ x, y, w, h });
+
+  // why: a named control shadows even native properties on a form, including id and parentElement.
+  const getter = <T, K extends keyof T>(prototype: T, key: K) => {
+    const get = Object.getOwnPropertyDescriptor(prototype, key)?.get;
+    if (!get) throw new Error("Missing DOM getter");
+    return (node: T): T[K] => get.call(node);
+  };
+  const parentOf = getter(Node.prototype, "parentElement");
+  const childrenOf = getter(Element.prototype, "children");
+  const tagOf = getter(Element.prototype, "localName");
+  const idOf = getter(Element.prototype, "id");
+  const scrollWidth = getter(Element.prototype, "scrollWidth");
+  const scrollHeight = getter(Element.prototype, "scrollHeight");
+  const clientWidth = getter(Element.prototype, "clientWidth");
+  const clientHeight = getter(Element.prototype, "clientHeight");
+  const root = document.documentElement;
+  const body = document.body;
   const label = (element: Element) => {
     const steps: string[] = [];
-    for (let node: Element | null = element; node && steps.length < 8; node = node.parentElement) {
-      if (node.id) {
-        steps.unshift(`#${CSS.escape(node.id.slice(0, 120))}`);
+    for (let node: Element | null = element; node && steps.length < 8; node = parentOf(node)) {
+      const id = idOf(node);
+      if (id) {
+        steps.unshift(`#${CSS.escape(id.slice(0, 120))}`);
         break;
       }
-      if (node === document.body || node === document.documentElement) {
-        steps.unshift(node.localName);
+      const parent = parentOf(node);
+      if (node === body || !parent) {
+        steps.unshift(tagOf(node));
         break;
       }
-      const index = Array.prototype.indexOf.call(node.parentElement?.children ?? [], node);
-      steps.unshift(`${node.localName}:nth-child(${index + 1})`);
+      const index = Array.prototype.indexOf.call(childrenOf(parent), node);
+      steps.unshift(`${tagOf(node)}:nth-child(${index + 1})`);
     }
     return steps.join(" > ").slice(0, 240);
   };
-  const axis = (excess: number, mode: string) => {
+  const axis = (excess: number, mode: string, viewport: boolean) => {
     if (!excess) return null;
-    if (mode === "scroll" || mode === "auto") return "scroll";
     if (mode === "hidden" || mode === "clip") return "clipped";
+    if (viewport || mode === "scroll" || mode === "auto") return "scroll";
     return "overflow";
   };
-  const broken = (node: Element) => {
-    if (node instanceof HTMLImageElement) return node.complete && !node.naturalWidth && node.matches("[src], [srcset]");
-    if (node instanceof HTMLMediaElement) return node.error !== null;
-    return (
-      node instanceof HTMLLinkElement &&
-      node.relList.contains("stylesheet") &&
-      !node.disabled &&
-      (!node.sheet || failedStyles.includes(node.href))
-    );
+  const rootStyle = getComputedStyle(root);
+  const bodyStyle = getComputedStyle(body);
+  const viewportOverflow = () => {
+    if (rootStyle.overflow !== "visible" || rootStyle.contain !== "none") return rootStyle;
+    if (bodyStyle.display === "contents" || bodyStyle.display === "none" || bodyStyle.contain !== "none")
+      return rootStyle;
+    return bodyStyle;
+  };
+  const viewportStyle = viewportOverflow();
+
+  const brokenAssets: string[] = [];
+  const blockedAssets: string[] = [];
+  const offline = (url: string) => /^(https?:|\/)/i.test(url);
+  const mediaStatus = (node: HTMLMediaElement) => {
+    if (!node.error && node.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) return;
+    if (offline(node.currentSrc || node.src)) return blockedAssets;
+    const sources = node.querySelectorAll("source[src]");
+    for (let i = 0; i < Math.min(20, sources.length); i++) {
+      const source = sources.item(i);
+      if (source instanceof HTMLSourceElement && offline(source.src)) return blockedAssets;
+    }
+    return brokenAssets;
+  };
+  const imageStatus = (node: HTMLImageElement) => {
+    if (!node.complete || node.naturalWidth || !node.matches("[src], [srcset]")) return;
+    const src = node.currentSrc || node.src;
+    return offline(src) && !src.startsWith(assetOrigin + "/a/") ? blockedAssets : brokenAssets;
+  };
+  const assetStatus = (node: Element) => {
+    if (node instanceof HTMLImageElement) return imageStatus(node);
+    if (node instanceof HTMLMediaElement) return mediaStatus(node);
+    if (node instanceof HTMLLinkElement && node.relList.contains("stylesheet") && !node.disabled) {
+      if (failedStyles.includes(node.href)) return blockedAssets;
+      if (!node.sheet) return brokenAssets;
+    }
   };
   const overflow: Array<LayoutReport["overflow"][number]> = [];
-  const brokenAssets: string[] = [];
   let truncated = false;
-  const check = (node: Element, css: CSSStyleDeclaration) => {
-    if (broken(node)) {
-      if (brokenAssets.length < 20) brokenAssets.push(label(node));
+  const checkAsset = (node: Element) => {
+    const issues = assetStatus(node);
+    if (issues) {
+      if (issues.length < 20) issues.push(label(node));
       else truncated = true;
     }
-    const excessWidth = Math.max(0, node.scrollWidth - node.clientWidth);
-    const excessHeight = Math.max(0, node.scrollHeight - node.clientHeight);
+  };
+  const check = (node: Element) => {
+    checkAsset(node);
+    if (node === body && viewportStyle === bodyStyle) return;
+    const viewport = node === root;
+    const css = viewport ? viewportStyle : getComputedStyle(node);
+    const excessWidth = Math.max(0, scrollWidth(node) - (viewport ? innerWidth : clientWidth(node)));
+    const excessHeight = Math.max(0, scrollHeight(node) - (viewport ? innerHeight : clientHeight(node)));
     if (!excessWidth && !excessHeight) return;
     if (overflow.length >= 20) {
       truncated = true;
@@ -65,16 +128,10 @@ export async function measureLayout(
       element: label(node),
       excessWidth,
       excessHeight,
-      x: axis(excessWidth, css.overflowX),
-      y: axis(excessHeight, css.overflowY),
+      x: axis(excessWidth, css.overflowX, viewport),
+      y: axis(excessHeight, css.overflowY, viewport),
     });
   };
-
-  const { x, y, width: w, height: h } = target.getBoundingClientRect();
-  let left = Math.max(0, x);
-  let top = Math.max(0, y);
-  let right = Math.min(innerWidth, x + w);
-  let bottom = Math.min(innerHeight, y + h);
   const style = getComputedStyle(target);
   const properties = [
     "display",
@@ -96,38 +153,29 @@ export async function measureLayout(
     "opacity",
   ];
   const styles = Object.fromEntries(properties.map((name) => [name, style.getPropertyValue(name).slice(0, 160)]));
-  check(target, style);
-  const clipTo = (node: Element) => {
-    const css = getComputedStyle(node);
-    check(node, css);
-    const box = node.getBoundingClientRect();
-    if (css.overflowX !== "visible") {
-      left = Math.max(left, box.x + node.clientLeft);
-      right = Math.min(right, box.x + node.clientLeft + node.clientWidth);
+  const scan = (selected: Element) => {
+    check(selected);
+    let ancestor = parentOf(selected);
+    for (let depth = 0; ancestor && depth < 128; depth++) {
+      check(ancestor);
+      ancestor = parentOf(ancestor);
     }
-    if (css.overflowY !== "visible") {
-      top = Math.max(top, box.y + node.clientTop);
-      bottom = Math.min(bottom, box.y + node.clientTop + node.clientHeight);
+    const walker = document.createTreeWalker(selected, NodeFilter.SHOW_ELEMENT);
+    let child = walker.nextNode();
+    for (let i = 0; child && i < 2_000; i++) {
+      if (child instanceof Element) check(child);
+      child = walker.nextNode();
     }
+    return truncated || ancestor !== null || child !== null;
   };
-  let ancestor = target.parentElement;
-  for (let depth = 0; ancestor && depth < 128; depth++) {
-    clipTo(ancestor);
-    ancestor = ancestor.parentElement;
-  }
-  const walker = document.createTreeWalker(target, NodeFilter.SHOW_ELEMENT);
-  let child = walker.nextNode();
-  for (let i = 0; child && i < 2_000; i++) {
-    if (child instanceof Element) check(child, getComputedStyle(child));
-    child = walker.nextNode();
-  }
   return {
     element: label(target),
-    rect: { x, y, w, h },
+    rect: rect(boundingClientRect),
     styles,
-    visibleRect: { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) },
+    visibleRect: rect(intersectionRect),
     overflow,
     brokenAssets,
-    truncated: truncated || ancestor !== null || child !== null,
+    blockedAssets,
+    truncated: scan(target),
   };
 }

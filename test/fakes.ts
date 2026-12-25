@@ -667,6 +667,7 @@ export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture =
             visibleRect: rect,
             styles: {},
             overflow: [],
+            blockedAssets: [],
             brokenAssets: [],
             truncated: false,
           };
