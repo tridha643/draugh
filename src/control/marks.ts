@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { AckMarkRequest, Caller, DeskEvent, UpdateMarkRequest } from "../domain/api.ts";
-import { markAuthorKind, markFeedbackSeq, type MarkRecord, type MarkTarget } from "../domain/mark-record.ts";
+import { markAuthorKind, markFeedbackSeq, type MarkRecord } from "../domain/mark-record.ts";
 import type { MarkId } from "../domain/board-ids.ts";
 import type { Bounds } from "../domain/geo.ts";
 import { isRepin } from "../domain/mark-targets.ts";

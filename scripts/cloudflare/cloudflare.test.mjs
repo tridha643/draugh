@@ -510,8 +510,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     };
     const listens = 'type: "desk:asset"';
     inOrder(render("<img src='/a/x.png'>"), listens, HTML_KIT_CSS, `</head><body>${ARROW_DEFS}<img src='/a/x.png'>`, "desk:size");
-    const page = render('<html><head><style>body{padding:0}</style></head><body class="x"><p>$&</p></body></html>');
-    inOrder(page, '<html data-palette="night"><head>', listens, HTML_KIT_CSS, "body{padding:0}", `<body class="x">${ARROW_DEFS}<p>$&</p>`, "desk:size", "</body></html>");
+    const page = render('<html lang="en"><head><style>body{padding:0}</style></head><body class="x"><p>$&</p></body></html>');
+    inOrder(page, '<html lang="en" data-palette="night"><head>', listens, HTML_KIT_CSS, "body{padding:0}", `<body class="x">${ARROW_DEFS}<p>$&</p>`, "desk:size", "</body></html>");
   });
 
   it("links a trace Card's file on the Worker's own address", () => {
@@ -1605,7 +1605,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(state(shown), { cardRev: 1, view });
     const { marks } = h.store.listMarks("main", {});
     assert.deepEqual(state(marks.find(({ id }) => id === shown.id)), { cardRev: 1, view });
-    await send("/v1/feedback/submit", { markIds: [shown.id] });
+    const { submittedAt } = await (await send("/v1/feedback/submit", { markIds: [shown.id] })).json();
+    assert.deepEqual(h.store.listMarks("main", {}).marks.map((item) => item.submittedAt).filter(Boolean), [submittedAt]);
     const [review] = h.store.replayEvents("main").events.filter(({ type }) => type === "review.submitted");
     assert.deepEqual(review.marks.map(state), [{ cardRev: 1, view }]);
 
