@@ -83,7 +83,7 @@
   },
   "design-sync-lock": {
     "src/cli/design-records.ts": "411a1cc78eb8",
-    "models/design-sync-lock.tla.ts": "6bbb476efcd2"
+    "models/design-sync-lock.tla.ts": "2af60d9fe82a"
   },
   "event-replay": {
     "src/adapters/kyber/events.ts#replay": "c2c024ad35c0",

@@ -20,7 +20,7 @@ export const openRecords = (sync: Sync) => {
   if (holder !== null || runs === 3) return;
   runs += 1;
   holder = sync;
-  memory = { ...memory, [sync]: saved };
+  memory = { ...memory, [sync]: [...saved] };
 };
 
 export const syncPage = (sync: Sync) => {
