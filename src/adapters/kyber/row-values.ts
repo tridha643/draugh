@@ -1,4 +1,7 @@
+import { Schema } from "effect";
 import type { ISql } from "postgres";
+
+const decodeText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
 // why: Postgres accepts at most 65,535 bound parameters per statement.
 export function* rowBatches<T>(rows: readonly T[]) {
@@ -8,6 +11,8 @@ export function* rowBatches<T>(rows: readonly T[]) {
 
 // why: these keys may hold NUL, which Postgres text cannot store.
 export const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
+
+export const fromTextKey = (key: string) => decodeText(`"${key}"`);
 
 export const insertBatched = async (
   tx: ISql,

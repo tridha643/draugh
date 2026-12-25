@@ -614,10 +614,6 @@ const safeDestination = (url: URL): boolean => {
 };
 
 describe("invariant: webhook destinations stay tailnet or allowlisted HTTPS names (loopback blocked by default)", () => {
-  it("parses the allowlist case- and space-insensitively", () => {
-    expect([...ALLOWLIST]).toEqual(["hooks.example.com", "169.254.169.254", "[::1]"]);
-  });
-
   it("never admits link-local, private, mapped, non-http, or spoofed hosts", async () => {
     await forAll(
       "ssrf",

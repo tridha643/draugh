@@ -60,6 +60,5 @@ describe("docCards titles, files, and ids", () => {
     const id = docCardId("md", () => 0.5);
     expect(id).toBe("md-iiiiiiii");
     expect(docCardId("diff")).toMatch(/^diff-[a-z0-9]{8}$/);
-    expect(/^[a-z0-9][a-z0-9_-]{0,63}$/.test(docCardId("md"))).toBe(true);
   });
 });

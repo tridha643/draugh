@@ -69,11 +69,16 @@ const mark: MarkRecord = {
   resolvedAt: null,
 };
 
+const inspect = async (): Promise<never> => {
+  throw new Error("unexpected layout inspection");
+};
+
 const gatedRenderer = () => {
   const jobs: RenderJob[] = [];
   const pending: Array<() => void> = [];
   const waiters: Array<{ readonly n: number; readonly resolve: () => void }> = [];
   const renderer: PageRenderer = {
+    inspect,
     render: (job) =>
       new Promise((resolve) => {
         jobs.push(job);
@@ -110,7 +115,7 @@ describe("adapters/chromium/capture", () => {
   it("shrinks the whole page for a smaller snapshot instead of narrowing its layout", async () => {
     const jobs: RenderJob[] = [];
     const capture = await run(
-      makeCaptureService({ launch: async () => ({ render: async (job) => (jobs.push(job), bytes("png")) }) }),
+      makeCaptureService({ launch: async () => ({ inspect, render: async (job) => (jobs.push(job), bytes("png")) }) }),
     );
     await run(capture.renderCard(card(), "night", 0.5));
     expect(jobs).toMatchObject([{ width: 81, height: 60 }]);
@@ -162,7 +167,7 @@ describe("adapters/chromium/capture", () => {
       makeCaptureService({
         launch: async (onExit) => {
           const id = exits.push(onExit);
-          return { render: async () => bytes(`browser-${id}`) };
+          return { inspect, render: async () => bytes(`browser-${id}`) };
         },
       }),
     );
@@ -174,7 +179,9 @@ describe("adapters/chromium/capture", () => {
 
   it("maps a renderer crash to UnavailableError", async () => {
     const capture = await run(
-      makeCaptureService({ launch: async () => ({ render: () => Promise.reject(new Error("page crashed")) }) }),
+      makeCaptureService({
+        launch: async () => ({ inspect, render: () => Promise.reject(new Error("page crashed")) }),
+      }),
     );
     expect(await run(Effect.flip(capture.renderCard(card(), "night")))).toMatchObject({
       _tag: "UnavailableError",
@@ -214,7 +221,6 @@ describe("adapters/chromium/capture", () => {
     const md = await cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
     expect(md).toContain('<article class="desk-md"><h1');
     expect(md).toContain('<style id="desk-rich">');
-    expect(md).not.toContain("<script>x");
     expect(md).not.toContain("<script>");
     expect(md).not.toContain('id="desk-kit"');
     expect(md).not.toContain("desk-trace");
@@ -557,7 +563,13 @@ describe("adapters/chromium/capture", () => {
     expect(decode(await renderer.render({ html: "<p>3</p>", width: 200, height: 90 }))).toBe("shot-1");
     expect(events).toContain("route:1:**/*");
     expect(events).toContain("abort:1:blockedbyclient");
-    expect(events).toContain("resize:1:200x90");
+    await renderer.render({ html: "", width: 201, height: 90 });
+    await renderer.render({ html: "", width: 201, height: 91 });
+    expect(events.filter((event) => event.startsWith("resize:"))).toEqual([
+      "resize:1:200x90",
+      "resize:1:201x90",
+      "resize:1:201x91",
+    ]);
     expect(events).toContain("goto:1:about:blank");
     expect(events).toContain("clearCookies:1");
 
@@ -594,6 +606,10 @@ describe("adapters/chromium/capture", () => {
     }));
     expect(events.slice(-2)).toEqual(["disconnected", "exit"]);
     expect(launchOpts).toEqual({ headless: true });
+    await expect(launched.inspect({ html: "", width: 64, height: 64 }, {})).rejects.toThrow(
+      "Layout inspection needs Chromium",
+    );
+    expect(events.at(-1)).toBe(`close:${contextSeq}`);
     expect(decode(await launched.render({ html: "<p>via-launch</p>", width: 64, height: 64 }))).toMatch(/^shot-/);
   });
 });

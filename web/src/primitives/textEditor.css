@@ -1,0 +1,18 @@
+.text-editor {
+  width: min(400px, 92vw);
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--sans);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.text-editor[open] { display: grid; gap: 12px; }
+.text-editor::backdrop { background: rgb(0 0 0 / 30%); }
+.text-editor header, .text-editor small { color: var(--soft); }
+.text-editor p { margin: 4px 0 0; white-space: pre-wrap; }
+.text-editor .gen-btn { justify-self: end; }

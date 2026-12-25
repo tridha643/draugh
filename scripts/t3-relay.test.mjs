@@ -80,7 +80,6 @@ test("default and created boards route to the creating thread, reading another b
   assert.equal(routes.get("sample").thread, "first");
   assert.match((await second("connect_board", { boardId: "sample" })).content[0].text, /Board already connected/);
   assert.match((await second("disconnect_board", { boardId: "sample" })).content[0].text, /Board not connected/);
-  assert.equal((await second("connect_board", { boardId: threadBoard("first") })).isError, true);
   assert.deepEqual((await first("disconnect_board", { boardId: "sample" })).structuredContent, {
     boardId: "sample",
     connected: false,

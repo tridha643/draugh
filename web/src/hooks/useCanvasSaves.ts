@@ -20,6 +20,7 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
   const chainRef = useRef<Promise<void>>(Promise.resolve());
   const syncedRef = useRef<Canvas>(EMPTY_CANVAS);
   const resendRef = useRef(new Set<string>());
+  const savingIds = useRef(new Set<readonly string[]>());
   const saveCountRef = useRef(0);
   const missedRef = useRef(false);
 
@@ -30,6 +31,13 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
     missedRef.current = false;
     rereadBoard();
   }, [isBusy, rereadBoard]);
+
+  const backUpCanvas = useCallback(() => {
+    if (!client.layout.guard) return;
+    const pending = new Set(resendRef.current);
+    for (const ids of savingIds.current) for (const id of ids) pending.add(id);
+    client.layout.canvas(syncedRef.current, latestRef.current, pending);
+  }, [client]);
 
   const flushCanvas = useCallback((keepalive: boolean) => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
@@ -43,20 +51,24 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
       const latest = latestRef.current;
       const changes = canvasChanges(syncedRef.current, latest, resendRef.current);
       if (!changes) return { latest, ids: [], saved: Promise.resolve(true) };
-      const body = JSON.stringify(changes);
+      const body = JSON.stringify({ ...changes, layoutGuard: client.layout.guard });
       const ids = [...changes.upsertShapes, ...changes.upsertFrames].map((item) => item.id).concat(changes.deleteShapeIds, changes.deleteFrameIds);
+      savingIds.current.add(ids);
       return { latest, ids, saved: client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_BODY_LIMIT_BYTES) };
     };
     const send = async (resend: readonly string[] = []): Promise<void> => {
+      savingIds.current.delete(resend);
       for (const id of resend) resendRef.current.add(id);
       const { latest, ids, saved } = put();
       const ok = await saved;
+      savingIds.current.delete(ids);
       inflightRef.current -= 1;
       saveCountRef.current += 1;
       failedRef.current = !ok;
       if (ok) {
         syncedRef.current = latest;
         resendRef.current.clear();
+        backUpCanvas();
       } else for (const id of ids) resendRef.current.add(id);
       rereadMissedCanvas();
     };
@@ -66,15 +78,16 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
       const early = put();
       chainRef.current = Promise.all([chainRef.current, early.saved]).then(() => send(early.ids));
     }
-  }, [client, rereadMissedCanvas]);
+  }, [backUpCanvas, client, rereadMissedCanvas]);
 
   const scheduleCanvas = useCallback((next: Board) => {
-    if (!client.online) return;
+    if (!client.online || client.readonly) return;
     latestRef.current = { ink: next.ink, frames: next.frames };
+    backUpCanvas();
     dirtyRef.current = true;
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => flushCanvas(false), CANVAS_SYNC_MS);
-  }, [client, flushCanvas]);
+  }, [backUpCanvas, client, flushCanvas]);
 
   const keepLocalCanvas = useCallback((savesBeforeRead: number, server: Board): boolean => {
     if (isBusy() || saveCountRef.current !== savesBeforeRead) missedRef.current = true;

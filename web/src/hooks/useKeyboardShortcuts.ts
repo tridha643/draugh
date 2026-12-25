@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { hasOpenDialog } from "../host";
 import { TOOL_KEYS } from "../engine/dockTools";
 import { resetZoom, zoomStep } from "../engine/camera";
 import { historyShortcut, zoomShortcut, navShortcut, type NavShortcut } from "../engine/shortcuts";
@@ -7,6 +8,10 @@ import { trackFocusOrigin, type FocusOrigin } from "./focusOrigin";
 import type { UseKeyboardShortcutsOptions } from "./keyboardShortcutOptions";
 import { runNavShortcut } from "./navigationShortcuts";
 import { handleMetaShortcut, runDelete, runNudge, runReorder } from "./selectionShortcuts";
+
+function canFitSelection(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && !event.isComposing && !(event.target instanceof HTMLSelectElement);
+}
 
 export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void {
   const optionsRef = useRef(options);
@@ -96,7 +101,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         ctx.setSpaceHeld(true);
         return true;
       }
-      if (nav !== "fit" && nav !== "escape" && nav !== "search" && nav !== "shortcuts") return false;
+      if (nav !== "fit" && nav !== "fit-selection" && nav !== "escape" && nav !== "search" && nav !== "shortcuts") return false;
       runNavShortcut(optionsRef.current, nav, event);
       return true;
     };
@@ -116,9 +121,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (hasOpenDialog()) return;
       const ctx = optionsRef.current;
       const nav = navShortcut(event);
       if (runAnywhereShortcut(ctx, event, nav) || keyBelongsToFocus(event)) return;
+      if (nav === "fit-selection" && !canFitSelection(event)) return;
       if (!ctx.readonlyRef.current) runEditorShortcut(ctx, event, nav);
       else if (nav !== null) runNavShortcut(optionsRef.current, nav, event);
     };

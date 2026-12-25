@@ -1,6 +1,7 @@
 import { BoardHistoryQuery, BoardSnapshotQuery, RestoreBoardRequest, SetPaletteRequest } from "../../../domain/api.ts";
 import type { CardId } from "../../../domain/board-ids.ts";
 import { BOARD_FIELDS } from "../../../domain/projection.ts";
+import { ReserveRequest } from "../../../domain/reservations.ts";
 import type { BoardListView } from "../../../domain/views.ts";
 import type { BoardId } from "../../../domain/workspace.ts";
 import { activeRenderSigner, boardQuery } from "../board-scope.ts";
@@ -16,7 +17,7 @@ import { DEFAULT_RENDER_TOKEN_TTL_MS } from "../render-token.ts";
 import { decodeRequestInput } from "../request-body.ts";
 import type { AuthedCtx, DeskHttpServerOptions } from "../request-context.ts";
 import { headerValue, projectFields, queryFieldMask, queryRecord, wantsNdjson } from "../request-params.ts";
-import { DEFAULT_SECURITY_HEADERS, sendJsonRaw, sendNdjson } from "../responses.ts";
+import { DEFAULT_SECURITY_HEADERS, NO_STORE_HEADERS, sendJson, sendJsonRaw, sendNdjson } from "../responses.ts";
 import { type AuthedRouteHandlers, jsonBodyRoute } from "../route-handlers.ts";
 import type { BoardSnapshotEntry } from "../server-caches.ts";
 
@@ -97,6 +98,7 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
   const headers = {
     ETag: snapshot.etag,
+    ...(!readonly && caller.kind === "human" && { "X-Draugh-Layout-Owner": caller.instance }),
     "Cache-Control": BOARD_CACHE_CONTROL,
     "X-Desk-Cache": status,
     Vary: "Accept-Encoding",
@@ -135,4 +137,7 @@ export const boardRoutes = {
   "POST /v1/board/restore": jsonBodyRoute(200, RestoreBoardRequest, (req, ctx) =>
     ctx.handlers.restoreBoard(req, ctx.caller),
   ),
+  "GET /v1/reservations": async ({ res, handlers, caller }) =>
+    sendJson(res, 200, await handlers.reservations(caller), NO_STORE_HEADERS),
+  "POST /v1/reservations": jsonBodyRoute(200, ReserveRequest, (req, ctx) => ctx.handlers.reserve(req, ctx.caller)),
 } satisfies AuthedRouteHandlers;

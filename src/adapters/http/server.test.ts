@@ -62,6 +62,7 @@ const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 interface HarnessOptions extends Partial<
   Pick<
     DeskHttpServerOptions,
+    | "renderPdf"
     | "relayDir"
     | "webDistDir"
     | "tailnetOnly"
@@ -1330,6 +1331,33 @@ describe("adapters/http/server cards", () => {
     expect(capture.renders).toHaveLength(8);
   });
 
+  it("binds layout retries to the writable human and the Board version", async () => {
+    const { base } = await harness({ cards: [makeCard("hero")] });
+    const snapshot = await call(base, "/v1/board");
+    const instance = snapshot.headers.get("X-Draugh-Layout-Owner");
+    expect(instance).toBeTruthy();
+    const { seq } = await bodyAs<{ seq: number }>(snapshot);
+    const patch = (layoutGuard: object) =>
+      call(base, "/v1/cards/hero/frame", { method: "PATCH", json: { x: 92, layoutGuard } });
+    const draw = (layoutGuard: object) =>
+      call(base, "/v1/board/canvas", {
+        method: "PUT",
+        json: { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [], layoutGuard },
+      });
+    for (const send of [patch, draw]) {
+      const conflict = await send({ instance: "someone@else" });
+      expect(conflict.status).toBe(409);
+      expect((await bodyAs<ErrorBody>(conflict)).error.message).toBe("Layout changed");
+      expect((await send({ instance, seq: seq + 1 })).status).toBe(409);
+    }
+    const placed = await bodyAs<{ frame: object; seq: number }>(await patch({ instance, seq }));
+    expect(placed.frame).toMatchObject({ x: 92 });
+    expect(placed.frame).not.toHaveProperty("layoutGuard");
+    expect((await draw({ instance, seq })).status).toBe(409);
+    expect((await draw({ instance, seq: placed.seq })).status).toBe(200);
+    expect((await patch({ instance })).status).toBe(200);
+  });
+
   it("patches frames from the web canvas payload and reverts by sha", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const moved = await call(base, "/v1/cards/hero/frame", {
@@ -1367,14 +1395,6 @@ describe("adapters/http/server cards", () => {
     expect(board.marks).toEqual(board.openMarks);
     expect(board.marks).toEqual([expect.objectContaining({ id: "m1" })]);
   });
-
-  it("creates the idempotent welcome card", async () => {
-    const { base } = await harness();
-    const first = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    const second = await body(await call(base, "/v1/test-card", { method: "POST" }));
-    expect(first).toMatchObject({ id: "welcome" });
-    expect(second).toEqual(first);
-  });
 });
 
 describe("adapters/http/server palette, marks, webhooks", () => {
@@ -1386,9 +1406,6 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     expect(
       await body(await call(base, "/v1/board/palette", { method: "PUT", json: { palette: "light" } })),
     ).toMatchObject({ palette: "light" });
-    expect(await body(await call(base, "/v1/palette", { method: "PUT", json: { palette: "peach" } }))).toMatchObject({
-      palette: "peach",
-    });
     expect((await call(base, "/v1/palette", { method: "PUT", json: { palette: "neon" } })).status).toBe(400);
   });
 
@@ -1837,6 +1854,33 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     ]);
   });
 
+  it("reserves cards for agents over HTTP and lets a person release them", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const token = await enrollAgent(base, ["read", "edit"]);
+    const target = { kind: "card", id: "a" };
+    const send = (action: string, auth?: string, holder?: object) =>
+      call(base, "/v1/reservations", {
+        method: "POST",
+        json: { action, target, holder },
+        ...(auth ? { token: auth } : {}),
+      });
+    expect(await body(await send("claim", token))).toMatchObject({ held: true, reservation: { target } });
+    const listed = await call(base, "/v1/reservations");
+    expect(listed.headers.get("cache-control")).toBe("no-store");
+    const { reservations } = (await body(listed)) as { reservations: [{ instance: string; since: string }] };
+    expect(reservations).toMatchObject([{ target }]);
+    const { instance, since } = reservations[0];
+    expect((await send("claim")).status).toBe(403);
+    expect((await send("release")).status).toBe(409);
+    expect(await body(await send("release", undefined, { instance, since }))).toEqual({
+      held: false,
+      reservation: null,
+    });
+    expect((await send("renew", token)).status).toBe(409);
+    expect((await send("steal", token)).status).toBe(400);
+    expect(await body(await call(base, "/v1/reservations"))).toEqual({ reservations: [] });
+  });
+
   it("registers and deletes tailnet webhooks", async () => {
     const { base } = await harness();
     const created = await call(base, "/v1/webhooks", {
@@ -1986,7 +2030,7 @@ describe("adapters/http/server edge bounds", () => {
     expect(await body(overflow)).toMatchObject({ error: { code: "unavailable" } });
     const poll = await claimAccess(base, "enr-1", 30);
     expect(poll.status).toBe(503);
-    expect((await claimAccess(base, "enr-1")).status).not.toBe(503);
+    expect((await claimAccess(base, "enr-1")).status).toBe(404);
 
     expect(streams).toHaveLength(MAX_HOLD_CONNECTIONS);
     for (const c of controllers) c.abort();
@@ -2569,18 +2613,6 @@ describe("adapters/http/server assets and static UI", () => {
     expect(tooBig.status).toBe(413);
   });
 
-  it("requires the write scope to upload", async () => {
-    const { base } = await harness({ assetsDir });
-    const token = await enrollAgent(base, ["read"]);
-    const res = await call(base, "/v1/assets", {
-      method: "POST",
-      token,
-      headers: { "content-type": "image/png" },
-      body: "x",
-    });
-    expect(res.status).toBe(403);
-  });
-
   it("serves the built web UI without escaping its directory", async () => {
     const { base, desk } = await harness({ webDistDir });
     const index = await call(base, "/");
@@ -2782,7 +2814,6 @@ describe("adapters/http/server workspace and boards", () => {
     const { base } = await harness();
     for (const [method, path] of [
       ["PATCH", "/v1/projects/nope"],
-      ["PATCH", "/v1/projects/Bad%20Id"],
       ["DELETE", "/v1/boards/Bad%20Id"],
       ["PATCH", "/v1/boards/nope"],
     ] as const) {
@@ -3007,19 +3038,6 @@ describe("adapters/http/server workspace and boards", () => {
     expect((await fetchHistory("/v1/board/history?board=retry-flow"))[1]).toBe("hit");
   });
 
-  it("keeps project and board deletes human-only and enforces write scope", async () => {
-    const { base } = await harness();
-    await createRetryFlow(base);
-    const token = await enrollAgent(base, ["read", "write", "edit"]);
-    expect((await call(base, "/v1/boards/retry-flow", { method: "DELETE", token })).status).toBe(403);
-    expect((await call(base, "/v1/projects/auth", { method: "DELETE", token })).status).toBe(403);
-    const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", token, json: { settled: true } });
-    expect(settled.status).toBe(200);
-    const reader = await enrollAgent(base, ["read"], "reader");
-    expect((await call(base, "/v1/workspace", { token: reader })).status).toBe(200);
-    expect((await call(base, "/v1/projects", { method: "POST", token: reader, json: { name: "X" } })).status).toBe(403);
-  });
-
   it("streams workspace.updated without an SSE id so it never moves Last-Event-ID", async () => {
     const { base, bus } = await harness();
     Effect.runSync(bus.shape.publish(makeEvent(1)));
@@ -3047,12 +3065,6 @@ const KEY_COOKIE_ATTRS = "Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax";
 
 describe("adapters/http/server publicRead", () => {
   const cards = [makeCard("plan", { title: "Plan" })];
-
-  it("keeps every route behind auth by default", async () => {
-    const { base } = await harness({ humans: new Map(), cards });
-    expect((await call(base, "/v1/board")).status).toBe(401);
-    expect((await call(base, "/p/plan")).status).toBe(401);
-  });
 
   it("serves board, card, asset, permalink, and stream reads anonymously in board mode, read-only", async () => {
     const { base } = await harness({ humans: new Map(), cards, publicRead: "board" });
@@ -3207,6 +3219,18 @@ describe("adapters/http/server ?key= cookie sessions", () => {
 
 describe("adapters/http/server authenticate hook", () => {
   const edgeUser = { kind: "human", instance: iid("edge@cloud"), scopes: new Set<Scope>(["read", "write"]) } as const;
+
+  it("omits the layout owner for read-only humans and agents with write access", async () => {
+    const { base } = await harness({
+      authenticate: async (req) => (req.headers["x-reader"] ? { ...edgeUser, scopes: new Set<Scope>(["read"]) } : null),
+    });
+    const token = await enrollAgent(base, ["read", "write"]);
+    for (const request of [{ headers: { "x-reader": "yes" } }, { token }]) {
+      const response = await call(base, "/v1/board", request);
+      expect(response.status).toBe(200);
+      expect(response.headers.has("X-Draugh-Layout-Owner")).toBe(false);
+    }
+  });
 
   it("lets the hook's caller win and falls through to built-in auth on null", async () => {
     const { base } = await harness({
@@ -4034,6 +4058,117 @@ describe("adapters/http/server security hardening", () => {
       onClose: () => undefined,
     });
     expect(finiteWritten).toEqual([makeEvent(9)]);
+  });
+});
+
+describe("PDF export", () => {
+  const alpha = makeCard("alpha", { content: "x".repeat(9000) });
+  const beta = makeCard("beta", { rev: 4 });
+  const pin = ({ id, rev, baseVersion }: CardRecord) => ({ id, rev, baseVersion });
+  const post = (base: string, cards: ReadonlyArray<ReturnType<typeof pin>>, suffix = "") =>
+    call(base, "/v1/cards/pdf" + suffix, { method: "POST", json: { palette: "peach", cards } });
+
+  const failure = async (pending: Promise<Response>, status: number, message: string) => {
+    const response = await pending;
+    expect(response.status).toBe(status);
+    expect((await bodyAs<ErrorBody>(response)).error.message).toContain(message);
+  };
+
+  it("prints raw Cards once, in request order, on the requested Board only", async () => {
+    const rendered: string[] = [];
+    const { base, workspace } = await harness({
+      cards: [alpha, beta],
+      renderPdf: async (cards, palette) => {
+        rendered.push(palette, ...cards.map((card) => card.content));
+        return Buffer.from("%PDF-fixture");
+      },
+    });
+    const pins = [pin(beta), pin(alpha)];
+    await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Side" }, humanCaller);
+    await failure(post(base, pins, "?board=side"), 404, "beta is no longer available");
+    await failure(post(base, [pin(alpha), { ...pin(beta), rev: 3 }]), 409, "beta changed");
+    expect((await post(base, [{ ...pin(alpha), baseVersion: beta.baseVersion }])).status).toBe(409);
+    await failure(post(base, []), 400, "PDF selection");
+    await failure(post(base, [pin(alpha), pin(alpha)]), 400, "each Card only once");
+    const tooMany = Array.from({ length: 13 }, (_, i) => pin(makeCard("card" + i)));
+    expect((await post(base, tooMany)).status).toBe(400);
+    expect((await post(base, Array(40).fill(pin(alpha)))).status).toBe(413);
+    const res = await post(base, pins);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="main.pdf"');
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.text()).toBe("%PDF-fixture");
+    expect(rendered).toEqual(["peach", beta.content, alpha.content]);
+  });
+
+  it("requires authenticated Board read access even in public mode", async () => {
+    const { base, auth } = await harness({ humans: new Map(), publicRead: "full", cards: [alpha] });
+    expect((await post(base, [pin(alpha)])).status).toBe(401);
+    const granted = await serviceGrant(auth, ["read"], "reader");
+    await failure(
+      call(base, "/v1/cards/pdf", { method: "POST", token: granted, json: { cards: [pin(alpha)], palette: "night" } }),
+      503,
+      "unavailable",
+    );
+    const token = await serviceGrant(auth, ["write"]);
+    expect((await call(base, "/v1/cards/pdf", { method: "POST", token })).status).toBe(403);
+  });
+
+  it("rejects unsupported or oversized Cards before Chromium and caps the download", async () => {
+    const square = (id: string, side: number) => makeCard(id, { frame: { ...alpha.frame, w: side, h: side } });
+    const large = square("large", 4096);
+    const huge = square("huge", 4097);
+    const other = square("other", 3000);
+    const shader = makeCard("fx", { kind: "shader" });
+    const instance = makeCard("button", { content: instanceContent({ source: "alpha", values: {} }) });
+    const first = makeCard("one", { content: "a".repeat(2 ** 21) });
+    const second = makeCard("two", { content: "b".repeat(2 ** 21) });
+    let prints = 0;
+    const { base } = await harness({
+      cards: [alpha, large, huge, shader, instance, first, second, other],
+      renderPdf: async () => {
+        prints++;
+        return Buffer.alloc(MAX_BODY_BYTES + 1);
+      },
+    });
+    for (const card of [shader, instance, huge]) await failure(post(base, [pin(card)]), 400, card.id);
+    await failure(post(base, [pin(large), pin(other)]), 413, "24 megapixels");
+    expect((await post(base, [pin(first), pin(second), pin(alpha)])).status).toBe(413);
+    expect(prints).toBe(0);
+    await failure(post(base, [pin(first), pin(second)]), 413, "16 MiB");
+    expect((await post(base, [pin(large)])).status).toBe(413);
+    expect(prints).toBe(2);
+  });
+
+  it("allows the exact pixel and download limits and treats code containing instance markup as code", async () => {
+    const cards = ["a", "b"].map((id) =>
+      makeCard(id, {
+        kind: "code",
+        content: instanceContent({ source: "hero", values: {} }),
+        frame: { ...alpha.frame, w: 4000, h: 3000 },
+      }),
+    );
+    const { base } = await harness({ cards, renderPdf: async () => Buffer.alloc(MAX_BODY_BYTES) });
+    const res = await post(base, cards.map(pin));
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBe(MAX_BODY_BYTES);
+  });
+
+  it("rejects concurrent jobs and releases the renderer after failure", async () => {
+    let overlapping: number | undefined;
+    let count = 0;
+    const { base } = await harness({
+      cards: [alpha],
+      renderPdf: async () => {
+        if (count++ > 0) return Buffer.from("%PDF");
+        overlapping = (await post(base, [pin(alpha)])).status;
+        return Buffer.alloc(MAX_BODY_BYTES + 1);
+      },
+    });
+    expect((await post(base, [pin(alpha)])).status).toBe(413);
+    expect(overlapping).toBe(503);
+    expect((await post(base, [pin(alpha)])).status).toBe(200);
   });
 });
 

@@ -29,14 +29,15 @@ const reader: Caller = { kind: "agent", instance: iid("reader@vps"), scopes: new
 const other: Caller = { ...humanCaller, instance: iid("other@mac") };
 
 const harness = (store: FakeWorkspaceStore = makeFakeWorkspaceStore(), override: Partial<WorkspaceStoreShape> = {}) => {
+  const bus = makeFakeEventBus();
   const layer = Layer.mergeAll(
     makeFakeBoardStore().layer,
     makeFakeCapture().layer,
-    makeFakeEventBus().layer,
+    bus.layer,
     makeFakeAuthStore().layer,
     Layer.succeed(WorkspaceStore, { ...store.shape, ...override }),
   );
-  return { ...runWorkspace(layer), store };
+  return { ...runWorkspace(layer), store, bus };
 };
 
 const write = (h: DeskApiHandlers, id: string, caller: Caller = agentCaller) =>
@@ -56,6 +57,15 @@ const retryFlow = async (workspace: WorkspaceHandlers) => {
 const nextEvent = async (iterator: AsyncIterator<DeskEvent>): Promise<DeskEvent> => (await iterator.next()).value;
 
 describe("control/workspace", () => {
+  it("drops a revoked agent's reservations on every board and tells open browsers", async () => {
+    const { workspace, store, bus } = harness();
+    await retryFlow(workspace);
+    bus.log.length = 0;
+    await workspace.dropWebhooks(agentCaller.instance);
+    expect(store.droppedReservations).toEqual([["codex@vps-1", ["main", "retry-flow"]]]);
+    expect(bus.log).toMatchObject([{ seq: 0, type: "reservation.updated", instance: "codex@vps-1", cardId: null }]);
+  });
+
   it("serves board main from the runtime store and lists the seeded workspace", async () => {
     const { workspace } = harness();
     await write(workspace.main, "a");
@@ -572,9 +582,8 @@ describe("control/workspace assets", () => {
       .uploadAsset({ contentType: "text/plain", bytes: Buffer.from("large-payload") }, agentCaller)
       .then(() => order.push("upload"));
 
-    const boardHandlers = await workspace.board(created.id);
+    await workspace.board(created.id);
     order.push("board");
-    expect(boardHandlers).toBeDefined();
     expect((await workspace.view(reader)).boards).toHaveLength(2);
     order.push("view");
     expect((await workspace.feed({}, reader)).items).toEqual([]);

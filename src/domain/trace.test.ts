@@ -8,7 +8,6 @@ import {
   TraceDocument,
   TraceSource,
   TraceStep,
-  clipText,
   coerceTraceStep,
   mergeTraceSteps,
   parseTraceContent,
@@ -95,11 +94,6 @@ describe("domain/trace schemas", () => {
 });
 
 describe("domain/trace clipText and coerceTraceStep", () => {
-  it("clips only text longer than the cap, ending in an ellipsis", () => {
-    expect(clipText("abcd", 4)).toBe("abcd");
-    expect(clipText("abcde", 4)).toBe("abc…");
-  });
-
   it("clips over-long title, detail, and tool, and keeps the other fields", () => {
     expect(
       coerceTraceStep({ kind: "tool", title: "t".repeat(240), detail: "d".repeat(4000), tool: "x".repeat(80) }),

@@ -1,3 +1,4 @@
+import { acceptsLayout } from "../../domain/layout-guard.ts";
 import { freeOrphan, lockProblem, nestingProblem } from "../../domain/canvas-nesting.ts";
 import type { CanvasFrame, CanvasShape } from "../../domain/canvas-shapes.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../../domain/limits.ts";
@@ -26,3 +27,11 @@ export const canvasLockProblem = (before: Canvas, after: Canvas): string | null 
   const problem = lockProblem(before, after);
   return problem && `${problem.id}: ${problem.reason}`;
 };
+
+export function layoutProblem(
+  guard: Parameters<typeof acceptsLayout>[0] | null,
+  caller: { instance: string },
+  state: { seq: number },
+) {
+  return guard !== null && acceptsLayout(guard, caller.instance, state.seq) ? null : "Layout changed";
+}

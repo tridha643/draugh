@@ -107,7 +107,9 @@ export class WriteOutbox {
       for (let next = this.#owed[0]; next !== undefined; next = this.#owed[0]) {
         let output: unknown = null;
         try {
-          output = await this.#request(next.path, { method: next.method, body: next.body });
+          output = await (this.#mayRequest(next.method)
+            ? this.#request(next.path, { method: next.method, body: next.body })
+            : null);
         } catch (error) {
           if (error instanceof UnreachableError) return;
         }

@@ -60,12 +60,14 @@ pi -e /path/to/draugh/extensions/draugh.js       # one run
 pi install /path/to/draugh                        # every run
 ```
 
-It talks to the HTTP API with the variables above. Two things differ from MCP:
+It uses the HTTP API and variables above. Unlike MCP:
 
-- **Local files stay out of context.** `draugh_upload_asset` sends an image or video from a path such as
+- **Local files stay out of context.** `draugh_upload_asset` sends media from a path such as
   `@shot.png` straight to `POST /v1/assets`, and `draugh_write_card` takes a `path` in place of `content`.
 - **The active board is sticky.** `draugh_create_board` switches the session to the new board, and
-  `/draugh board <id>` or `/draugh reset` changes it by hand. Any tool still accepts `boardId`.
+  `/draugh board <id>` or `/draugh reset` changes it. Any tool accepts `boardId`.
+- **Reservations need a token.** Without one, Pi is a person and can't claim. Only `draugh_reserve_card`
+  lists them.
 
 ## Codex, Cursor, and other MCP clients
 

@@ -27,18 +27,19 @@ const noop = (): void => undefined;
 
 const onContentHeight = vi.fn();
 const onPicked = vi.fn();
-function renderCard(client: DeskClient, id: string, rev: number) {
+function renderCard(client: DeskClient, id: string, rev: number, inspecting = false) {
   return createElement(ArtifactCard, {
     key: client.board + "/" + id,
     card: { ...PLAN, id, rev },
     rank: 0,
     selected: false,
     engaged: false,
-    inspecting: false,
+    inspecting,
     client,
     onExpand: noop,
     onInspect: noop,
     onPicked,
+    onMark: noop,
     onFork: noop,
     onEscape: noop,
     onPrompt: noop,
@@ -128,7 +129,7 @@ it("keeps the live pick revision without props and uses only the history revisio
     { label: "v3", rev: 3, sha: "bbbbbbbb" },
     { label: "older", sha: "cccccccc" },
   ] }));
-  open("pick", 4, client);
+  flushSync(() => root.render(renderCard(client, "plan", 4, true)));
   const frame = host.querySelector("iframe")!;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   const pick = () => {
@@ -151,7 +152,7 @@ it("keeps the live pick revision without props and uses only the history revisio
   await preview(2);
   expect(pick()).toBeUndefined();
   bridge({ type: "desk:scroll-state", top: 120, max: 300 });
-  open("pick", 5, client);
+  flushSync(() => root.render(renderCard(client, "plan", 5, true)));
   bridge({ type: "desk:element-picked", selector: "h2" });
   expect(onPicked.mock.lastCall?.[1].element).toMatchObject({ selector: "h2" });
   expect(onPicked.mock.lastCall?.[1].element.view).toBeUndefined();
@@ -173,6 +174,7 @@ it("hands each bridge message from its own frame to the matching card callback",
     onExpand: noop,
     onInspect: record("inspect"),
     onPicked: record("picked"),
+    onMark: noop,
     onFork: noop,
     onEscape: record("escape"),
     onPrompt: record("prompt"),
@@ -207,6 +209,17 @@ it("hands each bridge message from its own frame to the matching card callback",
   send(reply);
   send(reply);
   await expect(resolved).resolves.toMatchObject({ kind: "anchor-resolved", requestId, selector: "h2" });
+});
+
+it("lets only the Card being inspected cancel the inspection", () => {
+  const onInspect = vi.fn();
+  const show = (inspecting: boolean) => flushSync(() => root.render(createElement(ArtifactCard, { ...renderCard(new DeskClient("", "cancel"), "plan", 1).props, inspecting, onInspect })));
+  show(false);
+  bridge({ type: "desk:inspect-cancel" });
+  expect(onInspect).not.toHaveBeenCalled();
+  show(true);
+  bridge({ type: "desk:inspect-cancel" });
+  expect(onInspect).toHaveBeenCalledExactlyOnceWith(null);
 });
 
 describe("Card pictures in Safari", () => {
@@ -476,6 +489,8 @@ describe("Card pictures in Safari", () => {
     const sent = posted();
     flushSync(() => page()!.dispatchEvent(new Event("load")));
     expect(sent("desk:inspect")).toEqual([{ type: "desk:inspect", enabled: true }]);
+    show({ ...idle, inspected: true });
+    expect(sent("desk:inspect").at(-1)).toEqual({ type: "desk:inspect", enabled: false, keep: true });
     show(idle);
     expect(page()).toBeNull();
     flushSync(() => host.querySelector<HTMLButtonElement>(".card-rev--btn")!.click());
@@ -543,8 +558,8 @@ const TOGGLE = { key: "on", type: "toggle", label: "On", default: true };
 const resolved = (rev: number, on = true, overrides = {}) => JSON.stringify({
   controls: [TOGGLE], values: { on, ...overrides }, component: { id: "main", title: "Main", rev, values: { on }, overrides },
 });
-const instance = (client: DeskClient, mainRev: number | undefined, extra: Partial<Card> = {}) => {
-  const { props } = renderCard(client, "copy", extra.rev ?? 1);
+const instance = (client: DeskClient, mainRev: number | undefined, extra: Partial<Card> = {}, inspecting = false) => {
+  const { props } = renderCard(client, "copy", extra.rev ?? 1, inspecting);
   flushSync(() => root.render(createElement(ArtifactCard, { ...props, card: { ...props.card, component: "main", ...extra }, mainRev, propsRoom: 300, hydrated: !("srcdoc" in extra) })));
 };
 const toggle = () => host.querySelector<HTMLInputElement>('[role="switch"]');
@@ -560,7 +575,7 @@ it.each([["edited to plain HTML", 2], ["deleted", undefined]])("drops an instanc
   await showProps(resolved(1));
   flushSync(() => toggle()!.click());
   await vi.waitFor(() => expect(propsDrafts.get("copy")?.values).toEqual({ on: false }));
-  instance(client, mainRev);
+  instance(client, mainRev, {}, true);
   expect(toggle()).toBeNull();
   await vi.waitFor(() => expect(propsDrafts.has("copy")).toBe(false));
   bridge({ type: "desk:props-ready", declaration: resolved(1) });
@@ -624,4 +639,190 @@ it("loads a new snapshot when an instance's source changes", async () => {
   await vi.waitFor(() => expect(live()).toBe("visible"));
   flushSync(() => png().dispatchEvent(new Event("load")));
   expect(live()).toBe("hidden");
+});
+
+describe("editing static text", () => {
+  const pick = {
+    type: "desk:element-picked", selector: "body > p", tag: "p", textSnippet: "Plans", outerHtmlSnippet: "<p>Plans</p>",
+    cardId: "other", baseVersion: "forged", newText: "Injected",
+  };
+  const source = { id: "plan", kind: "html", rev: 1, baseVersion: "first", content: "<p>Plans</p>", truncated: false };
+  const button = (label: string) => Array.from(document.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") || b.textContent) === label);
+  const click = (label: string) => flushSync(() => button(label)!.click());
+  const input = () => document.querySelector("textarea");
+  const dialog = () => document.querySelector<HTMLDialogElement>("dialog.text-editor")!;
+  const setup = (raw = source) => {
+    const client = new DeskClient("", "demo");
+    client.online = true;
+    const mark = vi.fn();
+    const inspect = vi.fn();
+    const refresh = vi.fn();
+    const request = vi.fn().mockResolvedValueOnce(Response.json(raw));
+    vi.stubGlobal("fetch", request);
+    const show = (inspecting = false, rev = 1) => flushSync(() => root.render(view(inspecting, rev)));
+    function view(inspecting: boolean, rev: number) {
+      return createElement(ArtifactCard, {
+        ...renderCard(client, "plan", rev, inspecting).props,
+        card: { ...PLAN, srcdoc: undefined, url: "https://desk.test/s/plan", rev },
+        onInspect: (id) => root.render(view(id !== null, rev)),
+        onPicked: inspect,
+        onMark: mark,
+        onApplied: refresh,
+      });
+    }
+    show();
+    return { client, request, mark, inspect, refresh, show };
+  };
+  const preview = async () => {
+    click("Edit text");
+    bridge(pick);
+    await vi.waitFor(() => expect(input()?.value).toBe("Plans"));
+    expect(document.activeElement).toBe(input());
+    expect(button("Preview change")!.disabled).toBe(true);
+    const field = input()!;
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    set.call(field, "<b>Now & then</b>");
+    flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
+    click("Preview change");
+  };
+
+  it("requires a human pick mode and confirmation, then undoes only against the saved version", async () => {
+    const { request, mark, refresh, show } = setup();
+    bridge(pick);
+    expect(mark).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    await preview();
+    bridge(pick);
+    expect(document.querySelector("dialog b")).toBeNull();
+    expect(dialog()?.textContent).toContain("<b>Now & then</b>");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]![0]).toBe("/v1/cards/plan?raw=1&board=demo");
+    request.mockResolvedValueOnce(Response.json({ ...source, rev: 5, baseVersion: "second" }))
+      .mockResolvedValueOnce(Response.json({ ...source, rev: 6, baseVersion: "third" }));
+    click("Save change");
+    await vi.waitFor(() => expect(button("Undo edit")).toBeDefined());
+    show(false, 5);
+    click("Undo edit");
+    await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(mark).not.toHaveBeenCalled();
+    const oldText = source.content;
+    const newText = "<p>&lt;b&gt;Now &amp; then&lt;/b&gt;</p>";
+    expect(request.mock.calls.slice(1).map(([url, init]) => [url, init.method, init.headers["If-Match"], JSON.parse(init.body)])).toEqual([
+      ["/v1/cards/plan?board=demo", "PUT", "first", { kind: "html", content: { oldText, newText } }],
+      ["/v1/cards/plan?board=demo", "PUT", "second", { kind: "html", content: { oldText: newText, newText: oldText } }],
+    ]);
+    expect(new Set(request.mock.calls.slice(1).map(([, init]) => init.headers["Idempotency-Key"])).size).toBe(2);
+  });
+
+  it.each([{ ...source, rev: 2 }, { ...source, content: source.content.repeat(2) }, { ...source, truncated: true }])(
+    "offers a Mark only on request when the source cannot be verified", async (raw) => {
+      const { request, mark, inspect } = setup(raw);
+      click("Edit text");
+      bridge(pick);
+      await vi.waitFor(() => expect(button("Leave a Mark")).toBeDefined());
+      expect(mark).not.toHaveBeenCalled();
+      click("Leave a Mark");
+      expect(inspect).not.toHaveBeenCalled();
+      expect(mark).toHaveBeenCalledWith("plan", expect.objectContaining({ element: expect.objectContaining({ selector: "body > p" }) }));
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps focus and wheel input off the canvas, and clears a natively closed edit", async () => {
+    const { inspect, mark } = setup();
+    const wheel = vi.fn();
+    host.addEventListener("wheel", wheel);
+    await preview();
+    expect(dialog().contains(document.activeElement)).toBe(true);
+    dialog().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 300 }));
+    expect(wheel).not.toHaveBeenCalled();
+    flushSync(() => dialog().close());
+    expect(dialog()).toBeNull();
+    click("Inspect element");
+    bridge(pick);
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it("restores a forced native close during a write and keeps Undo reachable", async () => {
+    const { request } = setup();
+    await preview();
+    let finish!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    click("Save change");
+    const panel = dialog();
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(panel.dispatchEvent(new Event("cancel", { cancelable: true }))).toBe(false);
+    flushSync(() => panel.close());
+    expect(panel.open).toBe(true);
+    finish(Response.json({ ...source, rev: 2, baseVersion: "second" }));
+    await vi.waitFor(() => expect(button("Undo edit")).toBeDefined());
+    expect(panel.open).toBe(true);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    flushSync(() => panel.close());
+    expect(dialog()).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a draft on Back and discards it on Cancel without saving or pinning", async () => {
+    const { request, mark } = setup();
+    await preview();
+    click("Back");
+    expect(input()?.value).toBe("<b>Now & then</b>");
+    click("Cancel");
+    bridge(pick);
+    expect(dialog()).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it("refuses an undo once the saved revision is superseded", async () => {
+    const { show, request } = setup();
+    await preview();
+    request.mockResolvedValueOnce(Response.json({ ...source, rev: 2, baseVersion: "second" }));
+    click("Save change");
+    await vi.waitFor(() => expect(button("Undo edit")).toBeDefined());
+    show(false, 3);
+    expect(button("Undo edit")).toBeUndefined();
+    expect(button("Leave a Mark")).toBeDefined();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("rechecks write access at confirmation and hides editing on a read-only Board", async () => {
+    const { client, request, show, mark } = setup();
+    await preview();
+    client.readonly = true;
+    click("Save change");
+    await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')).not.toBeNull());
+    expect(button("Leave a Mark")).toBeUndefined();
+    expect(mark).not.toHaveBeenCalled();
+    click("Cancel");
+    show();
+    expect(button("Edit text")).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables confirmation when another revision arrives during preview", async () => {
+    const { show, request } = setup();
+    await preview();
+    show(false, 2);
+    expect(button("Save change")).toBeUndefined();
+    expect(button("Leave a Mark")).toBeDefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't replay a refused write or offer undo after a conflict", async () => {
+    const { client, request } = setup();
+    await preview();
+    request.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    click("Save change");
+    await vi.waitFor(() => expect(button("Leave a Mark")).toBeDefined());
+    expect(button("Undo edit")).toBeUndefined();
+    await client.replay();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 });

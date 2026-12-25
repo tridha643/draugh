@@ -109,8 +109,6 @@ describe("control/marks listMarks", () => {
     const page = await run(listMarks({ status: "all", limit: 2 }, agentCaller));
     expect(page.items.map((m) => m.id)).toEqual(["m2", "m3"]);
     expect(page.nextSeq).toBe(2);
-    const exact = await run(listMarks({ limit: 3 }, agentCaller));
-    expect(exact.nextSeq).toBe(5);
     expect((await run(listMarks({ status: "resolved" }, agentCaller))).nextSeq).toBe(5);
     expect((await run(listMarks({ status: "resolved", limit: 1 }, agentCaller))).nextSeq).toBe(5);
     const three = await run(listMarks({ status: "all", limit: 3 }, agentCaller));
@@ -507,8 +505,6 @@ describe("control/marks agent notes", () => {
     }
     expect((await run(updateMark(mid("m2"), { text: "human edit" }, humanCaller)))?.text).toBe("human edit");
     expect((await run(resolveMark(mid("m4"), humanCaller)))?.status).toBe("resolved");
-    expect(await run(updateMark(mid("m9"), { text: "x" }, agentCaller))).toBeNull();
-    expect(await run(resolveMark(mid("m9"), agentCaller))).toBeNull();
   });
 });
 

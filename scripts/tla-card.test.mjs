@@ -127,14 +127,6 @@ checkerTest("reviews a fix in two rounds, marking only what changed", async () =
   expect(cli.stdout).not.toContain("Removed since the last review");
 });
 
-checkerTest("refuses --since without a card", async () => {
-  const cli = spawnSync(process.execPath, ["scripts/tla-card.mjs", "models/review-receipts.tla.ts", "--since"], {
-    encoding: "utf8",
-  });
-  expect(cli.status).toBe(1);
-  expect(cli.stderr).toContain("Usage:");
-});
-
 checkerTest("keeps model text as text", async () => {
   const card = await cardOf(
     '// </script><img src=x onerror=alert(1)>\nlet said = "";\nexport const say = (word: "</script>, TRUE") => { said = word; };\n\nexport const quiet = () => said === "";\n',

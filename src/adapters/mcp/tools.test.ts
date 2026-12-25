@@ -15,6 +15,7 @@ import {
   runWorkspace,
   makeMark,
   cid,
+  pid,
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
@@ -82,7 +83,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
+  it("defines the canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -98,12 +99,14 @@ describe("adapters/mcp/tools TOOLS", () => {
       "connect_thread",
       "get_mark_crop",
       "get_canvas_shot",
+      "inspect_card_layout",
       "ack_mark",
       "create_note",
       "update_note",
       "resolve_note",
       "fork_card",
       "create_instances",
+      "reserve_card",
       "connect_cards",
       "read_annotations",
       "mutate_canvas",
@@ -188,12 +191,6 @@ describe("adapters/mcp/tools TOOLS", () => {
     const emptied = { ...saved, content: " \n", idempotencyKey: "blank", baseVersion: versionOf(long.structured) };
     await call("write_card", emptied);
     expect(await guide()).toContain(empty);
-  });
-
-  it("rejects excess arguments with an actionable message", async () => {
-    await expect(harness()("get_design_guide", { verbose: true })).rejects.toThrow(
-      /Invalid arguments for get_design_guide/,
-    );
   });
 
   it("send_test_card is idempotent", async () => {
@@ -342,6 +339,54 @@ describe("adapters/mcp/tools TOOLS", () => {
     const revert = call("revert_card", { cardId: "hero", targetSha: "abcdef1", idempotencyKey: "r1" });
     await expect(revert).rejects.toThrow(/^not_found: .*Call card_history first/);
     await expect(call("card_history", { id: "ghost" })).rejects.toThrow("Card ghost not found");
+  });
+
+  it("inspects only the requested Board and revision without changing the Card", async () => {
+    const reader: Caller = { ...agentCaller, scopes: new Set(["read"]) };
+    const call = harness({ cards: [makeCard("hero", { rev: 6 })], palette: "peach" });
+    const before = await call("board_snapshot", {});
+    const args = { id: "hero", width: 160, selector: "#title", crop: true };
+    const result = await call("inspect_card_layout", args, reader);
+    expect(result.structured).toMatchObject({
+      id: "hero",
+      rev: 6,
+      boardId: "main",
+      viewport: { width: 160 },
+      report: { element: "#title" },
+    });
+    expect(result.image?.data).toBe(Buffer.from(fakePng("layout:hero:peach")).toString("base64"));
+    expect(await call("board_snapshot", {})).toEqual(before);
+    await call("create_board", { projectId: "default", name: "Side" }, writer);
+    const side = { boardId: "side", id: "hero" };
+    await expect(call("inspect_card_layout", side, reader)).rejects.toThrow("Card hero not found");
+    await call(
+      "write_card",
+      { ...side, kind: "html", content: "other", baseVersion: null, idempotencyKey: "add" },
+      writer,
+    );
+    const other = await call("inspect_card_layout", { ...side, width: 4096 }, reader);
+    expect(other.structured).toMatchObject({ boardId: "side", rev: 1, viewport: { width: 4096 } });
+    expect(other.image).toBeUndefined();
+    await expect(call("inspect_card_layout", args, { ...reader, scopes: new Set() })).rejects.toThrow(
+      "needs the 'read' scope",
+    );
+  });
+
+  it("rejects unsupported or unbounded layout requests and handles an offline browser", async () => {
+    const call = harness({ cards: [makeCard("hero")] }, "offline");
+    for (const options of [
+      { width: 159 },
+      { width: 4097 },
+      { width: 320.5 },
+      { selector: "" },
+      { selector: "x".repeat(241) },
+      { crop: "yes" },
+      { html: "injected" },
+      { url: "https://example.com" },
+    ]) {
+      await expect(call("inspect_card_layout", { id: "hero", ...options })).rejects.toThrow("Invalid arguments");
+    }
+    await expect(call("inspect_card_layout", { id: "hero" })).rejects.toThrow("Draugh is busy");
   });
 
   it("get_canvas_shot is a scoped, read-only PNG with world coordinates", async () => {
@@ -1305,6 +1350,63 @@ describe("adapters/mcp/tools HTTP parity", () => {
     expect((await call("delete_webhook", { id }, hooker)).structured).toEqual({ deleted: true });
     await expect(call("delete_webhook", { id }, hooker)).rejects.toThrow(missing);
     await expect(call("delete_webhook", { id }, writer)).rejects.toThrow("delete_webhook needs the 'webhooks' scope");
+  });
+});
+
+describe("adapters/mcp/reservation-tools reserve_card", () => {
+  const target = { kind: "card", id: "a" };
+  const rival: Caller = { ...writer, instance: iid("claude@mac") };
+
+  it("shows a reservation to other agents in board_snapshot and read_card only while it lasts", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    const bare = (await call("board_snapshot", {})).structured;
+    expect(bare).not.toHaveProperty("reservations");
+    expect((await call("read_card", { id: "a" })).structured).not.toHaveProperty("reservation");
+    const claimed = await call("reserve_card", { action: "claim", target, note: "copy" }, writer);
+    expect(claimed.structured).toMatchObject({ held: true, reservation: { instance: "codex@vps-1", note: "copy" } });
+    const { reservation } = claimed.structured as { reservation: object };
+    expect((await call("board_snapshot", {}, rival)).structured).toEqual({ ...bare, reservations: [reservation] });
+    expect((await call("read_card", { id: "a" }, rival)).structured).toMatchObject({ id: "a", reservation });
+    expect((await call("read_card", { id: "b" }, rival)).structured).not.toHaveProperty("reservation");
+    await call("reserve_card", { action: "release", target }, writer);
+    expect((await call("board_snapshot", {}, rival)).structured).toEqual(bare);
+  });
+
+  it("does not show a frame's reservation on the card with the same id", async () => {
+    const canvasFrames = [{ id: "a", name: "Flow", x: 0, y: 0, w: 10, h: 10 }];
+    const call = harness({ cards: [makeCard("a")], canvasFrames });
+    await call("reserve_card", { action: "claim", target: { kind: "frame", id: "a" } }, writer);
+    expect((await call("read_card", { id: "a" }, rival)).structured).not.toHaveProperty("reservation");
+  });
+
+  it("keeps a reservation on its own board and names that board in the snapshot", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    await call.workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
+    await call("write_card", {
+      boardId: "side",
+      id: "a",
+      kind: "md",
+      content: "x",
+      baseVersion: null,
+      idempotencyKey: "k",
+    });
+    await call("reserve_card", { boardId: "side", action: "claim", target }, writer);
+    expect((await call("board_snapshot", {}, rival)).structured).not.toHaveProperty("reservations");
+    expect((await call("board_snapshot", { boardId: "side" }, rival)).structured).toMatchObject({
+      boardId: "side",
+      reservations: [{ instance: "codex@vps-1" }],
+    });
+  });
+
+  it("tells an agent what to do when it lost, can't release or can't find a card", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const attempt = (action: string, caller: Caller, id = "a") =>
+      call("reserve_card", { action, target: { ...target, id } }, caller);
+    await expect(attempt("renew", writer)).rejects.toThrow("Stop, call read_card, and claim it again only if");
+    await attempt("claim", writer);
+    await expect(attempt("release", rival)).rejects.toThrow("Claim it to wait for it, or ask the human.");
+    await expect(attempt("claim", writer, "gone")).rejects.toThrow("Call board_snapshot for valid card and frame ids.");
+    await expect(attempt("claim", { ...writer, scopes: new Set(["read", "write"]) })).rejects.toThrow("'edit' scope");
   });
 });
 

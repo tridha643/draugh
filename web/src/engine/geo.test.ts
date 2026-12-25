@@ -11,7 +11,7 @@ import { primitiveToInk } from "./agentCanvas";
 import { toInkShape, toPrimitive } from "./server-sync/inkDecode";
 import { regionMark } from "./generate";
 import { insideClosedShape } from "./bucketFill";
-import { hitTestShape } from "./inkHitTest";
+import { hitTestInkSegment, hitTestShape } from "./inkHitTest";
 import { portPoint, snapTargets } from "./snapTargets";
 
 const base = { id: "node", seed: 7, x1: 110, y1: 120, x2: 10, y2: 20 };
@@ -36,6 +36,13 @@ it.each(GEO_KINDS)("renders %s as real paths on both ink layers", (kind) => {
   );
   expect(filled).toContain('opacity="0.38"');
   expect(filled).not.toMatch(/NaN|undefined|Infinity/);
+});
+
+it("selects and erases the visible cloud curve instead of its control polygon", () => {
+  const cloud = { ...base, kind: "cloud", x1: 0, y1: 0, x2: 1000, y2: 800 } as const;
+  expect(hitTestShape(cloud, { x: 130, y: 311 }, 2)).toBe(true);
+  expect(hitTestInkSegment(cloud, { x: 129, y: 311 }, { x: 131, y: 311 }, 2)).toBe(true);
+  expect(hitTestShape(cloud, { x: 140, y: 320 }, 2)).toBe(false);
 });
 
 it("uses the outline for selection, bucket fill, snapping and review crops", () => {

@@ -11,6 +11,7 @@ import {
 import { withCardDiagnostics } from "../card-render/markdown-card.ts";
 import { defineTool, READ_ONLY, defineBoardTool, LOCAL_UPDATE, DESTRUCTIVE, HUMAN_ONLY } from "./tool-definition.ts";
 import { NoArgs, OptionalBoardId, CardIdArg, IdempotencyKeyArg } from "./tool-schemas.ts";
+import { cardReservation } from "./reservation-tools.ts";
 import { jsonResult, requireFound, cardNotFound } from "./tool-output.ts";
 
 export const getDesignGuideTool = defineTool({
@@ -41,7 +42,8 @@ export const sendTestCardTool = defineBoardTool({
 export const readCardTool = defineBoardTool({
   name: "read_card",
   title: "Read card",
-  description: "Read a card and its baseVersion. If truncated, request raw=true before replacing the full body.",
+  description:
+    "Read a card, its baseVersion and any reservation by an agent. If truncated, request raw=true before replacing the full body.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({
@@ -54,7 +56,8 @@ export const readCardTool = defineBoardTool({
   }),
   run: async (a, h, caller) => {
     const { id, ...opts } = a;
-    return jsonResult(requireFound(await h.getCard(id, opts, caller), cardNotFound(id)));
+    const [card, reserved] = await Promise.all([h.getCard(id, opts, caller), cardReservation(id, h, caller)]);
+    return jsonResult({ ...requireFound(card, cardNotFound(id)), ...reserved });
   },
 });
 

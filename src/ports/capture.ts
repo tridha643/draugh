@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CanvasShot, CaptureStatus } from "../domain/api.ts";
+import type { LayoutOptions, LayoutCapture } from "../domain/card-layout.ts";
 import type { Bounds } from "../domain/geo.ts";
 import type { BoardState, CardRecord, Palette } from "../domain/board.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
@@ -13,6 +14,11 @@ export interface CaptureServiceShape {
     palette: Palette,
     scale?: SnapshotScale,
   ) => Effect.Effect<Uint8Array, UnavailableError>;
+  readonly inspectLayout: (
+    card: CardRecord,
+    palette: Palette,
+    options: LayoutOptions,
+  ) => Effect.Effect<LayoutCapture, UnavailableError>;
   readonly renderCanvas: (board: BoardState, bounds: Bounds) => Effect.Effect<CanvasShot, UnavailableError>;
   readonly renderMarkCrop: (mark: MarkRecord, board: BoardState) => Effect.Effect<Uint8Array, UnavailableError>;
 }

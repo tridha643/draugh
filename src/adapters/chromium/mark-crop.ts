@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect";
 import { refBounds, unionBounds } from "../../domain/placement.ts";
 import { shapeBounds } from "../../domain/canvas.ts";
+import { MAX_VIEWPORT } from "../../domain/card-layout.ts";
 import type { Bounds } from "../../domain/geo.ts";
 import type { BoardState, CardRecord, Palette } from "../../domain/board.ts";
 import type { CanvasShape } from "../../domain/canvas-shapes.ts";
@@ -15,9 +16,8 @@ import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 
 export const DEVICE_SCALE_FACTOR = 2;
 const CROP_PADDING = 24;
-const SHOT_SIDE = 1_568;
+export const SHOT_SIDE = 1_568;
 export const ASSET_ORIGIN = "https://capture.invalid";
-const MAX_VIEWPORT = 4_096;
 
 const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
 
@@ -47,7 +47,9 @@ const imageFields = Schema.decodeUnknownOption(
   ),
 );
 
-const imageBody = (card: CardRecord): string => {
+type PrintableCard = Pick<CardRecord, "id" | "kind" | "content" | "title" | "kits" | "meta">;
+
+const imageBody = (card: PrintableCard): string => {
   const { url, alt: description } = Option.getOrUndefined(imageFields(card.content)) ?? {};
   const alt = escapeHtml(description || card.title);
   if (!url?.startsWith("/a/"))
@@ -63,7 +65,7 @@ const APPLY_PROPS = `<script>addEventListener("DOMContentLoaded", () => {
   } catch {}
 });</script>`;
 
-export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
+export const cardMarkup = async (card: PrintableCard, palette: Palette): Promise<string> => {
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>${APPLE_FONT_STAND_IN}`;
   const body =
     card.kind === "image" ? imageBody(card) : await cardBody(card, card.kind === "trace" ? "" : ASSET_ORIGIN);
@@ -149,6 +151,13 @@ export const sceneJob = (size: ReturnType<typeof sceneSize>, palette: Palette, c
 
 const cardFrameHtml = async (card: CardRecord, palette: Palette, left: number, top: number): Promise<string> =>
   `<iframe sandbox="allow-scripts" srcdoc="${escapeHtml(await cardMarkup(card, palette))}" style="left:${left}px;top:${top}px;width:${card.frame.w}px;height:${card.frame.h}px"></iframe>`;
+
+export const layoutJob = async (card: CardRecord, palette: Palette, width?: number): Promise<RenderJob> => {
+  const w = viewportSize(width ?? card.frame.w);
+  const h = viewportSize(card.frame.h);
+  const frame = await cardFrameHtml({ ...card, frame: { ...card.frame, w, h } }, palette, 0, 0);
+  return sceneJob({ width: w, height: h, scale: 1 }, palette, frame);
+};
 
 export const cardJob = async (card: CardRecord, palette: Palette, snapshotScale: SnapshotScale): Promise<RenderJob> => {
   const { w, h } = card.frame;

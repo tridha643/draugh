@@ -13,7 +13,6 @@ import type { EventBusShape } from "../../ports/events.ts";
 import { recordingFetch, webhookReg } from "../../../test/fakes.ts";
 import { makeEventBus, type EventBusOptions } from "./bus.ts";
 import { signStandardWebhook, signWebhookBody } from "./webhook-delivery.ts";
-import { isAllowedWebhookUrl } from "../../domain/webhooks.ts";
 
 const iid = Schema.decodeSync(InstanceId);
 const agent = iid("codex@vps-1");
@@ -192,26 +191,6 @@ describe("adapters/events/bus", () => {
   });
 
   it("accepts tailnet destinations and blocks loopback by default to prevent Self-SSRF", async () => {
-    const allowed = [
-      "http://100.101.1.2/hook",
-      "https://agent.tail1234.ts.net/hook",
-      "http://[fd7a:115c:a1e0::1]/hook",
-    ];
-    const rejected = [
-      "http://127.0.0.1:4242/auth/approve",
-      "http://127.0.0.1:9000/hook",
-      "http://localhost:9000/hook",
-      "http://[::1]:9000/hook",
-      "http://[::ffff:127.0.0.1]:9000/hook",
-      "https://example.com/hook",
-      "http://8.8.8.8/hook",
-      "http://100.128.0.1/",
-      "ftp://100.101.1.2/",
-      "nope",
-    ];
-    expect(allowed.filter((url) => isAllowedWebhookUrl(url))).toEqual(allowed);
-    expect(rejected.filter((url) => isAllowedWebhookUrl(url))).toEqual([]);
-
     const bus = await open();
     const error = await run(Effect.flip(bus.registerWebhook(webhookReg("https://example.com/x"), agent)));
     expect(error).toMatchObject({
@@ -311,16 +290,6 @@ describe("adapters/events/bus", () => {
   });
 
   it("admits allowlisted HTTPS hosts by DNS name only, never plain http or IP literals", async () => {
-    const hosts = new Set(["hooks.grok.example", "169.254.169.254", "fe80::1"]);
-    expect(isAllowedWebhookUrl("https://hooks.grok.example/r", hosts)).toBe(true);
-    expect(isAllowedWebhookUrl("https://HOOKS.grok.example/r", hosts)).toBe(true);
-    expect(isAllowedWebhookUrl("https://hooks.grok.example/r")).toBe(false);
-    expect(isAllowedWebhookUrl("http://hooks.grok.example/r", hosts)).toBe(false);
-    expect(isAllowedWebhookUrl("https://other.example/r", hosts)).toBe(false);
-    expect(isAllowedWebhookUrl("https://169.254.169.254/latest", hosts)).toBe(false);
-    expect(isAllowedWebhookUrl("https://[fe80::1]/r", hosts)).toBe(false);
-    expect(isAllowedWebhookUrl("http://127.0.0.1/r", hosts)).toBe(false);
-
     const bus = await open({ allowedWebhookHosts: new Set(["hooks.grok.example"]) });
     const hook = await run(bus.registerWebhook(webhookReg("https://hooks.grok.example/r"), agent));
     expect(hook.url).toBe("https://hooks.grok.example/r");

@@ -39,7 +39,6 @@ describe("domain/canvas shapeBounds", () => {
   it("boxes text above its baseline by its longest line", () => {
     const text: CanvasShape = { id: "t", seed: 1, kind: "text", x: 10, y: 50, text: "ab\nabcd", size: 20 };
     expect(shapeBounds(text)).toEqual({ x: 10, y: 30, w: 40, h: 50 });
-    expect(shapeBounds({ ...text, fontFamily: "excalidraw" }).w).toBe(40);
     expect(shapeBounds({ ...text, fontFamily: "sans" }).w).toBe(40);
     expect(shapeBounds({ ...text, fontFamily: "mono" }).w).toBe(48);
     expect(shapeBounds({ ...text, fontFamily: "tldraw" }).w).toBe(44);
@@ -55,7 +54,6 @@ describe("domain/canvas shapeBounds", () => {
     expect(shapeBounds(rough("l", "line", span, { curve }))).toEqual({ x: 0, y: 0, w: 100, h: 25 });
     expect(shapeBounds(rough("l", "line", span, { curve, routing: "curved" }))).toEqual({ x: 0, y: 0, w: 100, h: 25 });
     expect(shapeBounds(rough("l", "line", span, { curve, routing: "straight" }))).toEqual({ x: 0, y: 0, w: 100, h: 0 });
-    expect(shapeBounds(rough("l", "line", span, { curve, routing: "elbow" }))).toEqual({ x: 0, y: 0, w: 100, h: 0 });
   });
 
   it("finds a curve's interior extreme from both ends and the control", () => {

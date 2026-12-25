@@ -17,7 +17,16 @@ import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
 import type { CardKind, CardMeta, HtmlKit } from "../domain/card-meta.ts";
 import type { Edge, EdgeChange } from "../domain/card-edges.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
-import type { BadRequestError, ConflictError, InternalError, NotFoundError, PayloadTooLargeError } from "./errors.ts";
+import type { Hold } from "../domain/reservation-hold.ts";
+import type { Reservation, ReservationTarget } from "../domain/reservations.ts";
+import type {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  InternalError,
+  NotFoundError,
+  PayloadTooLargeError,
+} from "./errors.ts";
 
 export interface CommitCardInput {
   readonly id: CardId;
@@ -98,7 +107,7 @@ export interface BoardStoreShape {
     patch: PatchFrameRequest,
     author: InstanceId,
     eventOf?: MutationEvent<CardSummary | null>,
-  ) => Effect.Effect<CardSummary | null, BadRequestError | InternalError>;
+  ) => Effect.Effect<CardSummary | null, BadRequestError | ConflictError | InternalError>;
   readonly syncAutoFitHeight: (
     id: CardId,
     height: number | undefined,
@@ -156,11 +165,11 @@ export interface BoardStoreShape {
     eventOf?: MutationEvent<EdgeUpdate>,
   ) => Effect.Effect<EdgeUpdate, BadRequestError | NotFoundError | InternalError>;
   readonly updateCanvas: <A extends CanvasEdit>(
-    change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
+    change: (latest: Scene, seq: number) => Effect.Effect<A, BadRequestError | NotFoundError | ConflictError>,
     message: string,
     author: InstanceId,
     eventOf?: MutationEvent<A & { readonly seq: number }>,
-  ) => Effect.Effect<A & { readonly seq: number }, BadRequestError | NotFoundError | InternalError>;
+  ) => Effect.Effect<A & { readonly seq: number }, BadRequestError | NotFoundError | ConflictError | InternalError>;
   readonly setHumanCanvas: (
     ink: ReadonlyArray<CanvasShape>,
     frames: ReadonlyArray<CanvasFrame>,
@@ -171,6 +180,11 @@ export interface BoardStoreShape {
   readonly updateTrace: (
     update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>,
   ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
+  readonly readReservations: (now: string) => Effect.Effect<ReadonlyArray<Reservation>, InternalError>;
+  readonly changeReservation: (
+    target: ReservationTarget,
+    change: (saved: Hold | null, isOnBoard: boolean) => Hold | null | ConflictError | ForbiddenError | NotFoundError,
+  ) => Effect.Effect<Hold | null, ConflictError | ForbiddenError | InternalError | NotFoundError>;
 }
 
 export const readBoardMeta = (store: BoardStoreShape): Effect.Effect<BoardSummary, InternalError> =>

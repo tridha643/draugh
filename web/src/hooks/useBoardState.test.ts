@@ -184,6 +184,7 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 it("does not signal readiness to a new viewer when the old board finishes loading", async () => {
@@ -213,12 +214,12 @@ it("ignores the discarded Strict Mode load when it arrives after a local edit", 
   const first = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const fetch = vi.fn(async () => Response.json({}))
+  const fetch = vi.fn(async (_url: string) => Response.json({}))
     .mockReturnValueOnce(first)
     .mockResolvedValueOnce(Response.json({ cards: [], seq: 2 }));
   vi.stubGlobal("fetch", fetch);
   const { now } = await mountBoard(true);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/v1/board", "/v1/board", "/v1/reservations"]);
   flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
   finish(Response.json({ cards: [], seq: 1, readonly: true }));
   await settle();
@@ -226,6 +227,53 @@ it("ignores the discarded Strict Mode load when it arrives after a local edit", 
   expect(now().present().ink).toEqual([SHAPE]);
   expect(now().canUndo).toBe(true);
   expect(now().client.readonly).toBe(false);
+});
+
+it.each(["bob@desk", null])("refreshes but stops editing when the writable owner changes to %s", async (owner) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ seq: 1 }, { headers: { "X-Draugh-Layout-Owner": "ann@desk" } }))
+    .mockImplementation(async () => Response.json({ seq: 5, readonly: !owner, cards: [{ id: "new" }] },
+      { headers: owner ? { "X-Draugh-Layout-Owner": owner } : {} }));
+  vi.stubGlobal("fetch", fetch);
+  const { now } = await mountBoard();
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  const key = sessionStorage.key(0)!;
+  const backup = sessionStorage.getItem(key);
+  expect(key).toContain("ann@desk");
+  await now().refresh();
+  await vi.waitFor(() => expect(now().readonly).toBe(true));
+  expect(now().board).toMatchObject({ seq: 5, cards: [{ id: "new" }], ink: [] });
+  expect(now().client.layout.snapshot()).toBe(owner ? "account-changed" : null);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  expect(now().present().ink).toEqual([]);
+  expect(now().canUndo).toBe(false);
+  await now().refresh();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/v1/board", "/v1/reservations", "/v1/board", "/v1/board"]);
+  expect(sessionStorage.getItem(key)).toBe(backup);
+  expect(sessionStorage.length).toBe(1);
+});
+
+it("uses the latest inline event as the base and freezes it while layout edits are pending", async () => {
+  let emit!: (seq: number) => void;
+  vi.stubGlobal("EventSource", class {
+    onmessage?: (message: object) => void;
+    constructor() {
+      emit = (seq) => this.onmessage?.({ type: "card.frame", lastEventId: String(seq),
+        data: JSON.stringify({ seq, type: "card.frame", cardId: "hero", frame: { x: seq } }) });
+    }
+    addEventListener(): void {}
+    close(): void {}
+  });
+  vi.stubGlobal("fetch", async () => Response.json({ seq: 1, cards: [{ id: "hero" }] },
+    { headers: { "X-Draugh-Layout-Owner": "ann@desk" } }));
+  const { now } = await mountBoard();
+  flushSync(() => emit(2));
+  expect(now().present().seq).toBe(2);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  flushSync(() => emit(3));
+  expect(now().present().seq).toBe(3);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE, { ...SHAPE, id: "second" }] }));
+  expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!).seq).toBe(2);
 });
 
 it("keeps a move undoable after a save echo while accepting another editor's moves", async () => {
@@ -319,6 +367,55 @@ describe("saving the canvas while others draw", () => {
     const present = state.present();
     flushSync(() => state.commitBoard({ ...present, ink: [...present.ink.filter((s) => !ink.some((next) => next.id === s.id)), ...ink] }));
   };
+
+  it("backs up the diff before debounce, keeps a later undo through the response and offers recovery on reload", async () => {
+    const saves: ((response: Response) => void)[] = [];
+    const existing = box("keep");
+    const headers = { "X-Draugh-Layout-Owner": "tri@mac" };
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      return Response.json(saves.length ? { seq: 2, ink: [existing, SHAPE] } : { seq: 1, ink: [existing] }, { headers });
+    });
+    const { now } = await mountBoard();
+    const stored = () => JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!);
+    draw(now(), SHAPE);
+    expect(saves).toHaveLength(0);
+    expect(stored().canvas.upsertShapes).toEqual([SHAPE]);
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    flushSync(() => now().undo());
+    expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
+    saves[0]!(Response.json({ seq: 2 }));
+    await vi.waitFor(() => expect(stored().seq).toBe(2));
+    expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
+    flushSync(() => root?.unmount());
+    saves[1]!(new Response(null, { status: 403 }));
+    const reloaded = await mountBoard();
+    expect(reloaded.now().client.layout.snapshot()).toMatchObject({ raw: JSON.stringify(stored()) });
+    expect(saves).toHaveLength(2);
+    expect(reloaded.now().present().ink).toEqual([existing, SHAPE]);
+  });
+
+  it("retains the undo of a pagehide copy until the final ordered save answers", async () => {
+    const saves: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      return Response.json({ seq: 1 }, { headers: { "X-Draugh-Layout-Owner": "tri@mac" } });
+    });
+    const { now } = await mountBoard();
+    draw(now(), box("first"));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    draw(now(), box("extra"));
+    window.dispatchEvent(new Event("pagehide"));
+    flushSync(() => now().undo());
+    saves[0]!(Response.json({ seq: 2 }));
+    await settle();
+    const raw = sessionStorage.getItem(sessionStorage.key(0)!)!;
+    expect(JSON.parse(raw).canvas.deleteShapeIds).toContain("extra");
+    saves[1]!(Response.json({ seq: 3 }));
+    await vi.waitFor(() => expect(saves).toHaveLength(3));
+    saves[2]!(Response.json({ seq: 4 }));
+    await vi.waitFor(() => expect(sessionStorage.length).toBe(0));
+  });
 
   it.each(["create", "erase", "redo"])("preserves local %s history across an unrelated agent draw", async (action) => {
     const server = liveServer("a");
@@ -507,7 +604,6 @@ it("lets a constrained auto card grow when the card below moves away and restore
   window.dispatchEvent(new Event("pagehide"));
   await now().client.cardWritesSettled();
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
-  await now().client.cardWritesSettled();
 });
 
 it("sends a move that waits for an earlier one when the page closes", async () => {

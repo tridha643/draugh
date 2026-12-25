@@ -271,6 +271,7 @@ describe("extensions/draugh registration", () => {
       "draugh_list_marks",
       "draugh_get_mark_crop",
       "draugh_ack_mark",
+      "draugh_reserve_card",
       "draugh_focus_viewport",
       "draugh_upload_asset",
       "draugh_list_projects",
@@ -281,8 +282,6 @@ describe("extensions/draugh registration", () => {
     const workspaceTools = ["get_design_guide", "upload_asset", "list_projects", "create_board"];
     for (const [name, tool] of tools) {
       expect(tool.label).toMatch(/^Draugh /);
-      expect(tool.description.length).toBeGreaterThan(40);
-      expect(tool.promptSnippet.length).toBeGreaterThan(20);
       expect(tool.parameters.type).toBe("object");
       for (const guideline of tool.promptGuidelines ?? []) expect(guideline).toContain("draugh_");
       const scoped = !workspaceTools.includes(name.replace("draugh_", ""));
@@ -447,7 +446,6 @@ describe("extensions/draugh HTTP wiring", () => {
   it("honors Pi cancellation before reading a file or posting a write", async () => {
     const { tools } = loadExtension({});
     const write = tools.get("draugh_write_card");
-    expect(write).toBeDefined();
     const { ctx } = makeContext(tempDir());
     const stop = new Error("Cancelled by Pi");
     await expect(write?.execute("id", { path: "missing.md" }, AbortSignal.abort(stop), undefined, ctx)).rejects.toBe(
@@ -535,7 +533,7 @@ describe("extensions/draugh HTTP wiring", () => {
     );
     expect(scoped.marks.map((mark) => mark.id)).toEqual(["m1"]);
 
-    expect(jsonOf<{ focused: boolean }>(await run("focus_viewport", { cardId: "a" }))).toMatchObject({});
+    await run("focus_viewport", { cardId: "a" });
     await expect(run("focus_viewport", { cardId: "nope" })).rejects.toThrow("not_found");
   });
 
@@ -630,6 +628,23 @@ describe("extensions/draugh HTTP wiring", () => {
     writeFileSync(join(ctx.cwd, "big.mp4"), "");
     truncateSync(join(ctx.cwd, "big.mp4"), 16 * 1024 * 1024 + 1);
     expect((await sent({}, "upload_asset", { path: "big.mp4" })).body.byteLength).toBe(16 * 1024 * 1024 + 1);
+  });
+
+  it("reserves with an agent token, and without one only lists what others reserved", async () => {
+    const { url, auth } = await startDraugh();
+    const { ctx } = makeContext(tempDir());
+    const agent = loadExtension({ DRAUGH_URL: url, DRAUGH_TOKEN: await enrollAgent(auth) });
+    const person = loadExtension({ DRAUGH_URL: url });
+    const reserve = { action: "claim", target: { kind: "card", id: "plan" } };
+    await agent.run("draugh_write_card", { id: "plan", kind: "md", content: "x" }, ctx);
+    expect(jsonOf(await agent.run("draugh_reserve_card", reserve, ctx))).toMatchObject({ held: true });
+    const list = async () => jsonOf(await person.run("draugh_reserve_card", { action: "list" }, ctx));
+    expect(await list()).toMatchObject({ reservations: [{ instance: "pi@test" }] });
+    await expect(person.run("draugh_reserve_card", reserve, ctx)).rejects.toThrow("An agent needs its own token");
+    await expect(person.run("draugh_reserve_card", { ...reserve, action: "release" }, ctx)).rejects.toThrow(
+      "It may have a new holder.",
+    );
+    expect(await list()).toMatchObject({ reservations: [{ instance: "pi@test" }] });
   });
 
   it("creates a board, makes it active, and scopes later calls to it unless boardId says otherwise", async () => {
@@ -804,6 +819,9 @@ describe("extensions/draugh request shape", () => {
     expect(await route("ack_mark", { id: "m 1", status: "seen", body: "on it" })).toBe(
       'POST /v1/marks/m%201/reply {"status":"seen","body":"on it"}',
     );
+    const claim = { action: "claim", target: { kind: "card", id: "a" } };
+    expect(await route("reserve_card", claim)).toBe(`POST /v1/reservations ${JSON.stringify(claim)}`);
+    expect(await route("reserve_card", { action: "list" })).toBe("GET /v1/reservations");
     expect(await route("focus_viewport", { cardId: "a" })).toBe('POST /v1/viewport/focus {"cardId":"a"}');
   });
 

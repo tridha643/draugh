@@ -5,7 +5,6 @@ import type { BoardState } from "./board.ts";
 import {
   BoardId,
   CreateProjectRequest,
-  DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
   FeedQuery,
   UpdateBoardRequest,
@@ -53,7 +52,6 @@ describe("domain/workspace", () => {
         },
       ],
     });
-    expect([DEFAULT_PROJECT_ID, DEFAULT_BOARD_ID]).toEqual(["default", "main"]);
   });
 
   it("parses slug ids and rejects everything else", () => {

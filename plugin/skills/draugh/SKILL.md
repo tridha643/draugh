@@ -5,8 +5,6 @@ description: Publish and revise Cards on Draugh through Claude Code. Use for Boa
 
 # Draugh
 
-Publish cards on Draugh and reply to human marks in place.
-
 ## How marks reach you
 
 The monitor runs `draugh watch --marks` with the session’s DRAUGH_URL, DRAUGH_TOKEN and optional
@@ -16,9 +14,8 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Steps
 
-1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
-   from `read_card`.
-2. **Read the guide.** Call `get_design_guide` once per session before publishing.
+1. **Orient.** `board_snapshot` lists cards, frames, edges and open marks. `read_card` returns a body.
+2. Call `get_design_guide` once per session before publishing.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
    Explain with a picture per card and at most two sentences. Keep asides in chat. For editable
    diagrams, use `mutate_canvas` with Excalidraw or tldraw shapes in a named frame. Skip the
@@ -36,12 +33,12 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Cards
 
-One card holds one artifact. Pick the kind by what you are showing:
+Use one artifact per card.
 
 | Kind | Use it for |
 | --- | --- |
 | `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
-| `html` | Custom diagrams, UI sketches, charts, interactive widgets, video, or `issues`/`slides` kits. |
+| `html` | Diagrams, UI, charts, widgets, video or `issues`/`slides` kits. |
 | `diff` | A unified or git patch, rendered as a code review. |
 | `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |
 | `terminal` | Raw command output, ANSI colors included. |
@@ -56,15 +53,17 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 
 ## Concurrency
 
-- Create with `baseVersion: null`. Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
-- For one unique literal match, pass `content: {oldText, newText}` if supported. Else send the full body.
-- On conflict (409), call `read_card`, reapply the edit and use the new version and a fresh `idempotencyKey`.
-- Reuse the key for an identical retry to replay the first result.
+- Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
+- For one unique literal match use `content: {oldText, newText}` where supported, else send the full body.
+- On 409, `read_card`, reapply and use the new version and a fresh `idempotencyKey`.
+- Reuse a key only for an identical retry.
+- Use `reserve_card` to claim and release a Card or Frame. Retry later on `held: false`.
+  Holds are advisory. Sessions with one grant are one agent.
 
 ## Layout
 
-- Give work that needs its own review a linked native card with `edges`. Put the decision and
-  next action on the parent. Give siblings distinct titles that make sense in any order.
+- Link work needing separate review with `edges`. Keep decisions and next steps on the parent.
+  Give siblings distinct titles.
   Aim for up to six cards. Use `create_board` for another topic.
 - Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
 - `draugh design-sync <folder>` keeps a Card per HTML file. Edit the files.
@@ -72,9 +71,10 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
   Instances follow the source and keep their own values.
 - Lineage edges form a tree. `connect_cards` rejects a second parent or a cycle (400).
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
-- Check layout with `get_canvas_shot` and world `bounds` {x, y, w, h}. It returns a PNG and pixel mapping.
-- Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`, or
-  `style: "flow"` in `connect_cards`. Use `smooth` to stop.
+- Use `inspect_card_layout` with `id`, optional `width`, CSS `selector` and `crop: true` for a PNG.
+  Check clipping and broken assets. `blockedAssets` are unverified offline. For canvas PNGs use `get_canvas_shot` with world `bounds` {x, y, w, h}.
+- Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
+  For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 
 ## Marks
 

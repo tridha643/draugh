@@ -10,6 +10,7 @@ import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { type BadRequestError, ConflictError, type InternalError, NotFoundError } from "../../ports/errors.ts";
 import { BoardStore, type BoardStoreShape, type Submission } from "../../ports/board-store.ts";
 import { resolveSubmittedMarks } from "../../ports/review.ts";
+import { frameWrites } from "./card-frames.ts";
 import { cardWrites } from "./cards.ts";
 import { syncCanvasChanges } from "./canvas.ts";
 import { boardKey, runDatabaseCall } from "./database.ts";
@@ -25,6 +26,7 @@ import {
 } from "./mark-rows.ts";
 import { readScene } from "./tables.ts";
 import { readCardChecked, readCardRow } from "./card-rows.ts";
+import { boardReservations } from "./reservations.ts";
 import { makeSnapshotReader } from "./snapshot-reader.ts";
 
 const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
@@ -69,6 +71,8 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
     getCard,
     getCards,
     ...cardWrites(mutate),
+    ...boardReservations(sql, key, requireOpen),
+    ...frameWrites(mutate),
     contentAt: (id, sha) =>
       runDatabaseCall(async () => {
         const card = await readCardChecked(sql, key, id);
@@ -183,9 +187,9 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         return seq;
       }, eventOf),
     updateCanvas: (change, message, author, eventOf) =>
-      mutate(async ({ tx, commit, seq }) => {
+      mutate(async ({ tx, commit, seq, currentSeq }) => {
         const latest = await readScene(tx, key);
-        const edit = await Effect.runPromise(Effect.result(change(latest)));
+        const edit = await Effect.runPromise(Effect.result(change(latest, currentSeq)));
         if (Result.isFailure(edit)) return new Refusal(edit.failure);
         const delta = await syncCanvasChanges(tx, key, seq, edit.success);
         await commit(delta, message, author);

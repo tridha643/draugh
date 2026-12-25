@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { join } from "node:path";
 import { setInterval } from "node:timers/promises";
 import { Predicate } from "effect";
 import { createRenderTokenCodec } from "../adapters/http/render-token.ts";
@@ -103,6 +104,10 @@ export const serveBoards = async ({ env, io, runtime, workspace, held }: Runtime
   });
   const desk = createDeskHttpServer({
     workspace,
+    renderPdf: async (cards, palette) => {
+      const { renderCardPdf } = await import("../adapters/chromium/card-pdf.ts");
+      return renderCardPdf(cards, palette, join(env.boardDir, "assets"));
+    },
     relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
     auth: await runtime.runPromise(makeAuthHandlers),
     mcpUrl: env.remoteMcp?.url,

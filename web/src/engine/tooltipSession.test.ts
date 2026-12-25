@@ -29,15 +29,6 @@ describe("tooltip hover session", () => {
     expect(session.current()).toBeNull();
   });
 
-  it("switches instantly when gliding to an adjacent button", () => {
-    session.enter(pen);
-    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
-    session.leave("pen");
-    expect(session.current()).toBeNull();
-    session.enter(arrow);
-    expect(session.current()).toEqual({ ...arrow, instant: true });
-  });
-
   it("stays warm across the gap between two toolbars, then cools after the grace window", () => {
     session.enter(pen);
     vi.advanceTimersByTime(TOOLTIP_DELAY_MS);

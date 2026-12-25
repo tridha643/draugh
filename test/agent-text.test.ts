@@ -73,8 +73,6 @@ describe("docs and prompts name the live tool surface", () => {
       expect(text).toContain("Start with one idea");
       expect(text).toContain("Use one self-contained card for most questions");
       expect(text).toContain("named frame");
-      expect(text).not.toContain("Lead with a visual for explanations");
-      expect(text).not.toContain("Start with one self-contained card");
     }
   });
 
@@ -90,7 +88,6 @@ describe("docs and prompts name the live tool surface", () => {
     const publishing = section(DESIGN_GUIDE_MARKDOWN, "Publishing");
     const list = publishing.slice(publishing.indexOf("Via MCP tools"), publishing.indexOf("Via CLI"));
     expect(toolMentions(list)).toEqual(TOOL_NAMES);
-    expect(PALETTES).toEqual(["light", "peach", "black", "night", "claude"]);
     const guide = DESIGN_GUIDE_MARKDOWN.replaceAll(/\s+/g, " ");
     expect(guide).toContain(`all five Draugh palettes (${PALETTES.join(", ")})`);
     expect(guide).toContain("Light, Cream Peach, Black, Night, and Claude");

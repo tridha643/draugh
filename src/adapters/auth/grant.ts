@@ -1,7 +1,7 @@
 import type { Caller, IssueGrantRequest } from "../../domain/api.ts";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import type { Scope } from "../../domain/board.ts";
-import { AGENT_SCOPES, cardScope, grantScopes } from "../../domain/permissions.ts";
+import { AGENT_SCOPES, BUILT_IN_INSTANCES, cardScope, grantScopes } from "../../domain/permissions.ts";
 import type { AgentGrant } from "../../ports/auth.ts";
 
 export const REMOTE_SCOPES: ReadonlySet<string> = new Set(AGENT_SCOPES);
@@ -31,7 +31,7 @@ export const directGrant = (
   approver: InstanceId,
   current: string | undefined,
 ): Omit<AgentGrant, "approvedAt"> | null => {
-  if (current !== req.replace || req.instance === approver || req.instance === "public@web") return null;
+  if (current !== req.replace || req.instance === approver || BUILT_IN_INSTANCES.has(req.instance)) return null;
   return {
     instance: req.instance,
     scopes: grantScopes(req.write, req.edit),

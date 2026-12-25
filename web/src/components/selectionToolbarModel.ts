@@ -24,6 +24,7 @@ export interface SelectionToolbarProps {
   readonly onReorder?: (dir: ReorderDirection) => void;
   readonly onOpen?: () => void;
   readonly onAsk?: () => void;
+  readonly onExportPdf?: () => void;
   readonly onDuplicate?: () => void;
   readonly onDelete?: () => void;
   readonly onRouting?: (routing: LineRouting) => void;
@@ -61,6 +62,7 @@ const IDENTITY_PROPS = [
   "onReorder",
   "onOpen",
   "onAsk",
+  "onExportPdf",
   "onDuplicate",
   "onDelete",
   "onRouting",
@@ -144,7 +146,7 @@ function toolbarMode(p: SelectionToolbarProps, on: SectionHandlers) {
     edgeMode,
     noteMode,
     plain: !edgeMode && !noteMode && !p.locked,
-    visible: !!p.onAsk || !!p.onStructure || edgeMode || noteMode || VISIBLE_SECTIONS.some((key) => on[key] !== undefined),
+    visible: !!p.onExportPdf || !!p.onAsk || !!p.onStructure || edgeMode || noteMode || VISIBLE_SECTIONS.some((key) => on[key] !== undefined),
   };
 }
 
@@ -156,6 +158,7 @@ export function toolbarModel(p: SelectionToolbarProps, optionsFor: string | unde
   const optionsOpen = mode.plain && on.style !== undefined && optionsFor === selectionKey;
   const layoutKey = [
     p.onAsk !== undefined,
+    p.onExportPdf !== undefined,
     optionsOpen,
     !!p.locked,
     p.onStructure !== undefined,

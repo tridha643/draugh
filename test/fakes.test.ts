@@ -38,13 +38,6 @@ const commitInput = (overrides: Partial<CommitCardInput> = {}): CommitCardInput 
 });
 
 describe("test/fakes", () => {
-  it("exposes human and agent caller fixtures", () => {
-    expect(humanCaller.kind).toBe("human");
-    expect([...humanCaller.scopes]).toEqual(["read", "write", "edit", "webhooks"]);
-    expect(agentCaller).toMatchObject({ kind: "agent", instance: "codex@vps-1" });
-    expect([...agentCaller.scopes]).toEqual(["read", "write", "edit"]);
-  });
-
   it("board store enforces baseVersion preconditions and versions every commit", async () => {
     const git = makeFakeBoardStore();
     const program = Effect.gen(function* () {
@@ -135,7 +128,6 @@ describe("test/fakes", () => {
     const mark = makeMark("m2", { target: { ...card.frame, cardId: card.id } });
     expect(await Effect.runPromise(capture.shape.renderMarkCrop(mark, board))).toEqual(fakePng("mark:m2:hero:light"));
     capture.status = "offline";
-    expect(capture.status).toBe("offline");
     expect(Exit.isFailure(await Effect.runPromiseExit(capture.shape.renderCard(card, "night")))).toBe(true);
     expect(capture.renders).toEqual(["card:hero:night", "mark:m1:floor:black", "mark:m2:hero:light"]);
   });

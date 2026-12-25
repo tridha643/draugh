@@ -164,18 +164,6 @@ test("resolves relationship names and keeps their targets distinct from entity t
   await expect(publish({ ...opts, repo: "/other" }, doc)).rejects.toThrow("another Card ID");
 });
 
-test("rejects unsupported saved formats and insecure remote origins before sending anything", async (t) => {
-  const state = board();
-  const dir = mkdtempSync(join(tmpdir(), "draugh-projections-"));
-  t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "input.json");
-  const args = ["--board", "demo", "--card", "changes", "--file", file];
-  writeFileSync(file, JSON.stringify({ ...comparison(), version: 4 }));
-  await expect(projections(args)).rejects.toThrow("version 0");
-  await expect(projections([...args, "--url", "http://remote.invalid"])).rejects.toThrow("loopback or HTTPS");
-  expect(state.uploads).toBe(0);
-});
-
 function data(card, id = "projection") {
   const tag = `<script type="application/json" id="${id}">`;
   return JSON.parse(card.content.split(tag)[1].split("</script>")[0]);

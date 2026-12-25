@@ -237,6 +237,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
         const entry = bearerIndex.get(presented.toString("hex"));
         return entry !== undefined && hashMatches(entry.hashBuf, presented) ? entry.caller : null;
       }),
+    isRevoked: ({ instance, grantedAt }) => grantedAt !== undefined && grants.get(instance)?.approvedAt !== grantedAt,
     whois: makeWhoisLookup(options, now),
   };
 };

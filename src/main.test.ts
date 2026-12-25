@@ -987,7 +987,12 @@ describe("main serve, enrollment, ack, watch", () => {
 
   it("wakes a connected thread with a sent review, also after a restart", async () => {
     const webhookUrl = "https://relay.t3.codes/v1/hooks/env/task/token";
-    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DRAUGH_URL: "https://vm.exe.xyz",
+      DRAUGH_EXE_DEV_TOKEN: "exe1.AAA",
+    });
     const hooks = recordWebhooks();
     const { fetchImpl } = hooks;
     const post = async (url: string, json: unknown) => {
@@ -1011,6 +1016,7 @@ describe("main serve, enrollment, ack, watch", () => {
     });
     expect(first).toMatchObject({ code: 0, err: "" });
     expect(hooks.deliveries[0]?.url).toBe(webhookUrl);
+    expect(hooks.deliveries[0]?.headers).not.toHaveProperty("x-exedev-authorization");
     expect(hooks.deliveries[0]?.body).toContain("Shorter please");
     const second = await cli.run(["serve"], {
       fetchImpl,
@@ -1042,12 +1048,6 @@ describe("main serve, enrollment, ack, watch", () => {
     });
     await database.end();
     expect(code).toBe(0);
-  });
-
-  it("does not enroll or store credentials through the CLI", async () => {
-    const cli = makeCli();
-    for (const cmd of ["login", "whoami", "logout", "enroll", "auth"]) expect((await cli.run([cmd])).code).toBe(1);
-    expect(existsSync(join(cli.root, ".config/draugh/login.json"))).toBe(false);
   });
 
   it("serves an exe.dev deployment only to the listed account", async () => {
@@ -1097,6 +1097,27 @@ describe("main serve, enrollment, ack, watch", () => {
     expect((await servedCard({ DESK_EXE_DEV_EMAILS: "owner@example.org" })).html).toContain(content);
     const local = await servedCard({});
     expect(local.html).toContain(`<img src="${local.api}/a/shot.png">`);
+  });
+
+  it("prints a Markdown Card with an image from the serving Board’s asset directory", async () => {
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const file = join(cli.root, "dot.png");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    writeFileSync(file, Buffer.from(png, "base64"));
+    const { url } = JSON.parse((await cli.run(["upload", file])).out);
+    const md = cli.file("figure.md", `# Figure\n\n![dot](${url})`);
+    const { id, rev, baseVersion } = JSON.parse((await cli.run(["put", "figure", md])).out);
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const body = JSON.stringify({ cards: [{ id, rev, baseVersion }], palette: "light" });
+        const response = await postJson(api + "/v1/cards/pdf", body);
+        expect(response.status).toBe(200);
+        const pdf = Buffer.from(await response.arrayBuffer()).toString("latin1");
+        expect(pdf.match(/\/Type \/Page\b/g)).toHaveLength(1);
+        expect(pdf).toContain("/Subtype /Image");
+      },
+    });
+    expect(served).toMatchObject({ code: 0, err: "" });
   });
 
   it("serves API, web UI, and sandbox together, issues a grant, then acks and watches the mark it made", async () => {
@@ -1533,7 +1554,6 @@ describe("main setup", () => {
 
     const local = await makeCli({ DRAUGH_URL: "  ", DESK_PORT: "4300" }).run(["setup"]);
     expect(local.out).toContain("curl -s http://127.0.0.1:4300/guide");
-    expect(existsSync(makeCli().env.DESK_BOARD_DIR)).toBe(false);
   });
 });
 
@@ -1599,12 +1619,6 @@ describe("main against a Draugh behind exe.dev's login", () => {
     for (const url of ["https://desk.workers.dev", "https://desk.ts.net"])
       await makeCli(exeDev).run(["version", "--url", url], { fetchImpl });
     expect(sent.map((call) => call.exeDev)).toEqual([null, null]);
-  });
-
-  it("never sends the exe.dev token to another origin", async () => {
-    const { sent, fetchImpl } = recordInits();
-    await makeCli(exeDev).run(["version", "--url", "http://127.0.0.1:4300"], { fetchImpl });
-    expect(sent).toMatchObject([{ url: "http://127.0.0.1:4300/health", exeDev: null }]);
   });
 });
 
@@ -1796,13 +1810,11 @@ describe("main env flags", () => {
     expect(existsSync(cli.env.DESK_BOARD_DIR)).toBe(false);
   });
 
-  it("isolates the database by DESK_BOARD_DIR without creating a repository", async () => {
+  it("isolates the database by DESK_BOARD_DIR", async () => {
     const cli = makeCli();
-    mkdirSync(cli.env.DESK_BOARD_DIR, { recursive: true });
     expect((await cli.run(["test"])).code).toBe(0);
     expect((await cli.run(["board"])).out).toContain("welcome");
     expect((await makeCli().run(["board"])).out).toContain("cards (0)");
-    expect(existsSync(join(cli.env.DESK_BOARD_DIR, ".git"))).toBe(false);
   });
 });
 

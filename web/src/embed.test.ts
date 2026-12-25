@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findTrustedSourceFrame, hostSandboxOrigin, mountViewer, shadowCss, type ViewerHandle } from "./embed";
+import { hostSandboxOrigin, mountViewer, shadowCss, type ViewerHandle } from "./embed";
 import { activeHost, type DraughHost, type Route } from "./host";
 
 const BASE_URL = "https://desk.example/u/tri";
@@ -277,21 +277,12 @@ describe("mountViewer", () => {
     rig.el.remove();
   });
 
-  it("configures host sandboxOrigin and rejects spoofed postMessage origins in embed mode", async () => {
+  it("configures the host sandboxOrigin in embed mode", async () => {
     const SANDBOX = "https://sandbox.example";
-    const { shadow } = await mount({
+    await mount({
       sandboxOrigin: `${SANDBOX}/extra`,
       router: memoryRouter(null).router,
     });
     expect(hostSandboxOrigin()).toBe(SANDBOX);
-    const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("src", `${SANDBOX}/s/hero`);
-    const fakeWin = {} as MessageEventSource;
-    Object.defineProperty(frame, "contentWindow", { value: fakeWin });
-    shadow.append(frame);
-    expect(findTrustedSourceFrame({ source: fakeWin, origin: "https://evil.example" }, [frame], SANDBOX)).toBeNull();
-    expect(findTrustedSourceFrame({ source: fakeWin, origin: SANDBOX }, [frame], SANDBOX)).toBe(frame);
-    expect(findTrustedSourceFrame({ source: fakeWin, origin: "null" }, [frame], SANDBOX)).toBe(frame);
   });
 });

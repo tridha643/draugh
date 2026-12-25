@@ -22,6 +22,7 @@ import {
 import { boardFeedTool, boardHistoryTool, restoreBoardTool } from "./board-history-tools.ts";
 import { listMarksTool, waitForFeedbackTool, ackMarkTool } from "./mark-tools.ts";
 import { connectThreadTool, pollReviewsTool } from "./review-tools.ts";
+import { inspectCardLayoutTool } from "./layout-tool.ts";
 import { getMarkCropTool, getCanvasShotTool } from "./mark-crop-tools.ts";
 import {
   createNoteTool,
@@ -38,6 +39,7 @@ import {
   focusViewportTool,
   setPaletteTool,
 } from "./canvas-tools.ts";
+import { reserveCardTool } from "./reservation-tools.ts";
 import {
   uploadAssetTool,
   getIdentityTool,
@@ -65,12 +67,14 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   connectThreadTool,
   getMarkCropTool,
   getCanvasShotTool,
+  inspectCardLayoutTool,
   ackMarkTool,
   createNoteTool,
   updateNoteTool,
   resolveNoteTool,
   forkCardTool,
   createInstancesTool,
+  reserveCardTool,
   connectCardsTool,
   readAnnotationsTool,
   mutateCanvasTool,

@@ -25,11 +25,16 @@ export const boardSnapshotTool = defineBoardTool({
   name: "board_snapshot",
   title: "Board snapshot",
   description:
-    "Start here for card IDs, titles, frames, revisions, baseVersion, lineage edges, open marks, ink and canvas frames. Use read_card for card bodies. The result includes boardId outside main.",
+    "Start here for card IDs, titles, frames, revisions, baseVersion, lineage edges, open marks, ink, canvas frames and any reservations by agents. Use read_card for card bodies. The result includes boardId outside main.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({ boardId: OptionalBoardId, since: SinceArg }),
-  run: async (a, h, caller, _workspace, boardId) => cachedBoardResult(await h.snapshot(a, caller), boardId),
+  run: async (a, h, caller, _workspace, boardId) => {
+    const [view, { reservations }] = await Promise.all([h.snapshot(a, caller), h.reservations(caller)]);
+    const board = cachedBoardResult(view, boardId);
+    // why: the cached result must stay free of reservations, which change without a new Board sequence.
+    return reservations.length === 0 ? board : jsonResult({ ...view, ...board.structured, reservations });
+  },
 });
 
 export const listProjectsTool = defineTool({

@@ -1,7 +1,8 @@
 // Content-addressed asset store backed by Cloudflare R2 with strict free-tier budget enforcement.
 // R2 free tier includes 10 GB-month of storage; this adapter enforces a hard ceiling (default 512 MiB,
-// max 8 GiB) with automatic LRU eviction so uploads never trigger paid overage charges.
+// max 8 GiB) with automatic LRU eviction of files no Card uses, so uploads never trigger paid overage charges.
 
+import { workerEvictions } from "../../src/adapters/cloudflare/evictions.ts";
 import { opensInline, workerEnvelopeType, workerUploadType } from "../../src/adapters/cloudflare/limits.ts";
 import { mimeTypeOf } from "../../src/adapters/http/mime-types.ts";
 import { StorageError, sha256Hex } from "./board-storage.mjs";
@@ -68,13 +69,13 @@ function validateUploadBytes(bytes, rawMime, budgetBytes) {
 }
 
 async function evictLruForSize(bucket, index, incomingBytes, budgetBytes) {
-  const entries = index.listAssetIndex();
-  let totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
-  for (const entry of entries) {
-    if (totalBytes + incomingBytes <= budgetBytes) break;
-    await bucket.delete(entry.name);
-    index.removeAssetIndex(entry.name);
-    totalBytes -= entry.size;
+  const evict = workerEvictions(index.listAssetIndex(), incomingBytes, budgetBytes, index.cardContents);
+  if (evict === null) {
+    throw new StorageError(413, "payload_too_large", `the workspace asset budget of ${budgetBytes} bytes is held by assets cards still reference`);
+  }
+  for (const name of evict) {
+    await bucket.delete(name);
+    index.removeAssetIndex(name);
   }
 }
 

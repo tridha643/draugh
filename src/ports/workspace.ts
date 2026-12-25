@@ -33,6 +33,7 @@ export interface WorkspaceStoreShape {
   ) => Effect.Effect<readonly [WorkspaceRegistry, A], E | InternalError>;
   readonly openBoard: (id: BoardId, defaultPalette?: Palette) => Effect.Effect<BoardPorts, InternalError, Scope.Scope>;
   readonly dropBoard: (id: BoardId) => Effect.Effect<void, InternalError>;
+  readonly dropReservations: (ids: ReadonlyArray<BoardId>, instance: InstanceId) => Effect.Effect<void, InternalError>;
   readonly boardVersions?: (
     ids: ReadonlyArray<BoardId>,
   ) => Effect.Effect<ReadonlyMap<BoardId, BoardVersion>, InternalError>;

@@ -1,5 +1,5 @@
 import { isItemLocked } from "../engine/structure";
-import { lazy, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { edgeGeometry } from "../engine/edgeGeometry";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { FRAME_LABEL_H } from "../engine/canvasFrames";
@@ -19,13 +19,12 @@ import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card, Edge, Frame, InkShape, Mark, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../hooks/useBoardState";
-import { loadSelectionToolbar } from "./panelLoaders";
-
-const SelectionToolbar = lazy(loadSelectionToolbar);
+import { SelectionToolbar } from "./SelectionToolbar";
 
 interface ActiveToolbarInput {
   readonly onOpen: (() => void) | undefined;
   readonly onAsk: () => void;
+  readonly onExportPdf: () => void;
   readonly board: ReturnType<typeof useBoardState>["board"];
   readonly camera: CameraController["camera"];
   readonly viewport: CameraController["viewport"];
@@ -41,7 +40,7 @@ interface ActiveToolbarInput {
   readonly targets: TargetLookup;
 }
 
-export function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
+export function ActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, selection: sel } = input;
   const editingMark: Mark | undefined =
     sel.editingNote === null ? undefined : findNote(board.marks, sel.editingNote);
@@ -67,6 +66,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, camera, viewport, rigging, interacting, rigActive, selectedCards, selectedShapes, selection: sel } = input;
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
   if (!rigBounds) return null;
+  const cardActions = selectedCards.length ? { onAsk: input.onAsk, onExportPdf: input.onExportPdf } : {};
   const inkOnly = selectedShapes.length > 0 && !selectedCards.length;
   return (
     <SelectionToolbar
@@ -75,7 +75,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
       interacting={interacting || rigActive !== null}
       cardCount={selectedCards.length}
       onOpen={input.onOpen}
-      onAsk={selectedCards.length ? input.onAsk : undefined}
+      {...cardActions}
       chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * (isTouchScreen() ? Math.max(1, camera.z) : camera.z) : 0}
       shapes={selectedShapes}
       onStructure={inkOnly ? sel.onStructure : undefined}

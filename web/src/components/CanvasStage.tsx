@@ -7,6 +7,7 @@ import { mainRevOf } from "../engine/cardOrder";
 import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
+import { useReleaseNotice } from "../hooks/useReservations";
 import { ZOOM_FAR } from "../hooks/screenScale";
 import type { Card } from "../types";
 import { FrameLayer } from "./FrameLayer";
@@ -48,6 +49,7 @@ export function CanvasStage({
   selection: sel,
   anchors,
   notes,
+  inspector,
   insertions,
   gestures,
   tool,
@@ -78,6 +80,7 @@ export function CanvasStage({
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
   );
+  const onRelease = useReleaseNotice(state.releaseReservation, onNotify);
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
@@ -130,6 +133,7 @@ export function CanvasStage({
         takesWheel={isSelected && selection.size === 1 && !isTouchScreen()}
         engaged={engaged === card.id}
         inspecting={inspectId === card.id}
+        inspected={inspector.inspectedId === card.id}
         propsRoom={activeCardId === card.id && !readonlyBoard
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
@@ -139,12 +143,13 @@ export function CanvasStage({
         snapshots={snapshots}
         client={client}
         onExpand={onExpandCard}
-        onInspect={sel.setInspectId}
-        onPicked={notes.onPicked}
+        onInspect={inspector.onInspect}
+        onPicked={inspector.onPicked}
         onApplied={state.refresh}
         onFork={insertions.onFork}
         onEscape={sel.onCardEscape}
         onPrompt={notes.onCardPrompt}
+        onMark={notes.onPicked}
         onNotify={onNotify}
         onContentHeight={onContentHeight}
         onAnchorLayout={anchors.onAnchorLayout}
@@ -202,12 +207,15 @@ export function CanvasStage({
           data-large-board={largeBoard || undefined}
         >
           {board.cards.map(renderCard)}
-          {agentStates.size > 0 && (
+          {agentStates.size + state.reservations.length > 0 && (
             <Suspense fallback={null}>
               <AgentWorkingLayer
                 cards={board.cards}
                 states={agentStates}
                 ranks={ranks}
+                frames={board.frames}
+                reservations={state.reservations}
+                onRelease={readonlyBoard ? undefined : onRelease}
               />
             </Suspense>
           )}

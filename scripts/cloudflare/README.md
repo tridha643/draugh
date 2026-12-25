@@ -47,4 +47,4 @@ pnpm cloudflare:deploy
 | `DESK_PUBLIC_READ` | `"off"` | Keep `"off"` for owner-only access; `"board"` or `"full"` enables anonymous read-only viewing. |
 | `CF_ALLOW_ENROLLMENT` | `"false"` | Keep `"false"` to block public `/mcp/enroll`; set `"true"` only when enrolling a new agent device code. |
 | `DESK_OAUTH_SECRET` | unset | Worker Secret of 32+ random characters. Turns on OAuth for MCP clients, independently of `CF_ALLOW_ENROLLMENT`. |
-| `CF_ASSET_BUDGET_BYTES` | `"536870912"` (512 MiB) | Total R2 byte budget before oldest assets are LRU-evicted (hard-capped at 8 GiB to stay within R2's 10 GB free allowance). |
+| `CF_ASSET_BUDGET_BYTES` | `"536870912"` (512 MiB) | Total R2 byte budget before the least recently used files that no Card shows are evicted (hard-capped at 8 GiB to stay within R2's 10 GB free allowance). |

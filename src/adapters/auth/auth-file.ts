@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import { InstanceId } from "../../domain/board-ids.ts";
 import { Scope } from "../../domain/board.ts";
+import { BUILT_IN_INSTANCES } from "../../domain/permissions.ts";
 import type { AgentGrant } from "../../ports/auth.ts";
 import { ConflictError } from "../../ports/errors.ts";
 
@@ -63,6 +64,7 @@ export const toIndexedGrant = (grant: StoredGrant): IndexedGrant => ({
     kind: "agent",
     instance: grant.instance,
     scopes: new Set(grant.scopes),
+    grantedAt: grant.approvedAt,
     ...(grant.apiOnly ? { apiOnly: true } : {}),
     ...(grant.remoteMcp ? { remoteMcp: true } : {}),
   },
@@ -80,5 +82,6 @@ export const loadFile = (path: string | undefined): AuthFile => {
         : value,
   });
   const file = Schema.decodeUnknownSync(schema)(readFileSync(path, "utf8"));
-  return { grants: file.grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
+  const grants = file.grants.filter(({ instance }) => !BUILT_IN_INSTANCES.has(instance));
+  return { grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
 };

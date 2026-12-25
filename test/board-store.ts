@@ -7,10 +7,11 @@ import { join } from "node:path";
 import { Effect, type Exit } from "effect";
 import type { MarkRecord } from "../src/domain/mark-record.ts";
 import { BoardStore, type CommitCardInput, type BoardStoreShape } from "../src/ports/board-store.ts";
+import type { AuthStore } from "../src/ports/auth.ts";
 import type { EventBus } from "../src/ports/events.ts";
 import { boardKey } from "../src/adapters/kyber/database.ts";
 import { makeBoardStore } from "../src/adapters/kyber/store.ts";
-import { cid, iid, makeFakeEventBus, mid } from "./fakes.ts";
+import { cid, iid, makeFakeAuthStore, makeFakeEventBus, mid } from "./fakes.ts";
 
 const url = process.env["DRAUGH_TEST_DATABASE_URL"];
 if (!url) throw new Error("Expected isolated Kyber test database");
@@ -80,9 +81,19 @@ const countWaiting = async (tx: TransactionSql) => {
   return row?.waiting ?? 0;
 };
 
+export const waitForBlocked = async (tx: TransactionSql, count: number) => {
+  while ((await countWaiting(tx)) < count);
+};
+
+export const whileLocked = async <A>(dir: string, work: (waitFor: (count: number) => Promise<void>) => Promise<A>) =>
+  await sql.begin(async (tx) => {
+    await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
+    return { done: await work((count) => waitForBlocked(tx, count)) };
+  });
+
 export const race = async <A, E>(
   dir: string,
-  writes: ReadonlyArray<Effect.Effect<A, E, BoardStore | EventBus>>,
+  writes: ReadonlyArray<Effect.Effect<A, E, AuthStore | BoardStore | EventBus>>,
   bus = makeFakeEventBus(),
 ): Promise<ReadonlyArray<Exit.Exit<A, E>>> => {
   const stores = await Promise.all(writes.map(() => open(dir)));
@@ -92,7 +103,11 @@ export const race = async <A, E>(
     let finished = 0;
     for (const [i, write] of writes.entries()) {
       const exit = Effect.runPromiseExit(
-        write.pipe(Effect.provideService(BoardStore, stores[i]!), Effect.provide(bus.layer)),
+        write.pipe(
+          Effect.provideService(BoardStore, stores[i]!),
+          Effect.provide(bus.layer),
+          Effect.provide(makeFakeAuthStore().layer),
+        ),
       );
       exits.push(exit);
       void exit.then(() => (finished += 1));

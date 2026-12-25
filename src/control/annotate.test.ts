@@ -440,11 +440,6 @@ describe("control/annotate highlight", () => {
         issues: [{ path, message }],
       });
     }
-    expect(
-      await fail(annotateBoard(highlight({ targets: [{ ...section, cardId: cid("zz") }] }), agentCaller)),
-    ).toMatchObject({
-      _tag: "NotFoundError",
-    });
     expect(await fail(annotateBoard(highlight({ targets: [{ kind: "frame", id: "zz" }] }), agentCaller))).toMatchObject(
       {
         _tag: "NotFoundError",

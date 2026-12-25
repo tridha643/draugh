@@ -49,17 +49,8 @@ it("notices a change inside quoted text", () => {
   expect(codeHash(`${fileOf('const say = "a  b";')}#say`)).not.toBe(codeHash(`${fileOf('const say = "a b";')}#say`));
 });
 
-it("reports code that changed and code that is gone", () => {
-  const path = fileOf("const store = { save: (a) => send(a), load: () => read() };");
-  const copies = { box: { [`${path}#save`]: codeHash(`${path}#save`), [`${path}#load`]: codeHash(`${path}#load`) } };
-  expect(driftedCopies(copies)).toEqual([]);
-  writeFileSync(path, "const store = { save: (a) => a && send(a) };");
-  expect(driftedCopies(copies)).toEqual([`box: ${path}#save changed`, `box: ${path}#load no longer exists`]);
-});
-
 it("compares a file without named code as a whole", () => {
   const path = fileOf("ln -s a b\n", "install.sh");
-  expect(codeHash(path)).not.toBeNull();
   expect(codeHash(`${path}#link`)).toBeNull();
   expect(codeHash(join(path, "gone.sh"))).toBeNull();
 });

@@ -34,6 +34,7 @@ export function toCard(value: unknown, previous?: Card): Card | null {
     kind: pickFrom(value.kind, CARD_KINDS, known.kind),
     title: readString(value.title ?? value.name, known.title),
     rev: readNumber(value.rev, known.rev),
+    baseVersion: optionalString(value.baseVersion) ?? known.baseVersion,
     frame: toFrame(isObj(value.frame) ? value.frame : value, known.frame),
     order: known.order,
     component: optionalString(value.component),
