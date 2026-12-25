@@ -339,6 +339,7 @@ describe("keydown routing", () => {
     readonly deletes?: boolean;
     readonly undoesDelete?: boolean;
     readonly target?: "textarea";
+    readonly modal?: boolean;
   }
 
   function route(key: string, init: KeyboardEventInit = {}, setup: Setup = {}): string {
@@ -416,6 +417,7 @@ describe("keydown routing", () => {
     const root = createRoot(el);
     roots.push({ root, el });
     flushSync(() => root.render(createElement(Host)));
+    if (setup.modal) el.appendChild(document.createElement("dialog")).showModal();
     const target = setup.target ? el.appendChild(document.createElement(setup.target)) : window;
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
     let laterListener = false;
@@ -428,6 +430,10 @@ describe("keydown routing", () => {
   }
 
   it.each<[string, KeyboardEventInit, Setup, string]>([
+    ["Delete", {}, { modal: true, cards: ["c1"], deletes: true }, "open: "],
+    ["z", { ctrlKey: true }, { modal: true }, "open: "],
+    ["Escape", {}, { modal: true, aborts: true }, "open: "],
+    ["k", { metaKey: true }, { modal: true }, "open: "],
     ["Escape", {}, { aborts: true }, "prevented stopped: "],
     ["Escape", {}, {}, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true}) setToolFromKeyboard(\"select\")"],
     ["Escape", {}, { readonly: true }, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true})"],

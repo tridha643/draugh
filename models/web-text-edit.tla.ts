@@ -1,4 +1,4 @@
-// why: one Card, one verified pick, save, undo and one competing revision. Parsing, transport failures and the Board refresh are outside the model.
+// why: one Card, one verified pick, save, undo and one competing revision. DOM events, parsing, transport failures and Board refresh are outside the model.
 type Phase = "idle" | "armed" | "reading" | "preview" | "saving" | "saved" | "undoing" | "closed";
 let phase: Phase = "idle";
 let version = 1;
@@ -28,7 +28,7 @@ export const resolvePick = () => {
 };
 
 export const cancel = () => {
-  if (["armed", "reading", "preview"].includes(phase)) phase = "closed";
+  if (["armed", "reading", "preview", "saved"].includes(phase)) phase = "closed";
 };
 
 export const confirm = () => {

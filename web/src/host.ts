@@ -56,6 +56,8 @@ export function resetEngine(): void {
 
 export const portalTarget = (): HTMLElement => engine.portal ?? document.body;
 
+export const hasOpenDialog = (): boolean => portalTarget().querySelector("dialog[open]") !== null;
+
 export function notifyReady(): void {
   if (engine.ready) return;
   engine.ready = true;

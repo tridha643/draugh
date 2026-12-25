@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { portalTarget } from "../host";
 import type { PickedElement } from "../engine/bridge";
 import type { CardTextChange } from "../engine/server-sync/cardText";
 import type { DeskClient } from "../engine/server-sync/deskClient";
@@ -43,11 +45,6 @@ export default function TextEditor(props: EditorProps) {
   const [draft, setDraft] = useState("");
   const busy = stage.step === "saving" || stage.step === "undoing";
   useEffect(() => {
-    const panel = dialog.current!;
-    panel.showModal();
-    return () => panel.close();
-  }, []);
-  useEffect(() => {
     if (switching || card.rev !== currentRev) return;
     let active = true;
     void readTarget(props).then((next) => {
@@ -73,21 +70,38 @@ export default function TextEditor(props: EditorProps) {
   const rev = stage.step === "saved" ? stage.change.rev : card.rev;
   const stale = switching || (currentRev !== card.rev && currentRev !== rev);
   const shown: Stage = !busy && stale ? { step: "blocked", reason: STALE } : stage;
-  return (
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    if (!panel.open) panel.showModal();
+    panel.scrollTop = 0;
+    panel.querySelector<HTMLElement>(shown.step === "editing" ? "textarea" : "header")?.focus();
+  }, [shown.step]);
+  return createPortal(
     <dialog
       ref={dialog}
       className="text-editor"
       aria-label="Edit text"
       onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-      onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (busy && e.key === "Escape") e.preventDefault();
+      }}
+      onCopy={(e) => e.stopPropagation()}
+      onPaste={(e) => e.stopPropagation()}
+      onCancel={(e) => { if (busy) e.preventDefault(); }}
+      onClose={(e) => {
+        if (e.currentTarget.open) return;
+        if (busy) e.currentTarget.showModal();
+        else onClose();
+      }}
     >
-      <header className="gen-dialog__head">
+      <header tabIndex={-1} className="gen-dialog__head">
         <span>Edit text · {card.title} · v{rev}</span>
         <button className="gen-dialog__close" disabled={busy} onClick={onClose}>{stage.step === "saved" ? "Done" : "Cancel"}</button>
       </header>
       <EditorBody stage={shown} draft={draft} onDraft={setDraft} onStage={setStage} onWrite={write} onMark={onMark} />
-    </dialog>
+    </dialog>,
+    portalTarget(),
   );
 }
 
@@ -133,7 +147,7 @@ function TextDraft({ stage, draft, onDraft, onStage }: Pick<BodyProps, "draft" |
     step: "preview", change: { ...patch, ...stage.version }, editing: stage,
   });
   return <>
-    <textarea autoFocus className="gen-dialog__field" aria-label="Replacement text" rows={3} maxLength={1000}
+    <textarea className="gen-dialog__field" aria-label="Replacement text" rows={3} maxLength={1000}
       value={draft} onChange={(e) => onDraft(e.target.value)} />
     {!patch && draft !== stage.target.text && <span role="alert">Enter nonempty text that keeps this element unique for undo.</span>}
     <button className="gen-btn gen-btn--primary" disabled={!patch} onClick={preview}>Preview change</button>

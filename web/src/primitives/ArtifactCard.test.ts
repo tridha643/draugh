@@ -632,9 +632,10 @@ describe("editing static text", () => {
     cardId: "other", baseVersion: "forged", newText: "Injected",
   };
   const source = { id: "plan", kind: "html", rev: 1, baseVersion: "first", content: "<p>Plans</p>", truncated: false };
-  const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") || b.textContent) === label);
+  const button = (label: string) => Array.from(document.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") || b.textContent) === label);
   const click = (label: string) => flushSync(() => button(label)!.click());
-  const input = () => host.querySelector("textarea");
+  const input = () => document.querySelector("textarea");
+  const dialog = () => document.querySelector<HTMLDialogElement>("dialog.text-editor")!;
   const setup = (raw = source) => {
     const client = new DeskClient("", "demo");
     client.online = true;
@@ -659,6 +660,7 @@ describe("editing static text", () => {
     click("Edit text");
     bridge(pick);
     await vi.waitFor(() => expect(input()?.value).toBe("Plans"));
+    expect(document.activeElement).toBe(input());
     expect(button("Preview change")!.disabled).toBe(true);
     const field = input()!;
     const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -674,8 +676,8 @@ describe("editing static text", () => {
     expect(request).not.toHaveBeenCalled();
     await preview();
     bridge(pick);
-    expect(host.querySelector("dialog b")).toBeNull();
-    expect(host.querySelector("dialog")?.textContent).toContain("<b>Now & then</b>");
+    expect(document.querySelector("dialog b")).toBeNull();
+    expect(dialog()?.textContent).toContain("<b>Now & then</b>");
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]![0]).toBe("/v1/cards/plan?raw=1&board=demo");
     request.mockResolvedValueOnce(Response.json({ ...source, rev: 5, baseVersion: "second" }))
@@ -684,7 +686,7 @@ describe("editing static text", () => {
     await vi.waitFor(() => expect(button("Undo edit")).toBeDefined());
     show(false, 5);
     click("Undo edit");
-    await vi.waitFor(() => expect(host.querySelector("dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(mark).not.toHaveBeenCalled();
     const oldText = source.content;
@@ -709,6 +711,44 @@ describe("editing static text", () => {
     },
   );
 
+  it("keeps focus and wheel input off the canvas, and clears a natively closed edit", async () => {
+    const { mark } = setup();
+    const wheel = vi.fn();
+    host.addEventListener("wheel", wheel);
+    await preview();
+    expect(dialog().contains(document.activeElement)).toBe(true);
+    dialog().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 300 }));
+    expect(wheel).not.toHaveBeenCalled();
+    flushSync(() => dialog().close());
+    expect(dialog()).toBeNull();
+    click("Inspect element");
+    bridge(pick);
+    expect(mark).toHaveBeenCalledOnce();
+  });
+
+  it("restores a forced native close during a write and keeps Undo reachable", async () => {
+    const { request } = setup();
+    await preview();
+    let finish!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    click("Save change");
+    const panel = dialog();
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(panel.dispatchEvent(new Event("cancel", { cancelable: true }))).toBe(false);
+    flushSync(() => panel.close());
+    expect(panel.open).toBe(true);
+    finish(Response.json({ ...source, rev: 2, baseVersion: "second" }));
+    await vi.waitFor(() => expect(button("Undo edit")).toBeDefined());
+    expect(panel.open).toBe(true);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    flushSync(() => panel.close());
+    expect(dialog()).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps a draft on Back and discards it on Cancel without saving or pinning", async () => {
     const { request, mark } = setup();
     await preview();
@@ -716,7 +756,7 @@ describe("editing static text", () => {
     expect(input()?.value).toBe("<b>Now & then</b>");
     click("Cancel");
     bridge(pick);
-    expect(host.querySelector("dialog")).toBeNull();
+    expect(dialog()).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
     expect(mark).not.toHaveBeenCalled();
   });

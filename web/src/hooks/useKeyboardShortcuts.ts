@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { hasOpenDialog } from "../host";
 import { TOOL_KEYS } from "../engine/dockTools";
 import { resetZoom, zoomStep } from "../engine/camera";
 import { historyShortcut, zoomShortcut, navShortcut, type NavShortcut } from "../engine/shortcuts";
@@ -116,6 +117,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (hasOpenDialog()) return;
       const ctx = optionsRef.current;
       const nav = navShortcut(event);
       if (runAnywhereShortcut(ctx, event, nav) || keyBelongsToFocus(event)) return;
