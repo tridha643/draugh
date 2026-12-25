@@ -15,6 +15,7 @@ import { recordingFetch as recordWebhooks, humanCaller, makeCard, makeEvent } fr
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { boardKey } from "./adapters/kyber/database.ts";
+import { TOOL_LIST } from "./adapters/mcp/server.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
@@ -354,7 +355,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(42);
+    expect(byId.get(1)?.tools).toHaveLength(TOOL_LIST.length);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 
