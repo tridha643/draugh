@@ -6,6 +6,7 @@ const LAST_SEQ = 2;
 
 let sent = 0;
 let receiver: Session = "a";
+let lastClaim: Session | null = null;
 let handed = 0;
 let cursor: Record<Session, number> = { a: 0, b: 0 };
 let poll: Record<Session, Poll> = { a: "idle", b: "idle" };
@@ -19,6 +20,7 @@ export const submit = () => {
 
 export const listen = (session: Session, claims: boolean) => {
   if (poll[session] !== "idle") return;
+  if (claims) lastClaim = session;
   if (receiver !== session && !claims) {
     cursor = { ...cursor, [session]: Math.max(cursor[session], handed) };
     return;
@@ -51,3 +53,5 @@ export const eachReviewIsHeardByOneSessionOnce = () => {
 
 export const everyHandedReviewWasHeard = () =>
   [1, 2].every((seq) => seq > handed || heard.a.includes(seq) || heard.b.includes(seq));
+
+export const claimingTakesTheBoardOver = () => lastClaim === null || receiver === lastClaim;
