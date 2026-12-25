@@ -1141,6 +1141,7 @@ describe("adapters/http/sandbox bridge", () => {
       expect(press("keydown", { key: "=", code: "Equal", metaKey: true, target: input })).toBe(true);
       expect(press("keydown", { key: "K", code: "KeyK", ctrlKey: true })).toBe(true);
       expect(press("keydown", { key: "!", code: "Digit1", shiftKey: true })).toBe(true);
+      expect(press("keydown", { key: "@", code: "Digit2", shiftKey: true })).toBe(true);
       expect(press("keydown", { key: "?", code: "Slash", shiftKey: true })).toBe(true);
       const ignored = [
         { key: " ", code: "Space", target: input },
@@ -1152,6 +1153,10 @@ describe("adapters/http/sandbox bridge", () => {
         { key: "a", code: "KeyA", metaKey: true },
         { key: "a", code: "KeyA" },
         { key: "1", code: "Digit1" },
+        { key: "2", code: "Digit2" },
+        { key: "@", code: "Digit2", shiftKey: true, target: input },
+        { key: "@", code: "Digit2", shiftKey: true, target: editable },
+        { key: "@", code: "Digit2", shiftKey: true, altKey: true },
       ];
       for (const event of ignored) expect(press("keydown", event)).toBe(false);
       expect(press("keyup", { key: "a", code: "KeyA" })).toBe(false);
@@ -1173,6 +1178,7 @@ describe("adapters/http/sandbox bridge", () => {
         key("down", "=", "Equal", { metaKey: true }),
         key("down", "K", "KeyK", { ctrlKey: true }),
         key("down", "!", "Digit1", { shiftKey: true }),
+        key("down", "@", "Digit2", { shiftKey: true }),
         key("down", "?", "Slash", { shiftKey: true }),
       ]);
     });

@@ -26,7 +26,7 @@ interface UseCameraFramingOptions {
 export interface CameraFraming {
   readonly chromeInsetsRef: React.MutableRefObject<ViewportInsets>;
   readonly fit: () => void;
-  readonly glideToBounds: (bounds: Bounds, pad?: number, omega?: number) => void;
+  readonly glideToBounds: (bounds: Bounds, pad?: number, omega?: number, maxZ?: number) => void;
   readonly snapToBounds: (bounds: Bounds, pad?: number) => void;
   readonly restoreCamera: (board: Board) => void;
   readonly revealFrame: (frame: Bounds) => void;
@@ -71,11 +71,11 @@ export function useCameraFraming(options: UseCameraFramingOptions): CameraFramin
   );
 
   const glideToBounds = useCallback(
-    (bounds: Bounds, pad?: number, omega?: number) => {
+    (bounds: Bounds, pad?: number, omega?: number, maxZ = 1) => {
       const rect = rootRectRef.current;
       if (rect.width <= 0 || rect.height <= 0) return;
       glideCamera(
-        fitBounds(bounds, { w: rect.width, h: rect.height }, phonePaddingRef.current ?? pad, 1, chromeInsetsRef.current),
+        fitBounds(bounds, { w: rect.width, h: rect.height }, phonePaddingRef.current ?? pad, maxZ, chromeInsetsRef.current),
         omega,
       );
     },

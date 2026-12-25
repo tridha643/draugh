@@ -96,7 +96,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         ctx.setSpaceHeld(true);
         return true;
       }
-      if (nav !== "fit" && nav !== "escape" && nav !== "search" && nav !== "shortcuts") return false;
+      if (nav !== "fit" && nav !== "fit-selection" && nav !== "escape" && nav !== "search" && nav !== "shortcuts") return false;
       runNavShortcut(optionsRef.current, nav, event);
       return true;
     };
@@ -119,6 +119,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       const ctx = optionsRef.current;
       const nav = navShortcut(event);
       if (runAnywhereShortcut(ctx, event, nav) || keyBelongsToFocus(event)) return;
+      if (nav === "fit-selection" && (event.defaultPrevented || event.isComposing || event.target instanceof HTMLSelectElement)) return;
       if (!ctx.readonlyRef.current) runEditorShortcut(ctx, event, nav);
       else if (nav !== null) runNavShortcut(optionsRef.current, nav, event);
     };

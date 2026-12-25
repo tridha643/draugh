@@ -20,6 +20,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { label: "Zoom in / out", keys: ["Mod +", "Mod −"] },
       { label: "Reset zoom to 100%", keys: ["Mod 0"] },
       { label: "Fit the whole board", keys: ["⇧ 1"] },
+      { label: "Fit selection", keys: ["⇧ 2"] },
       { label: "Undo / redo", keys: ["Mod Z", "Mod ⇧ Z"] },
     ],
   },
