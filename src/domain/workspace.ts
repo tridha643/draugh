@@ -222,10 +222,11 @@ export interface ReviewListener {
   readonly claims: boolean;
 }
 
-// why: the receiver reads from `seq`. For any other session, `seq` is the last one handed over.
+// why: the receiver reads from `seq`. For any other session, `seq` is the last one handed over. No review is past `head`.
 export interface ReviewTurn {
   readonly isReceiver: boolean;
   readonly seq: number | null;
+  readonly head?: number;
 }
 
 export interface WorkspaceHandlers {

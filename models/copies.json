@@ -66,7 +66,7 @@
     "src/adapters/kyber/events.ts#replay": "c2c024ad35c0",
     "src/adapters/kyber/events.ts#subscribe": "36440c8b5c03",
     "src/adapters/kyber/events.ts#after": "bb8863f8ff6a",
-    "src/adapters/mcp/events.ts#pollWindow": "ae39cd6caac7"
+    "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac"
   },
   "feedback-cursor-file": {
     "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c",
@@ -120,8 +120,8 @@
   },
   "review-poll": {
     "src/adapters/kyber/events.ts#reviews": "f691eab99e74",
-    "src/adapters/mcp/events.ts#pollWindow": "ae39cd6caac7",
-    "src/adapters/mcp/events.ts#pollBoardEvents": "c28a7a122878",
+    "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac",
+    "src/adapters/mcp/events.ts#pollBoardEvents": "d97f85116048",
     "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76"
   },
   "review-receipts": {
@@ -131,11 +131,11 @@
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90"
   },
   "review-receivers": {
-    "src/adapters/kyber/review-threads.ts#makeReviewThreads": "bf6fd5c12242",
+    "src/adapters/kyber/review-threads.ts#makeReviewThreads": "72031de53153",
     "src/domain/review-turn.ts#turnOf": "d83324fcdf34",
     "src/adapters/cloudflare/review-receivers.ts#nextReceiver": "6c4a3d401754",
     "src/adapters/cloudflare/review-receivers.ts#listenForReviews": "0932153d31ec",
-    "src/adapters/mcp/events.ts#pollBoardEvents": "c28a7a122878",
+    "src/adapters/mcp/events.ts#pollBoardEvents": "d97f85116048",
     "src/adapters/mcp/events.ts#heldCursor": "62e302972cb7",
     "src/domain/review-turn.ts#resumeSeq": "643b41330820"
   },

@@ -83,7 +83,7 @@ export const makeReviewThreads = (
     listen: (id, { receiver, seq, claims }) =>
       runDatabaseCall(async () => {
         const board = keyOf(id);
-        const [row] = await sql<HeldRow[]>`
+        const [row] = await sql<(HeldRow & { readonly head: string | null })[]>`
           with thread as (select min(seq) as seq from draugh_review_threads where board=${board}),
           was as (select receiver, seq from draugh_review_receivers where board=${board}),
           held as (
@@ -97,9 +97,11 @@ export const makeReviewThreads = (
               or (r.receiver=excluded.receiver and r.seen_at <= now() - ${SEEN_SECONDS} * interval '1 second')
             returning receiver, seq)
           select thread.seq as thread, was.receiver as "wasReceiver", was.seq as "wasSeq",
-            coalesce(held.receiver, was.receiver) as receiver, coalesce(held.seq, was.seq) as seq
+            coalesce(held.receiver, was.receiver) as receiver, coalesce(held.seq, was.seq) as seq,
+            (select seq from draugh_boards where board=${board}) as head
           from thread left join was on true left join held on true`;
-        return turnOf(row, receiver, seq);
+        const turn = turnOf(row, receiver, seq);
+        return row?.head ? { ...turn, head: Number(row.head) } : turn;
       }),
     handOver: (id, receiver, seq) =>
       runDatabaseCall(

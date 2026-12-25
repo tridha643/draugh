@@ -30,6 +30,7 @@ import { makeEventBus } from "../events/bus.ts";
 import { outcomeOf } from "./events.ts";
 import { handleMcpLineJson } from "./server.ts";
 import type { JsonRpcResponse } from "./json-rpc.ts";
+import type { ReviewTurn } from "../../domain/workspace.ts";
 
 const NOW = Date.parse("2026-01-15T12:00:00.000Z");
 const SECRET = `whsec_${Buffer.alloc(32, 1).toString("base64")}`;
@@ -798,6 +799,37 @@ describe("adapters/mcp/review-tools poll_reviews", () => {
         },
       };
       expect(await events(late, agentCaller, a.cursor)).toEqual({ count: 0, cursor: a.cursor });
+    });
+
+    it("reads no reviews when the cursor it would read from is at or past the board's seq", async () => {
+      const h = harness();
+      const reads: number[] = [];
+      const nothing = { events: [], truncated: false, hasMore: false, reads: [] };
+      const poll = async (turn: ReviewTurn, cursor: string | null) => {
+        const workspace: Harness["workspace"] = {
+          ...h.workspace,
+          board: async (id) => {
+            const board = await h.workspace.board(id);
+            const replayEvents: typeof board.replayEvents = (since, ...rest) => {
+              reads.push(since);
+              return board.replayEvents(since, ...rest);
+            };
+            return { ...board, replayEvents };
+          },
+          listenForReviews: async () => turn,
+        };
+        const params = { name, arguments: { boardId: "main" }, cursor };
+        const page = (await rpc({ ...h, workspace }, "events/poll", params, agentCaller))?.result as object;
+        return { ...page, reads: reads.splice(0) };
+      };
+      expect(await poll({ isReceiver: true, seq: 5, head: 5 }, "2")).toMatchObject({ ...nothing, cursor: "5" });
+      expect(await poll({ isReceiver: true, seq: 4, head: 5 }, "9")).toMatchObject({ reads: [4] });
+      expect(await poll({ isReceiver: false, seq: 1, head: 5 }, "6")).toMatchObject({ ...nothing, cursor: "6" });
+      expect(await poll({ isReceiver: false, seq: 9, head: 5 }, "4")).toMatchObject({ reads: [4] });
+      expect(await poll({ isReceiver: true, seq: null, head: 0 }, null)).toMatchObject({
+        reads: [Number.MAX_SAFE_INTEGER],
+      });
+      expect(await poll({ isReceiver: true, seq: 9 }, "9")).toMatchObject({ reads: [9] });
     });
 
     it("tells every session about other events", async () => {
