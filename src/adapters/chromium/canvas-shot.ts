@@ -39,7 +39,7 @@ const middleOf = (s: Rough): Point => {
   let middle = start;
   for (const run of runs) {
     const step = Math.min(left, run.length);
-    if (step > 0) middle = between(run.from, run.to, step / run.length);
+    if (step) middle = between(run.from, run.to, step / run.length);
     left -= step;
   }
   return middle;

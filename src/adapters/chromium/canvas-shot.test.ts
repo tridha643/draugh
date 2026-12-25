@@ -85,7 +85,7 @@ it("draws static board geometry without interpolating card bodies, CSS or unesca
 
 it("writes a connector's label above its middle and a box's label inside it", () => {
   const at = (shape: Partial<Parameters<typeof canvasShapeSvg>[0]> = {}): string | undefined =>
-    /<text x="[^"]+" y="[^"]+"/.exec(
+    /<text x="[^"]+" y="[^"]+"(?=[^>]* text-anchor="middle")/.exec(
       canvasShapeSvg({
         ...rect,
         kind: "arrow",
