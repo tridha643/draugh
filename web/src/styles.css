@@ -442,8 +442,8 @@ button {
   animation: none !important;
   transition: none !important;
   will-change: auto !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* why: Safari gives every scrolling area its own layer. */
@@ -1120,8 +1120,8 @@ button {
   padding: 7px 10px;
   border-radius: var(--overlay-radius);
   background: var(--glass);
-  backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   transform: translateX(-50%);
   transform-origin: var(--origin-x, 50%) bottom;
@@ -1545,8 +1545,8 @@ button {
   border: 0;
   border-radius: var(--overlay-radius);
   background: var(--glass);
-  backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   box-shadow: var(--control-shadow);
 }
 
@@ -2203,8 +2203,8 @@ button {
   position: absolute;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   opacity: 1;
   transition: opacity 200ms var(--ease-out);
 
@@ -3223,8 +3223,8 @@ button {
 .tool-tray {
   --menu-w: calc(100% - var(--stage-left) - var(--pop-right));
   background: var(--surface);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .tray-title {
   display: flex;
@@ -4777,8 +4777,8 @@ button.trace-step__row:hover {
   .ws-toggle,
   .activity-toggle {
     background: var(--glass);
-    backdrop-filter: var(--glass-filter);
     -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
     box-shadow: var(--overlay-shadow);
   }
   .ws-toggle,
@@ -5056,8 +5056,8 @@ button.trace-step__row:hover {
   }
   .desk:has(> .app > .board-bar) :is(.ws-toggle, .activity-toggle) {
     background: transparent;
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     box-shadow: none;
   }
 }
@@ -5866,8 +5866,8 @@ button.trace-step__row:hover {
   .cmdk__panel,
   .shortcuts__panel,
   .rig-tb {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
