@@ -19,7 +19,15 @@ import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import { deleteCard, editCard, forkCard, placeCard, revertCard, sendTestCard, setPalette, writeCard } from "./cards.ts";
-import { getBoardSnapshot, getCardContentAt, getCardHistory, getCardPng, readCard, readCards } from "./card-reads.ts";
+import {
+  getBoardSnapshot,
+  getCardContentAt,
+  getCardHistory,
+  getCardPng,
+  getCardPngInputs,
+  readCard,
+  readCards,
+} from "./card-reads.ts";
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ackMark, getCanvasShot, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
@@ -102,6 +110,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
       getCardPng: (id, view) => run(getCardPng(id, view)),
+      getCardPngInputs: (id, view) => run(getCardPngInputs(id, view)),
       putCard: async (id, req, caller, diagnose) => {
         const { content, ...fields } = req;
         const result = Predicate.isString(content)

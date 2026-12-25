@@ -655,6 +655,7 @@ export interface DeskApiHandlers {
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
   readonly getCardPng: (id: CardId, view?: SnapshotView) => Promise<Uint8Array | null>;
+  readonly getCardPngInputs: (id: CardId, view: SnapshotView) => Promise<string | null>;
   readonly putCard: (
     id: CardId,
     req: PutCardRequest,

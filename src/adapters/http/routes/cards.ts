@@ -8,10 +8,8 @@ import {
   RevertCardRequest,
 } from "../../../domain/api.ts";
 import { type CardId, parseCardId } from "../../../domain/board-ids.ts";
-import { PALETTES } from "../../../domain/board-values.ts";
 import { cardMarkdown } from "../../../domain/markdown-export.ts";
 import { CARD_DETAIL_FIELDS, splitCsv } from "../../../domain/projection.ts";
-import { SNAPSHOT_SCALES } from "../../../domain/snapshot-scale.ts";
 import type { CardDetailView } from "../../../domain/views.ts";
 import { BadRequestError } from "../../../ports/errors.ts";
 import { publicOrigin } from "../access.ts";
@@ -33,10 +31,11 @@ import {
   withIdempotencyHeader,
 } from "../request-params.ts";
 import type { ParsedUrl } from "../request-url.ts";
-import { memoJsonBuf, sendJson, sendJsonRaw, sendNdjson, sendPng, sendResponseBody } from "../responses.ts";
+import { memoJsonBuf, sendJson, sendJsonRaw, sendNdjson, sendResponseBody } from "../responses.ts";
 import { withCardDiagnostics } from "../../card-render/markdown-card.ts";
 import type { AuthedRouteHandlers } from "../route-handlers.ts";
 import { EMPTY_BOARD_QUERY } from "./board.ts";
+import { sendCardPng } from "./card-picture.ts";
 
 const MAX_BATCH_CARD_IDS = 50;
 
@@ -97,35 +96,9 @@ const getCards = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, { items, missing: batch.missing });
 };
 
-const oneOf = <T extends string | number>(ctx: AuthedCtx, name: string, allowed: ReadonlyArray<T>): T | undefined => {
-  const raw = ctx.url.searchParams().get(name);
-  if (raw === null) return undefined;
-  const value = allowed.find((option) => String(option) === raw);
-  if (value === undefined)
-    throw new BadRequestError({ message: `${name} must be one of ${allowed.join(", ")}`, issues: [] });
-  return value;
-};
-
-// why: a Card that has just grown on screen asks for its new picture before its new size is saved.
-const snapshotSize = (ctx: AuthedCtx) => {
-  const raw = ctx.url.searchParams().get("size");
-  if (raw === null) return undefined;
-  const match = /^(\d{1,6})x(\d{1,6})$/.exec(raw);
-  if (match === null)
-    throw new BadRequestError({ message: "size must be a width and height like 640x480", issues: [] });
-  return { w: Number(match[1]), h: Number(match[2]) };
-};
-
-const snapshotView = (ctx: AuthedCtx) => ({
-  size: snapshotSize(ctx),
-  palette: oneOf(ctx, "palette", PALETTES),
-  scale: oneOf(ctx, "scale", SNAPSHOT_SCALES),
-});
-
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  if (queryFlag(ctx.url, "png"))
-    return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id, snapshotView(ctx)), `card ${id} has no PNG`));
+  if (queryFlag(ctx.url, "png")) return sendCardPng(ctx, id);
   const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
   const opts = queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
