@@ -4,7 +4,7 @@ import type { Bounds, Outline, Point, Size } from "./geo.ts";
 import type { ArrowBinding, CanvasFrame, CanvasShape } from "./canvas-shapes.ts";
 import type { CardRecord } from "./board.ts";
 import type { SnapAnchor } from "./board-values.ts";
-import { TEXT_ADVANCE } from "./text-fonts.ts";
+import { growLabel, TEXT_ADVANCE } from "./text-fonts.ts";
 
 type TextShape = Extract<CanvasShape, { kind: "text" }>;
 type RoughShape = Extract<CanvasShape, { x1: number }>;
@@ -194,6 +194,9 @@ export const followBindings = (scene: BindingScene): ReadonlyArray<CanvasShape> 
   const resolve = sceneTargets(scene);
   return scene.ink.map((s) => (isBound(s) ? followLine(s, resolve) : s));
 };
+
+export const settleInk = (scene: BindingScene): ReadonlyArray<CanvasShape> =>
+  followBindings({ ...scene, ink: scene.ink.map((s) => (isClosed(s) ? growLabel(s) : s)) });
 
 export const boundsTouch = (a: Bounds, b: Bounds): boolean =>
   a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;

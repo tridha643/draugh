@@ -746,26 +746,30 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     try {
       const put = (body) => h.req("/v1/board/canvas", { method: "PUT", body: JSON.stringify(body) });
+      const at = (id) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 });
+      const frame = (id) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9 });
+      const human = { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
       const canvas = async () => {
         const board = await (await h.req("/v1/board")).json();
         return [board.ink, board.frames].map((items) => items.map((item) => item.id));
       };
-      assert.equal((await put({ ink: [{ id: "bottom" }, { id: "theirs" }, { id: "gone" }], frames: [{ id: "f1" }] })).status, 200);
+      assert.equal((await put({ ink: [at("bottom"), at("theirs"), at("gone")], frames: [frame("f1")] })).status, 200);
       await put({
-        upsertShapes: [{ id: "top" }, { id: "restored" }],
-        upsertFrames: [{ id: "f2" }],
+        upsertShapes: [at("top"), at("restored")],
+        upsertFrames: [frame("f2")],
         deleteShapeIds: ["gone"],
         deleteFrameIds: ["f1"],
         order: ["f2", "bottom", "restored", "top"],
       });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
       assert.equal(h.store.boardHistory("main")[0].message, "update canvas");
-      assert.equal((await put(null)).status, 200);
-      await put({ deleteShapeIds: ["bottom"] });
-      await put({ upsertShapes: [{ id: "restored" }], order: ["restored", "top"] });
+      for (const part of [null, { deleteShapeIds: ["bottom"] }]) await failure(put(part), 400, "bad_request", "upsertShapes: Missing key");
+      await put({ ...human, upsertShapes: [at("restored")], order: ["restored", "top"] });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
-      await put({ upsertShapes: [{ id: "new" }], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] });
+      await put({ ...human, upsertShapes: [at("new")] });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top", "new"], ["f2"]]);
+      await put({ ink: [at("top"), at("bottom")], frames: [] });
+      assert.deepEqual(await canvas(), [["top", "bottom"], []]);
     } finally {
       h.sqlStorage.close();
     }
@@ -775,7 +779,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
-    const box = { kind: "rect", x1: 0, y1: 0, x2: 10, y2: 10 };
+    const box = { seed: 1, kind: "rect", x1: 0, y1: 0, x2: 10, y2: 10 };
     const binding = { targetKind: "shape", targetId: "a", anchor: "n" };
     const made = await patch({
       upsertShapes: [
@@ -783,8 +787,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
         { ...box, id: "arrow", kind: "arrow", curve: { x: 5, y: 5 }, waypoints: [{ x: 1, y: 1 }], startBinding: binding, endBinding: binding },
         { ...box, id: "in-frame", parentId: "inner" },
         { ...box, id: "in-group", groupId: "g" },
-        { kind: "stroke", points: [[1, 2, 0.5]] },
-        null,
+        { seed: 1, kind: "stroke", size: 4, points: [[1, 2, 0.5]] },
       ],
       upsertFrames: [
         { id: "outer", name: "Outer", x: 0, y: 0, w: 50, h: 50, groupId: "g" },
@@ -802,10 +805,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     });
     assert.deepEqual(ink, [
       { ...box, id: "a", label: "new", x2: 30 },
-      { ...box, id: "arrow", kind: "arrow", x1: 3, y1: 2, y2: 12, waypoints: [{ x: 1, y: 3 }], endBinding: binding },
+      { ...box, id: "arrow", kind: "arrow", x1: 3, y1: 2, x2: 15, y2: 0, waypoints: [{ x: 6, y: -3 }], endBinding: binding },
       { ...box, id: "in-frame", parentId: "inner", x1: 101, x2: 111 },
       { ...box, id: "in-group", groupId: "g", x1: 101, x2: 111 },
-      { id: stroke, kind: "stroke", points: [[2, 2, 0.5]] },
+      { id: stroke, seed: 1, kind: "stroke", size: 4, points: [[2, 2, 0.5]] },
     ]);
     assert.deepEqual(frames.map(({ id, name, x }) => [id, name, x]), [["outer", "Moved", 101], ["inner", "Inner", 101]]);
 
@@ -821,7 +824,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
-    const at = (id) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 });
+    const at = (id) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 });
     const frame = (id) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9 });
     await patch({ upsertShapes: ["a", "b", "c"].map(at), upsertFrames: ["f", "g", "k"].map(frame) });
     const { seq, ...changed } = await patch({
@@ -841,14 +844,14 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
-    const at = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
     const frame = (id, extra) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9, ...extra });
     await patch({
       upsertShapes: [
         at("arrow", { curve: { x: 5, y: 5 }, waypoints: [{ x: 1, y: 1 }] }),
-        { id: "stroke", kind: "stroke", points: [[1, 2, 0.5]] },
+        { id: "stroke", seed: 1, kind: "stroke", size: 4, points: [[1, 2, 0.5]] },
         at("held", { parentId: "moved" }), at("lead", { groupId: "pair" }), at("mate", { groupId: "pair" }),
-        at("still"), "junk",
+        at("still"),
       ],
       upsertFrames: [frame("moved")],
     });
@@ -858,7 +861,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     });
     assert.deepEqual(ink, [
       at("arrow", { x1: 4, y1: 2, x2: 13, y2: 11, curve: { x: 9, y: 7 }, waypoints: [{ x: 5, y: 3 }] }),
-      { id: "stroke", kind: "stroke", points: [[2, 5, 0.5]] },
+      { id: "stroke", seed: 1, kind: "stroke", size: 4, points: [[2, 5, 0.5]] },
       at("held", { parentId: "moved", label: "Held", x1: 101, y1: 16, x2: 110, y2: 25 }),
       at("lead", { groupId: "pair", x1: 7, x2: 16 }),
       at("mate", { groupId: "pair", x1: 7, x2: 16 }),
@@ -877,7 +880,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
-    const at = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
     const frame = (id, extra) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9, ...extra });
     await patch({
       upsertShapes: [at("deep", { parentId: "inner" }), at("free"), at("looped", { parentId: "loop-a" }), at("orphan")],
@@ -899,13 +902,15 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const again = await patch({ upsertFrames: [{ name: "Next", x: 0, y: 0, w: 9, h: 9 }] });
     const moved = await patch({ patchFrames: [{ id: again.frames[2].id, dx: 5 }] });
     assert.deepEqual(moved.ink[1], at("free"));
+    const both = await patch({ upsertFrames: [{ name: "Last", x: 0, y: 0, w: 9, h: 9 }] });
+    assert.deepEqual(both.frames.slice(-2).map(({ name }) => name), ["Next", "Last"]);
   });
 
   it("refuses canvas edits that the main server refuses, and saves none of them", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const send = (method, body) => h.req("/v1/board/canvas", { method, body: JSON.stringify(body) });
-    const at = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
     const frame = (id, extra) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9, ...extra });
     const many = (count, make) => Array.from({ length: count }, (_, i) => make(`n${i}`));
     const human = { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
@@ -936,6 +941,141 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(h.store.getBoardState("main").canvasShapes[1], at("held"));
   });
 
+  it("refuses canvas items with missing or wrong fields, and saves none of them", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const box = { id: "a", kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 };
+    const text = { id: "t", kind: "text", x: 0, y: 0, size: 16, text: "Hi" };
+    const stroke = { id: "s", kind: "stroke", size: 4, points: [] };
+    const human = { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
+    const send = (method, body, path = "/v1/board/canvas") => h.req(path, { method, body: JSON.stringify(body) });
+    await send("PATCH", { upsertShapes: [box, text, stroke] });
+    const saved = h.store.getBoardState("main");
+    const refused = [
+      ["PATCH", { upsertShapes: [box, { ...box, x1: "0" }] }, "upsertShapes.1.x1: Expected number"],
+      ["PATCH", { upsertShapes: "all" }, "upsertShapes: Expected array"],
+      ["PATCH", { upsertFrames: [{ x: 0, y: 0, w: 1, h: 1 }] }, "upsertFrames.0.name: Missing key"],
+      ["PATCH", { patchShapes: [{ id: "a", dx: null }] }, "patchShapes.0.dx: Expected number"],
+      ["PATCH", { deleteShapeIds: [7] }, "deleteShapeIds.0: Expected string"],
+      ["PATCH", { deleteFrameIds: "f" }, "deleteFrameIds: Expected array"],
+      ["PATCH", { patchShapes: [{ id: "a", x: 1, highlighter: true }] }, "shape a is a rect; x, highlighter does not apply"],
+      ["PATCH", { patchShapes: [{ id: "t", label: "Hi" }] }, "shape t is a text; label does not apply"],
+      ["PATCH", { patchShapes: [{ id: "s", text: "Hi" }] }, "shape s is a stroke; text does not apply"],
+      ["PUT", { ink: [{ ...box, id: undefined }], frames: [] }, "ink.0.id: Missing key"],
+      ["PUT", { ink: [], frames: [null] }, "frames.0: Expected object"],
+      ["PUT", { ...human, upsertShapes: [{ ...box, x1: null }] }, "upsertShapes.0.x1: Expected number"],
+      ["PUT", { ...human, upsertFrames: [{ id: "f" }] }, "upsertFrames.0.name: Missing key"],
+      ["POST", { primitives: [{ kind: "rect" }] }, "primitives.0.x: Missing key", "/v1/canvas/primitives"],
+      ["POST", { action: "wipe" }, 'action: Expected "add" | "clear"', "/v1/canvas/primitives"],
+      ["POST", { action: "clear", ids: "p1" }, "ids: Expected array", "/v1/canvas/primitives"],
+    ];
+    for (const [method, body, message, path] of refused) await failure(send(method, body, path), 400, "bad_request", message);
+    assert.deepEqual(h.store.getBoardState("main"), saved);
+  });
+
+  it("keeps the human's colours for the human, and names an agent's drawings", () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const agent = { kind: "agent", instance: "claude@mac" };
+    const human = { kind: "human", instance: "owner@cloudflare" };
+    const box = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const upsertShapes = [box("plain"), box("red", { color: "#F43F5E" }), box("own", { color: "#00AA00" })];
+    const colours = (edit, caller) => h.store.mutateCanvas("main", edit, caller).value.ink.map(({ color }) => color);
+    assert.deepEqual(colours({ upsertShapes }, agent), ["#2f3cff", "#2f3cff", "#00aa00"]);
+    assert.deepEqual(colours({ patchShapes: [{ id: "own", label: "Hi" }] }, agent), ["#2f3cff", "#2f3cff", "#00aa00"]);
+    const patchShapes = [{ id: "own", color: "#d62839" }];
+    assert.deepEqual(colours({ patchShapes }, agent), ["#2f3cff", "#2f3cff", "#2f3cff"]);
+    assert.deepEqual(colours({ patchShapes }, human), ["#2f3cff", "#2f3cff", "#d62839"]);
+    assert.deepEqual(colours({ upsertShapes }, human), [undefined, "#F43F5E", "#00AA00"]);
+
+    const seeds = () => h.store.getBoardState("main").canvasShapes.map(({ seed }) => seed);
+    const first = seeds();
+    assert.equal(new Set(first).size, 3);
+    assert.ok(first.every((seed) => seed > 0));
+    h.store.setHumanCanvas("main", { ink: upsertShapes, frames: [] }, human);
+    assert.deepEqual(seeds(), first);
+
+    const draw = { kind: "rect", x: 0, y: 0, w: 9, h: 9, author: "someone@else" };
+    const { primitives } = h.store.setAgentPrimitives("main", { primitives: [draw, { ...draw, color: "#00aa00" }] }, agent).value;
+    const { author: _author, ...drawn } = draw;
+    assert.deepEqual(primitives, [
+      { ...drawn, id: "p1", color: "#2f3cff", author: "claude@mac" }, { ...drawn, id: "p2", color: "#00aa00", author: "claude@mac" },
+    ]);
+  });
+
+  it("grows a box to fit its label, and keeps arrows on what they are bound to", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content: "Plan", frame: { x: 500, y: 0, w: 200, h: 100 } }) });
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 100, y2: 40, ...extra });
+    const to = (targetKind, targetId, anchor) => ({ targetKind, targetId, anchor });
+    const ends = async (body) => {
+      const { ink } = await patch(body);
+      return ink.filter(({ kind }) => kind === "arrow").map(({ x1, y1, x2, y2 }) => [x1, y1, x2, y2]);
+    };
+    const made = await ends({
+      upsertShapes: [
+        at("box"), at("tall", { label: "one\ntwo\nthree", autoSize: true }),
+        at("a", { kind: "arrow", startBinding: to("shape", "box", "e"), endBinding: to("card", "plan", "w") }),
+        at("b", { kind: "arrow", startBinding: to("shape", "tall", "s"), endBinding: to("frame", "f", "n") }),
+      ],
+      upsertFrames: [{ id: "f", name: "F", x: 0, y: 300, w: 100, h: 50 }],
+    });
+    assert.deepEqual(made, [[100, 20, 500, 50], [50, 105, 50, 300]]);
+    const moved = await ends({ patchShapes: [{ id: "box", dy: 10 }], patchFrames: [{ id: "f", dx: 20 }] });
+    assert.deepEqual(moved, [[100, 30, 500, 50], [50, 105, 70, 300]]);
+    const { ink } = await patch({ deleteShapeIds: ["box"] });
+    const loose = ink.find(({ id }) => id === "a");
+    assert.deepEqual([loose.x1, loose.y1, "startBinding" in loose, "endBinding" in loose], [100, 30, false, true]);
+  });
+
+  it("opens, edits and saves again a Board whose saved canvas breaks today's rules", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const send = (method, body) => h.req("/v1/board/canvas", { method, body: JSON.stringify(body) });
+    const patch = async (body) => (await send("PATCH", body)).json();
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const bound = { targetKind: "shape", targetId: "blob", anchor: "n" };
+    const inFrame = { targetKind: "frame", targetId: "bare", anchor: "n" };
+    const save = (canvas) => h.sqlStorage.sql.exec("UPDATE boards SET state = json_patch(state, ?)", JSON.stringify(canvas));
+    h.store.getBoardState("main");
+    save({
+      canvasShapes: [
+        null, "junk", at("sound"), { ...at("unseeded"), seed: null }, { kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 },
+        { id: "blob", kind: "blob", x: 1, x1: "2", y1: 3, curve: { x: 4 }, waypoints: [null, { x: 5, y: 6 }], points: [7, [8, 9, 1]] },
+        { id: "flat", kind: "stroke", points: "none", waypoints: 3 }, { id: 7, kind: "text" },
+        at("arrow", { kind: "arrow", startBinding: bound }), at("other", { kind: "arrow", endBinding: inFrame }),
+      ],
+      canvasFrames: [null, { id: "bare" }, { name: "No id", x: 0, y: 0, w: 9, h: 9 }],
+      agentPrimitives: [null, { kind: "rect" }, { id: "old" }],
+    });
+    const board = h.store.boardView("main");
+    const ids = [board.ink, board.frames, board.primitives].map((items) => items.map(({ id }) => id));
+    assert.deepEqual(ids, [["sound", "unseeded", "sh-7", "blob", "flat", "sh-8", "arrow", "other"], ["bare", "fr-2"], ["p2", "old"]]);
+    assert.ok(board.ink.every(({ seed }) => seed > 0));
+
+    const same = await patch({ changesOnly: true });
+    assert.deepEqual([same.ink, same.frames], [[], []]);
+    const moves = ["blob", "flat"].map((id) => ({ id, dx: 10, dy: 10 }));
+    const { ink } = await patch({ changesOnly: true, patchShapes: [...moves, { id: "blob", text: "Any field" }], patchFrames: [{ id: "bare", dx: 1 }] });
+    const [, , , blob, flat] = board.ink;
+    assert.deepEqual(ink, [
+      { ...blob, x: 11, y1: 13, curve: { x: 14 }, waypoints: [null, { x: 15, y: 16 }], points: [7, [18, 19, 1]], text: "Any field" },
+    ]);
+    assert.deepEqual(h.store.boardView("main").ink[4], flat);
+
+    const human = { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
+    const { ink: held, frames } = h.store.boardView("main");
+    assert.equal((await send("PUT", { ...human, upsertShapes: [{ ...blob, x: 50 }], upsertFrames: [{ id: "bare", x: 2 }] })).status, 200);
+    assert.deepEqual([h.store.boardView("main").ink[3].x, h.store.boardView("main").frames[0]], [50, { id: "bare", x: 2 }]);
+    assert.equal((await send("PUT", { ink: held, frames })).status, 200);
+    assert.deepEqual(h.store.boardView("main").ink, held);
+    await failure(send("PUT", { ink: [{ ...held[0], x1: "0" }], frames }), 400, "bad_request", "ink.0.x1: Expected number");
+    const cleared = await patch({ deleteShapeIds: held.map(({ id }) => id), deleteFrameIds: ["bare", "fr-2"] });
+    assert.deepEqual([cleared.ink, cleared.frames], [[], []]);
+  });
+
   it("renames a Board over MCP and refuses an empty name", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -961,18 +1101,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     onTestFinished(() => h.sqlStorage.close());
     const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
     const binding = { targetKind: "shape", targetId: "a", anchor: "n" };
-    const arrow = { id: "arrow", kind: "arrow", x1: 0, y1: 0, x2: 9, y2: 9, startBinding: binding, endBinding: binding, richText: [] };
+    const at = (id, extra) => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const arrow = at("arrow", { kind: "arrow", startBinding: binding, endBinding: binding, richText: [] });
+    const note = { id: "note", seed: 1, kind: "text", x: 0, y: 0, size: 16, text: "Old", richText: [] };
     const kept = {
       color: ["startBinding", "endBinding", "richText"],
       dx: ["richText"], dy: ["richText"],
       x1: ["endBinding", "richText"], y1: ["endBinding", "richText"],
       x2: ["startBinding", "richText"], y2: ["startBinding", "richText"],
-      text: ["startBinding", "endBinding"], label: ["startBinding", "endBinding"],
+      label: ["startBinding", "endBinding"],
     };
     for (const [field, fields] of Object.entries(kept)) {
-      const { ink } = await patch({ upsertShapes: [arrow], patchShapes: [{ id: "arrow", [field]: 1 }] });
+      const value = field === "color" || field === "label" ? "#123456" : 1;
+      const { ink } = await patch({ upsertShapes: [arrow, at("a")], patchShapes: [{ id: "arrow", [field]: value }] });
       assert.deepEqual(["startBinding", "endBinding", "richText"].filter((key) => key in ink[0]), fields, field);
     }
+    const texts = await patch({ upsertShapes: [note, { ...note, id: "kept" }], patchShapes: [{ id: "note", text: "New" }, { id: "kept", x: 1 }] });
+    assert.deepEqual(texts.ink.slice(-2).map((item) => [item.text, "richText" in item]), [["New", false], ["Old", true]]);
   });
 
   it("lists the canvas and upload tools' arguments over MCP", async () => {
@@ -1006,15 +1151,17 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const reply = await h.req("/v1/canvas/primitives", { method: "POST", body: JSON.stringify(body) });
       return (await reply.json()).primitives.map((item) => item.id);
     };
-    const [first, second] = await draw({ primitives: [{ kind: "rect" }, { kind: "text" }] });
+    const box = { kind: "rect", x: 0, y: 0, w: 9, h: 9 };
+    const [first, second] = await draw({ primitives: [box, { ...box, kind: "text" }] });
     assert.notEqual(first, second);
-    assert.deepEqual(await draw({ action: "add", primitives: [{ id: "mine" }] }), [first, second, "mine"]);
+    assert.equal(h.store.boardHistory("main")[0].message, "draw primitives");
+    assert.deepEqual(await draw({ action: "add", primitives: [{ ...box, id: "mine" }] }), [first, second, "mine"]);
     assert.deepEqual(await draw({ action: "clear", ids: [first] }), [second, "mine"]);
     assert.deepEqual(await draw({ mode: "clear", ids: ["mine"] }), [second]);
-    assert.deepEqual(await draw({ mode: "replace", primitives: [{ id: "only" }] }), ["only"]);
+    assert.deepEqual(await draw({ mode: "replace", primitives: [{ ...box, id: "only" }] }), ["only"]);
     assert.deepEqual(await draw({ action: "clear" }), []);
-    assert.deepEqual(await draw({ primitives: [{ id: "p2" }] }), ["p2"]);
-    assert.deepEqual(await draw({ primitives: [{ kind: "rect" }, { kind: "rect" }] }), ["p2", "p3", "p4"]);
+    assert.deepEqual(await draw({ primitives: [{ ...box, id: "p2" }] }), ["p2"]);
+    assert.deepEqual(await draw({ primitives: [box, box] }), ["p2", "p3", "p4"]);
   });
 
   it("checks card pins on create and edit, then keeps the note on the floor after deletion", async () => {
@@ -1079,7 +1226,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const owner = { instance: "owner@cloudflare", kind: "human" };
     await h.store.putCard("main", "plan", { kind: "md", content: "plan" }, owner);
     const create = (target) => h.store.createMark("main", { target }, owner).value;
-    h.store.setHumanCanvas("main", { ink: [{ id: "plan" }] }, owner);
+    h.store.setHumanCanvas("main", { ink: [{ id: "plan", kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 }], frames: [] }, owner);
     assert.deepEqual(create({ cardId: "plan" }).target, { cardId: "plan" });
     const shape = { cardId: null, ref: { kind: "shape", id: "plan" } };
     assert.deepEqual(create(shape).target, shape);

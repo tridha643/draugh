@@ -7,9 +7,9 @@ import type {
   MutateCanvasRequest,
   ShapePatch,
 } from "../domain/api.ts";
-import { agentColorOf, CanvasShape, CanvasFrame, TextStyleFields, LineStyleFields } from "../domain/canvas-shapes.ts";
+import { strayPatchKeys, strayPatchMessage, toShape, withIds } from "../domain/canvas-input.ts";
+import { agentColorOf, CanvasShape, CanvasFrame } from "../domain/canvas-shapes.ts";
 import type { Point } from "../domain/geo.ts";
-import { freshId, shapeSeed } from "../domain/canvas.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 
 const upsertById = <T extends { readonly id: string }>(current: ReadonlyArray<T>, items: ReadonlyArray<T>): T[] => {
@@ -19,19 +19,6 @@ const upsertById = <T extends { readonly id: string }>(current: ReadonlyArray<T>
     ...current.map((item) => byId.get(item.id) ?? item),
     ...[...byId.values()].filter((i) => !existing.has(i.id)),
   ];
-};
-
-export const withIds = <T extends { readonly id?: string }>(
-  inputs: ReadonlyArray<T>,
-  current: ReadonlyArray<{ readonly id: string }>,
-  prefix: string,
-): ReadonlyArray<{ readonly input: T; readonly id: string }> => {
-  const taken = new Set([...current.map((c) => c.id), ...inputs.flatMap((i) => (i.id === undefined ? [] : [i.id]))]);
-  return inputs.map((input) => {
-    const id = input.id ?? freshId(prefix, taken);
-    taken.add(id);
-    return { input, id };
-  });
 };
 
 const patchTargets = <P extends { readonly id: string }>(
@@ -97,45 +84,6 @@ export const editFrames = Effect.fn(function* (current: ReadonlyArray<CanvasFram
   return without(upserted, req.deleteFrameIds);
 });
 
-type Family = "stroke" | "text" | "rough";
-
-const familyOf = (shape: CanvasShape): Family =>
-  shape.kind === "stroke" || shape.kind === "text" ? shape.kind : "rough";
-
-const SHARED_PATCH_KEYS: ReadonlySet<string> = new Set([
-  "id",
-  "dx",
-  "dy",
-  "color",
-  "strokeWidth",
-  "opacity",
-  "rotation",
-  "sectionAnchor",
-  "cardId",
-  "parentId",
-  "groupId",
-  "locked",
-]);
-const FAMILY_PATCH_KEYS = {
-  stroke: new Set(["size", "highlighter"]),
-  text: new Set(["x", "y", "text", "size", ...Object.keys(TextStyleFields)]),
-  rough: new Set([
-    ...Object.keys(TextStyleFields),
-    ...Object.keys(LineStyleFields),
-    "label",
-    "x1",
-    "y1",
-    "x2",
-    "y2",
-    "strokeStyle",
-    "routing",
-    "fillStyle",
-    "curve",
-    "startBinding",
-    "endBinding",
-  ]),
-} satisfies Record<Family, ReadonlySet<string>>;
-
 const shift = (p: Point, dx: number, dy: number): Point => ({ x: p.x + dx, y: p.y + dy });
 
 export const translatedShape = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
@@ -179,21 +127,14 @@ const patchShape = (
   patch: ShapePatch,
   caller: Caller,
 ): Effect.Effect<CanvasShape, BadRequestError> => {
-  const stray = Object.keys(patch).filter(
-    (k) => !SHARED_PATCH_KEYS.has(k) && !FAMILY_PATCH_KEYS[familyOf(shape)].has(k),
-  );
+  const stray = strayPatchKeys(shape, patch);
   if (stray.length === 0) return Effect.succeed(decodeShape(overlaid(shape, patch, caller)));
   return Effect.fail(
     new BadRequestError({
-      message: `shape ${shape.id} is a ${shape.kind}; ${stray.join(", ")} does not apply`,
+      message: strayPatchMessage(shape, stray),
       issues: stray.map((key) => ({ path: `patchShapes.${shape.id}.${key}`, message: `not a ${shape.kind} field` })),
     }),
   );
-};
-
-const toShape = (input: CanvasShapeInput, id: string, caller: Caller): CanvasShape => {
-  const seed = input.seed ?? shapeSeed(id);
-  return caller.kind === "agent" ? { ...input, id, seed, color: agentColorOf(input.color) } : { ...input, id, seed };
 };
 
 export const editShapes = Effect.fn(function* (

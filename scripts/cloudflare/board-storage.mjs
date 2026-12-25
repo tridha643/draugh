@@ -3,10 +3,14 @@
 // multi-project, multi-board persistence, revisions, marks, events, auth, and R2 asset LRU tracking.
 
 import { isDeepStrictEqual } from "node:util";
+import { Result } from "effect";
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
+import {
+  newFrames, newPrimitives, newShapes, readableCanvas, settledShapes, strayPatchProblem, workerCanvasEdit, workerCanvasSave, workerDrawing,
+} from "../../src/adapters/cloudflare/canvas-edits.ts";
 import { isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { boardNotFound, listenForReviews } from "../../src/adapters/cloudflare/review-receivers.ts";
@@ -21,7 +25,7 @@ const storedKind = (kind) => kind === "x-post" ? "json" : kind;
 function readStoredBoard(json) {
   const board = JSON.parse(json);
   for (const card of board.cards) card.kind = storedKind(card.kind);
-  return board;
+  return Object.assign(board, readableCanvas(board));
 }
 /** Workers deployed before reviews had their own event name saved them as `feedback.submitted`. */
 function readStoredEvent(json) {
@@ -391,26 +395,16 @@ function changeItems(items, upserts, deleteIds, order = []) {
     .map(({ item }) => item);
 }
 
-const itemsIn = (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : []);
-
-function withIds(items, current, prefix) {
-  const taken = new Set([...current, ...items].map((item) => item.id));
-  let next = taken.size;
-  return items.map((item) => {
-    if (item.id !== undefined) return item;
-    while (taken.has(`${prefix}${next}`)) next += 1;
-    return { ...item, id: `${prefix}${next++}` };
-  });
-}
-
+/** Saved items can be missing any of these, or hold something else there. Those parts stay as they are. */
 function movedItem(item, { dx = 0, dy = 0 }) {
-  const shift = (point) => ({ ...point, x: point.x + dx, y: point.y + dy });
+  const by = (value, delta) => (Number.isFinite(value) ? value + delta : value);
+  const shift = (point) => (point ? { ...point, x: by(point.x, dx), y: by(point.y, dy) } : point);
   const moved = { ...item };
-  for (const key of ["x", "x1", "x2"]) if (key in item) moved[key] += dx;
-  for (const key of ["y", "y1", "y2"]) if (key in item) moved[key] += dy;
+  for (const key of ["x", "x1", "x2"]) if (key in item) moved[key] = by(item[key], dx);
+  for (const key of ["y", "y1", "y2"]) if (key in item) moved[key] = by(item[key], dy);
   if (item.curve) moved.curve = shift(item.curve);
-  if (item.waypoints) moved.waypoints = item.waypoints.map(shift);
-  if (item.points) moved.points = item.points.map(([x, y, ...rest]) => [x + dx, y + dy, ...rest]);
+  if (Array.isArray(item.waypoints)) moved.waypoints = item.waypoints.map(shift);
+  if (Array.isArray(item.points)) moved.points = item.points.map((point) => (Array.isArray(point) ? [by(point[0], dx), by(point[1], dy), ...point.slice(2)] : point));
   return moved;
 }
 
@@ -428,16 +422,21 @@ function patchedItem(item, { id: _id, dx, dy, ...fields }) {
   return Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null));
 }
 
-function patchItems(items, patches, noun) {
+function patchItems(items, patches = [], noun) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const missing = patches.filter((patch) => !byId.has(patch.id)).map((patch) => patch.id);
   if (missing.length) throw new StorageError(404, "not_found", `${noun} ${missing.join(", ")} not found`);
-  for (const patch of patches) byId.set(patch.id, patchedItem(byId.get(patch.id), patch));
+  for (const patch of patches) {
+    const item = byId.get(patch.id);
+    // Frames have no kind, so this only ever refuses a shape.
+    refuseCanvas(strayPatchProblem(item, patch));
+    byId.set(patch.id, patchedItem(item, patch));
+  }
   return [...byId.values()];
 }
 
 /** How far the patches move each item, and each group with a moved item. */
-function patchMoves(items, patches) {
+function patchMoves(items, patches = []) {
   const byItem = new Map();
   for (const { id, dx, dy } of patches) {
     if (dx === undefined && dy === undefined) continue;
@@ -482,25 +481,26 @@ function refuseCanvas(problem) {
   if (problem !== null) throw new StorageError(400, "bad_request", problem);
 }
 
+/** The checks in canvas-edits.ts answer with what they read, or with a sentence that says what is wrong. */
+function checkedCanvas(found) {
+  if (Result.isFailure(found)) refuseCanvas(found.failure);
+  return found.success;
+}
+
 /** Like `editCanvas` in src/control/canvas.ts. Boards saved before frames were checked can hold items whose frame is gone. */
-function editCanvas(state, body) {
-  const edited = (items, { upserts, patches, deletes }, noun, prefix) => {
-    const upserted = upsertMapItems(items, [], withIds(itemsIn(upserts), items, prefix));
-    return upsertMapItems(patchItems(upserted, patches, noun), deletes, []);
-  };
-  // The Worker's own MCP tool used to call the lists of ids deleteShapes and deleteFrames.
-  const shapeEdits = { upserts: body.upsertShapes, patches: itemsIn(body.patchShapes), deletes: body.deleteShapeIds ?? body.deleteShapes };
-  const frameEdits = { upserts: body.upsertFrames, patches: itemsIn(body.patchFrames), deletes: body.deleteFrameIds ?? body.deleteFrames };
+function editCanvas(state, edit, caller) {
+  const edited = (items, upserts, patches, deletes, noun) =>
+    upsertMapItems(patchItems(upsertMapItems(items, [], upserts), patches, noun), deletes, []);
   const before = withoutOrphans(state);
-  const frames = edited(before.canvasFrames, frameEdits, "frame", "fr-");
-  const shapes = edited(before.canvasShapes, shapeEdits, "shape", "sh-");
+  const frames = edited(before.canvasFrames, newFrames(before.canvasFrames, edit.upsertFrames), edit.patchFrames, edit.deleteFrameIds, "frame");
+  const shapes = edited(before.canvasShapes, newShapes(before.canvasShapes, edit.upsertShapes, caller), edit.patchShapes, edit.deleteShapeIds, "shape");
   const kept = new Set(frames.map((frame) => frame.id));
   const deletedParents = new Map(before.canvasFrames.filter((frame) => !kept.has(frame.id)).map((frame) => [frame.id, frame.parentId]));
   const lift = (item) => liftOut(item, deletedParents);
-  const arranged = carryContents(frames.map(lift), shapes.map(lift), frameEdits.patches, shapeEdits.patches);
+  const arranged = carryContents(frames.map(lift), shapes.map(lift), edit.patchFrames, edit.patchShapes);
   const after = { canvasFrames: arranged.frames, canvasShapes: arranged.shapes };
   refuseCanvas(canvasProblem(after) ?? canvasLockProblem(before, after));
-  Object.assign(state, after);
+  Object.assign(state, after, { canvasShapes: settledShapes(state.cards, after) });
 }
 
 function differences(before, after) {
@@ -512,12 +512,10 @@ function differences(before, after) {
   };
 }
 
-/** `mode` is what the Worker's own MCP tool used to take. */
-function updateAgentPrimitivesList(current, rawBody) {
-  const body = rawBody ?? {};
-  if (body.action === "clear" || body.mode === "clear") return body.ids === undefined ? [] : upsertMapItems(current, body.ids, []);
-  const kept = body.mode === "replace" ? [] : current;
-  return upsertMapItems(kept, [], withIds(itemsIn(body.primitives), kept, "p"));
+function updateAgentPrimitivesList(current, { action, primitives, ids, replaces }, caller) {
+  if (action === "clear") return ids === undefined ? [] : upsertMapItems(current, ids, []);
+  const kept = replaces ? [] : current;
+  return upsertMapItems(kept, [], newPrimitives(kept, primitives, caller));
 }
 
 function markCardId(target) {
@@ -1112,13 +1110,14 @@ export function createWorkspaceStorage(storage) {
     setHumanCanvas(boardId, body, caller) {
       requireHuman(caller);
       return commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
-        if (Array.isArray(body?.upsertShapes)) {
-          state.canvasShapes = changeItems(state.canvasShapes, body.upsertShapes, body.deleteShapeIds, body.order);
-          state.canvasFrames = changeItems(state.canvasFrames, body.upsertFrames, body.deleteFrameIds, body.order);
-        }
-        if (Array.isArray(body?.ink)) state.canvasShapes = body.ink;
-        if (Array.isArray(body?.frames)) state.canvasFrames = body.frames;
-        Object.assign(state, withoutOrphans(state));
+        const { shapes, frames, changes } = checkedCanvas(workerCanvasSave(state, body));
+        const next = changes
+          ? {
+              canvasShapes: changeItems(state.canvasShapes, shapes, changes.deleteShapeIds, changes.order),
+              canvasFrames: changeItems(state.canvasFrames, frames, changes.deleteFrameIds, changes.order),
+            }
+          : { canvasShapes: shapes, canvasFrames: frames };
+        Object.assign(state, withoutOrphans(next));
         refuseCanvas(canvasProblem(state));
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
       });
@@ -1127,8 +1126,9 @@ export function createWorkspaceStorage(storage) {
     mutateCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "mutate canvas", (state, nextSeq) => {
         const { canvasShapes, canvasFrames } = state;
-        editCanvas(state, body ?? {});
-        if (!body?.changesOnly) return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
+        const edit = checkedCanvas(workerCanvasEdit(body, caller));
+        editCanvas(state, edit, caller);
+        if (!edit.changesOnly) return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
         const shapes = differences(canvasShapes, state.canvasShapes);
         const frames = differences(canvasFrames, state.canvasFrames);
         return { seq: nextSeq, ink: shapes.changed, frames: frames.changed, deletedShapeIds: shapes.deleted, deletedFrameIds: frames.deleted };
@@ -1136,7 +1136,7 @@ export function createWorkspaceStorage(storage) {
 
     setAgentPrimitives: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "draw primitives", (state, nextSeq) => {
-        state.agentPrimitives = updateAgentPrimitivesList(state.agentPrimitives, body);
+        state.agentPrimitives = updateAgentPrimitivesList(state.agentPrimitives, checkedCanvas(workerDrawing(body)), caller);
         return { seq: nextSeq, primitives: state.agentPrimitives };
       }),
 
