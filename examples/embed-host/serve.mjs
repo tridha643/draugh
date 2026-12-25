@@ -53,7 +53,7 @@ const server = createServer(async (req, res) => {
 
 // `/v1/ws` upgrades: replay the request line and headers upstream, then splice the two sockets.
 server.on("upgrade", (req, socket, head) => {
-  const upstream = connect(Number(ORIGIN.port), ORIGIN.hostname, () => {
+  const upstream = connect(Number(ORIGIN.port) || 80, ORIGIN.hostname, () => {
     const headers = Object.entries(req.headers).map(([name, value]) => `${name}: ${value}\r\n`).join("");
     upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n`);
     upstream.write(head);

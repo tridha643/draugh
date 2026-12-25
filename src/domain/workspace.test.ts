@@ -123,6 +123,11 @@ describe("domain/workspace", () => {
     });
   });
 
+  it("links to the board when the server knows its own address", () => {
+    const view = boardSummaryView(board, stateWith({}), "https://draugh.example/base");
+    expect(view.url).toBe("https://draugh.example/base/?board=main");
+  });
+
   it("feeds cards from every source board, newest first, capped at the limit", () => {
     const other = {
       ...board,

@@ -1548,6 +1548,24 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     expect((await get()).cache).toBe("miss");
   });
 
+  it("keeps two Cards apart when they share a history revision and their bodies are the same length", async () => {
+    const base = await serve(
+      createSandboxServer({
+        mainOrigin: MAIN_ORIGIN,
+        tailnetOnly: false,
+        publicRead: "board",
+        loadCard: async (id) => ({
+          ...htmlCard(id === "one" ? "<p>first</p>" : "<p>other</p>"),
+          id,
+          version: "abc1234",
+        }),
+      }),
+    );
+    const page = async (id: string) => (await fetch(`${base}/s/${id}?rev=abc1234`)).text();
+    expect(await page("one")).toContain("<p>first</p>");
+    expect(await page("two")).toContain("<p>other</p>");
+  });
+
   it("uses versioned render keys without rehashing body and negotiates br/gzip on /s/:id", async () => {
     const versioned: SandboxCard = { ...htmlCard("<main>hero v1</main>"), version: "ver-1" };
     const { state, get } = await cacheServer(versioned);

@@ -14,10 +14,13 @@ import { type RuntimeCtx, DeskWorkspace, originOf, type LocalCtx } from "./cli-c
 
 type Sql = Awaited<ReturnType<typeof connectDatabase>>;
 
+const publicOrigin = (env: DeskEnv): string => (env.approvalOrigin ?? originOf(env.host, env.port)) + env.basePath;
+
 const buildDeskLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
-  Layer.effect(DeskWorkspace, makeWorkspaceHandlers({ getHeldConnections: () => held.count() })).pipe(
-    Layer.provideMerge(buildPortsLayer(sql, watchSql, env, fetchImpl)),
-  );
+  Layer.effect(
+    DeskWorkspace,
+    makeWorkspaceHandlers({ getHeldConnections: () => held.count(), boardOrigin: publicOrigin(env) }),
+  ).pipe(Layer.provideMerge(buildPortsLayer(sql, watchSql, env, fetchImpl)));
 
 const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
   const blockedWebhookPorts = new Set([env.port, env.sandboxPort]);
@@ -29,7 +32,7 @@ const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeo
       tailscaleServe: env.tailscaleServe,
       exeDevEmails: env.exeDevEmails,
       persistPath: join(env.boardDir, "auth.json"),
-      approveBaseUrl: (env.approvalOrigin ?? originOf(env.host, env.port)) + env.basePath,
+      approveBaseUrl: publicOrigin(env),
     }),
     EventBusLayer({
       eventLog: eventLog(sql, env.boardDir, watchSql),

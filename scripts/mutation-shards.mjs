@@ -22,6 +22,7 @@ import { changedLines } from "./changed-lines.mjs";
 import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
 
 const RESULTS = ".fallow/mutation/results.json";
+const REPORT = ".fallow/mutation/last-report.json";
 
 function runFallow(args, options) {
   const fallow = dirname(createRequire(import.meta.url).resolve("fallow/package.json"));
@@ -32,7 +33,7 @@ function readResults(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function plan(scope, diff) {
+function plan(scope, { diff, maxShards } = {}) {
   const raw = runFallow([...scope, "--plan", "--allow-side-effects", "--format", "json"], {
     input: diff,
     encoding: "utf8",
@@ -42,19 +43,24 @@ function plan(scope, diff) {
   // Fallow runs a survivor or a timeout a second time to confirm it.
   const runs = ({ status }) => (status === "survived" || status === "timeout" ? 2 : 1);
   const durations = new Map(entries.map(([id, entry]) => [id, runs(entry) * entry.duration_ms]));
-  return planShards(JSON.parse(raw), { durations });
+  return planShards(JSON.parse(raw), { durations, maxShards });
 }
 
-function runShard(shard, concurrency) {
+function runShard(shard, concurrency, timeBudget) {
   const dir = mkdtempSync(join(tmpdir(), "fallow-shard-"));
   const diffFile = join(dir, "shard.diff");
   try {
     writeFileSync(diffFile, shardDiff(shard));
     const verdicts = ["--verdicts", "mutation-verdicts.json"];
-    runFallow(
-      ["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, "--concurrency", concurrency],
-      { stdio: "inherit" },
-    );
+    const limits = ["--concurrency", concurrency, "--time-budget", timeBudget];
+    runFallow(["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, ...limits], {
+      stdio: "inherit",
+    });
+    // Fallow exits 0 when time runs out, even with mutants left to test.
+    const { completion, summary } = JSON.parse(readFileSync(REPORT, "utf8"));
+    if (completion.reasons.includes("time-budget")) {
+      throw new Error(`${summary.counts.pending} mutants not tested in ${timeBudget}. Re-run this job to continue.`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -68,19 +74,21 @@ const { values } = parseArgs({
     "run-shard": { type: "boolean", default: false },
     merge: { type: "string" },
     concurrency: { type: "string", default: "4" },
+    "time-budget": { type: "string", default: "15m" },
   },
 });
 
 if (values["run-shard"]) {
-  runShard(JSON.parse(process.env.SHARD_JSON), values.concurrency);
+  runShard(JSON.parse(process.env.SHARD_JSON), values.concurrency, values["time-budget"]);
 } else if (values.merge) {
   const caches = globSync(join(values.merge, "**/results.json")).map(readResults);
   mkdirSync(dirname(RESULTS), { recursive: true });
   writeFileSync(RESULTS, JSON.stringify(mergeResults(caches)));
 } else {
+  // why: with ten shards, the slowest would run past the 80 minute time budget of a full run.
   const shards = values.all
-    ? plan(["src"])
-    : plan(["--diff-stdin"], shardDiff({ lines: changedLines(values["changed-since"], ".") }));
+    ? plan(["src"], { maxShards: 20 })
+    : plan(["--diff-stdin"], { diff: shardDiff({ lines: changedLines(values["changed-since"], ".") }) });
   if (values["github-output"]) {
     appendFileSync(process.env.GITHUB_OUTPUT, `has_mutants=${shards.length > 0}\nshards=${JSON.stringify(shards)}\n`);
   }

@@ -1039,14 +1039,16 @@ ${HOUSE_STYLE_POINTER}
 
 What matters at a glance? Put that answer in the title or first line.
 
-On a decision card, lead with the verdict and when it can change. Show blockers
-and next actions without scrolling. Try a table to compare checks, with one row
-per check, its finding and who acts next. Use Mermaid to show how the checks
-determine the outcome. Skip repeated prose.
+Explain with a picture on every card: a diagram, chart or sketch with at most two sentences
+beside it. Put the facts in its labels. Draw comparisons and open decisions too. Say caveats
+and asides in chat. Write longer text only when the person asks for a document.
 
-Use progressive disclosure. Start with one readable path through what everyone needs.
-Branch when questions diverge. Link siblings from the last shared card. Attach deeper
-evidence to its branch. Keep blockers visible. Stop when the reader can act.
+On a decision card, lead with the verdict and when it can change. Draw how the checks
+lead to it. Show blockers and next actions without scrolling.
+
+Start with one readable path through what everyone needs. Branch when questions diverge.
+Link siblings from the last shared card. Attach deeper evidence to its branch. Stop when
+the reader can act.
 
 1. Check \`board_snapshot\`. If the answer belongs on an existing card, use \`read_card\` and revise it.
 2. Use one self-contained card for most questions. Keep a diagram, its explanation and its key together.
@@ -1060,7 +1062,7 @@ Honor the requested format. For editable diagrams, use \`mutate_canvas\` in a na
 The reader can rearrange shapes and annotate the map. Skip the duplicate card.
 
 Use \`md\` for prose and Mermaid flows, \`html\` for custom SVG or controls. If the artifact
-itself is the answer, show it directly in its native kind. A short excerpt can stay in prose.
+itself is the answer, show it directly in its native kind.
 
 ### A branching review
 
@@ -1088,14 +1090,14 @@ Illustrative retry policy. Call \`write_card\`.
 }
 \`\`\`
 
-Then call \`focus_viewport({ cardId: "job-retries" })\`. If the limit changes, update the same card.
+Then call \`focus_viewport({ cardId: "job-retries" })\`.
 
 ### Mermaid layout tips
 
-Use a \`mermaid\` fence in \`md\`. In a narrow card, run \`flowchart TD\` or \`TB\` from
-one question to clear outcomes. Branch at each decision, label the exits and
-merge paths with the same outcome. Keep labels short, wrap with \`<br/>\` and
-group related steps with \`subgraph\`. If text shrinks, simplify the flow.
+Use a \`mermaid\` fence in \`md\`. Run \`flowchart TD\` from one question to outcomes.
+A card cuts a flow off after about five rows. Split longer ones or run them \`LR\` in a wider
+card. Branch at each decision, label the exits and merge equal outcomes. Keep labels short,
+wrap with \`<br/>\`, group with \`subgraph\`.
 Pele follows all five Draugh palettes (light, peach, black, night, claude).
 
 ## HTML contract
@@ -1181,7 +1183,7 @@ Highlight an active path with \`strokeStyle: "flow"\` on lines and arrows in
 \`mutate_canvas\` or \`canvas_draw\`. Dashes run from start to end. A lone start marker reverses them.
 For card links use \`connect_cards({from:"a",to:"b",style:"flow"})\`. Use \`smooth\` to stop.
 
-Animate the bound arrow with \`mutate_canvas\`.
+Animate the bound arrow.
 
 \`\`\`json
 {"patchShapes":[{"id":"dispatch","strokeStyle":"flow"}]}
@@ -1257,12 +1259,13 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 ## Card layout
 
-- Omit \`frame\` for placement and sizing. Children go right of their parent and stack vertically.
+- Omit \`frame\`. Children fill the right of their parent, then the left. Cards placed
+  by hand overlap once they render.
 - Name the branch and finding in each title (“Closed · Signatures block valid events”).
   Keep sibling titles distinct.
 - Use \`fork_card\` for alternatives. Each card has at most one parent. Avoid cycles.
   Disconnect the old parent before reparenting.
-- Revise in place. Omit \`frame\` to keep positions. Use \`place_card\` to move a card on request.
+- Revise in place. Use \`place_card\` to move a card on request.
   Check \`board_snapshot\` for missing links and overlap. Keep key facts above the scroll.
 
 ## Built-in kit
@@ -1379,7 +1382,7 @@ Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_sna
 \`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`create_instances\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
-\`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
+\`create_project\`, \`create_board\`, \`rename_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
 \`register_webhook\`, \`delete_webhook\`.
 CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,

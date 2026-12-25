@@ -6,18 +6,9 @@ import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
 import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 import { renderShaderCard } from "../../src/adapters/card-render/shader-card.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "../../src/adapters/card-render/trace-card.ts";
-import { bridgeJs } from "../../src/adapters/http/sandbox-bridge.ts";
+import { bridgeJs, paletteSwitchJs } from "../../src/adapters/http/sandbox-bridge.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";
 import { PALETTES } from "./board-storage.mjs";
-
-const CDN_ALLOWLIST = [
-  "https://cdnjs.cloudflare.com",
-  "https://esm.sh",
-  "https://cdn.jsdelivr.net",
-  "https://unpkg.com",
-  "https://fonts.googleapis.com",
-  "https://fonts.gstatic.com",
-];
 
 const CARD_FONT_LINK =
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap">';
@@ -54,22 +45,6 @@ export function createRenderTokenCodec(secret) {
       return a.length === b.length && timingSafeEqual(a, b);
     },
   };
-}
-
-export function sandboxCsp(mainOrigin) {
-  const cdns = CDN_ALLOWLIST.join(" ");
-  return [
-    "default-src 'none'",
-    `script-src 'unsafe-inline' ${cdns}`,
-    `style-src 'unsafe-inline' ${cdns}`,
-    `font-src data: ${cdns}`,
-    `img-src https: data: blob: ${mainOrigin}`,
-    `media-src https: blob: ${mainOrigin}`,
-    `frame-ancestors 'self' ${mainOrigin}`,
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join("; ");
 }
 
 const RICH_CSS = `
@@ -175,7 +150,7 @@ function renderPreCard(content, kind) {
 
 function bridgeScript(cardId, mainOrigin) {
   // why: the shared bridge sends link clicks to its parent, which nothing answers on a permalink or a page opened alone.
-  return `<script>if (parent !== window && window.name !== "permalink") ${bridgeJs(cardId, mainOrigin)}</script><script>(() => {
+  return `<script>if (parent !== window && window.name !== "permalink") ${bridgeJs(cardId, mainOrigin)}</script><script>${paletteSwitchJs(mainOrigin)}</script><script>(() => {
   const CARD_ID = ${JSON.stringify(cardId)};
   const PARENT = ${JSON.stringify(mainOrigin)};
   const post = (msg) => { try { window.parent.postMessage(msg, PARENT); } catch {} };
@@ -207,22 +182,22 @@ function injectHtmlCard(raw, pal, injectHead, bridge) {
 
 export function renderSandboxHtml(card, palette, mainOrigin) {
   const pal = PALETTES.includes(palette) ? palette : "night";
-  const palCss = paletteCss(pal);
+  const palStyle = `<style id="desk-palette">${paletteCss(pal)}</style>`;
   const bridge = bridgeScript(card.id, mainOrigin);
   if (card.kind === "shader") {
     const shader = renderShaderCard(card.content);
-    return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8"><style>${palCss}${shader.css}</style></head><body>${shader.html}${bridge}</body></html>`;
+    return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${palStyle}<style>${shader.css}</style></head><body>${shader.html}${bridge}</body></html>`;
   }
   if (card.kind === "trace") {
     const traceHtml = renderTraceCard(card.content, card.title, mainOrigin);
-    return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}<style>${palCss}${HTML_KIT_CSS}${TRACE_CARD_CSS}</style></head><body>${traceHtml}${bridge}</body></html>`;
+    return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}${palStyle}<style>${HTML_KIT_CSS}${TRACE_CARD_CSS}</style></head><body>${traceHtml}${bridge}</body></html>`;
   }
   if (card.kind === "html") {
     const kit = kitAssets(card.kits ?? []);
-    return injectHtmlCard(String(card.content ?? ""), pal, `<style>${palCss}${HTML_KIT_CSS}${kit.css}</style>${kit.head}`, bridge);
+    return injectHtmlCard(String(card.content ?? ""), pal, `${palStyle}<style>${HTML_KIT_CSS}${kit.css}</style>${kit.head}`, bridge);
   }
   const bodyHtml = card.kind === "md" ? renderMarkdownLite(card.content) : card.kind === "diff" ? renderDiffLite(card.content) : renderPreCard(card.content, card.kind);
-  return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}<style>${palCss}${HTML_KIT_CSS}${RICH_CSS}</style></head><body>${bodyHtml}${bridge}</body></html>`;
+  return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}${palStyle}<style>${HTML_KIT_CSS}${RICH_CSS}</style></head><body>${bodyHtml}${bridge}</body></html>`;
 }
 
 export function renderCardPermalink({ card, boardId, origin, renderToken }) {

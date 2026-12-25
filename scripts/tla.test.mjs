@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { buildBatches, lockEntries, lockedPackages, modelKey } from "./tla-lib.mjs";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { buildBatches, lockEntries, lockedPackages, modelKey, readVerdicts, saveVerdicts } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
   it("keeps heavy models solo and batches the remaining models", () => {
@@ -71,6 +71,36 @@ describe("scripts/tla", () => {
       expect(key()).not.toBe(before);
       rmSync(join(root, target));
     }
+  });
+
+  it("keeps other worktrees' newest verdicts when it saves", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, "new", "nested", "tla.json");
+    expect(readVerdicts(file)).toEqual(new Set());
+
+    saveVerdicts(file, ["mine", "shared"]);
+    saveVerdicts(file, ["shared", "theirs"]);
+    expect([...readVerdicts(file)]).toEqual(["mine", "shared", "theirs"]);
+
+    const many = Array.from({ length: 999 }, (_, i) => `k${i}`);
+    saveVerdicts(file, many);
+    expect([...readVerdicts(file)]).toEqual(["theirs", ...many]);
+    expect(readdirSync(join(root, "new", "nested"))).toEqual(["tla.json"]);
+  });
+
+  it("checks every model again when the verdicts are damaged or can't be saved", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, "tla.json");
+    for (const damaged of ["{}", "[\"half"]) {
+      writeFileSync(file, damaged);
+      expect(readVerdicts(file)).toEqual(new Set());
+    }
+    const warn = vi.spyOn(console, "warn").mockReturnValue();
+    onTestFinished(() => warn.mockRestore());
+    saveVerdicts(join(file, "tla.json"), ["mine"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^The next run checks these models again: E/));
   });
 
   it("selects the lockfile entries of the named packages and everything they mention", () => {

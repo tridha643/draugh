@@ -3,13 +3,15 @@ import { REMOTE_SCOPES, callerIdentity, hasScope } from "../../src/adapters/auth
 
 import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth } from "../../src/adapters/auth/oauth.ts";
 import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
+import { isPublicReadable } from "../../src/adapters/http/access.ts";
 import { decodeBrowserLog, writeBrowserLog } from "../../src/adapters/http/browser-log.ts";
+import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
 import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
-import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml, sandboxCsp } from "./sandbox.mjs";
+import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml } from "./sandbox.mjs";
 
 const ALL_SCOPES = new Set([...REMOTE_SCOPES, "admin", "webhooks"]);
 const PUBLIC_READER = { kind: "agent", instance: "public@viewer", scopes: new Set(["read"]) };
@@ -75,12 +77,13 @@ function cardToMarkdown(card, origin, boardId) {
   return `# ${card.title}\n\n\`\`\`${fence}\n${card.content}\n\`\`\`\n`;
 }
 
-function isBoardPublicPath(method, pathname) {
-  if (method !== "GET" && method !== "HEAD") return false;
-  return (
-    ["/v1/board", "/v1/workspace", "/v1/stream", "/v1/ws"].includes(pathname) ||
-    ["/v1/cards/", "/a/", "/p/", "/s/"].some((prefix) => pathname.startsWith(prefix))
-  );
+/** The main server's rules for anonymous reads. It serves Card pages on their own, in both public modes. */
+function isPublicRead(mode, method, pathname) {
+  const verb = method === "HEAD" ? "GET" : method;
+  const [, prefix] = /^(\/v1\/cards|\/a|\/p|\/s)\/[^/]+$/.exec(pathname) ?? [];
+  const template = prefix ? `${prefix}/:id` : pathname;
+  if (template === "/s/:id") return mode !== "off" && verb === "GET";
+  return isPublicReadable(mode, verb, template);
 }
 
 function emit(ctx, res, workspaceFlag = null) {
@@ -114,6 +117,7 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
   return text(200, ctx.method === "HEAD" ? null : html, "text/html; charset=utf-8", {
     "content-security-policy": sandboxCsp(ctx.origin),
     "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
     "cache-control": "no-store",
   });
 }
@@ -121,7 +125,7 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
 async function handleAssetUpload(ctx) {
   requireScope(ctx.caller, "write");
   const contentType = ctx.request.headers.get("content-type") ?? "";
-  if (contentType.toLowerCase().startsWith("application/json")) {
+  if (contentType.split(";")[0].trim().toLowerCase() === "application/json") {
     const body = await readJson(ctx.request);
     if (typeof body.mimeType !== "string" || typeof body.dataBase64 !== "string") {
       throw new StorageError(400, "bad_request", "JSON asset upload requires mimeType and dataBase64");
@@ -364,9 +368,7 @@ export function createWorkspaceRouter({
   async function resolveCaller(request, pathname) {
     const caller = await resolveToken(extractRequestToken(request), pathname === "/mcp");
     if (caller || pathname.startsWith("/auth/")) return caller;
-    if (publicRead === "full" && (request.method === "GET" || request.method === "HEAD")) return PUBLIC_READER;
-    if (publicRead === "board" && isBoardPublicPath(request.method, pathname)) return PUBLIC_READER;
-    return null;
+    return isPublicRead(publicRead, request.method, pathname) ? PUBLIC_READER : null;
   }
 
   async function enrollMcp({ request, enrollment }) {

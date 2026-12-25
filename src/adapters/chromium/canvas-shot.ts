@@ -3,7 +3,7 @@ import { HexColor } from "../../domain/card-edges.ts";
 import type { AgentPrimitive, CanvasShape } from "../../domain/canvas-shapes.ts";
 import type { BoardState } from "../../domain/board.ts";
 import { shapeBounds } from "../../domain/canvas.ts";
-import type { Bounds } from "../../domain/geo.ts";
+import type { Bounds, Point } from "../../domain/geo.ts";
 import { OUTLINES } from "../../domain/shape-outlines.ts";
 import { escapeHtml } from "../../domain/html-escape.ts";
 
@@ -20,9 +20,44 @@ const label = (text: string, x: number, y: number, size = 16, anchor = "start"):
 
 const box = ({ x, y, w, h }: Bounds): string => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`;
 
+const curveOf = (s: Rough) => (s.routing === "straight" || s.routing === "elbow" ? undefined : s.curve);
+
+const between = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+const middleOf = (s: Rough): Point => {
+  const start: Point = { x: s.x1, y: s.y1 };
+  const end: Point = { x: s.x2, y: s.y2 };
+  const curve = curveOf(s);
+  if (curve && !s.waypoints?.length) return between(between(start, end, 0.5), curve, 0.5);
+  const runs: { readonly from: Point; readonly to: Point; readonly length: number }[] = [];
+  let from = start;
+  for (const to of [...(s.waypoints ?? []), end]) {
+    runs.push({ from, to, length: Math.hypot(to.x - from.x, to.y - from.y) });
+    from = to;
+  }
+  let left = runs.reduce((sum, run) => sum + run.length, 0) / 2;
+  let middle = start;
+  for (const run of runs) {
+    const step = Math.min(left, run.length);
+    if (step) middle = between(run.from, run.to, step / run.length);
+    left -= step;
+  }
+  return middle;
+};
+
+const LABEL_SIZE = 16;
+
+const shapeLabel = (s: Rough, cx: number, cy: number): string => {
+  if (!s.label) return "";
+  if (s.kind !== "line" && s.kind !== "arrow") return label(s.label, cx, cy + 5, LABEL_SIZE, "middle");
+  // why: the board writes a connector's label above its middle, and agents move labels the shot shows struck through.
+  const { x, y } = middleOf(s);
+  return label(s.label, x, y - s.label.split("\n").length * LABEL_SIZE * 0.65, LABEL_SIZE, "middle");
+};
+
 const connector = (s: Rough): string => {
   const via = s.waypoints?.map((p) => `L${p.x} ${p.y}`).join("") ?? "";
-  const curve = s.routing === "straight" || s.routing === "elbow" ? undefined : s.curve;
+  const curve = curveOf(s);
   const end = curve ? `Q${curve.x} ${curve.y} ` : "L";
   const marker = s.kind === "arrow" && s.arrowheadEnd !== "none" ? ' marker-end="url(#tip)"' : "";
   return `<path d="M${s.x1} ${s.y1}${via}${end}${s.x2} ${s.y2}" fill="none"${marker}/>`;
@@ -60,8 +95,7 @@ export const canvasShapeSvg = (s: CanvasShape): string => {
   const cy = b.y + b.h / 2;
   const rotation = ((s.rotation ?? 0) * 180) / Math.PI;
   const filled = s.fillStyle === undefined ? s.fill : s.fillStyle !== "none";
-  const text = s.label ? label(s.label, cx, cy + 5, 16, "middle") : "";
-  return `${group}<g transform="rotate(${rotation} ${cx} ${cy})" stroke-width="${s.strokeWidth ?? 2}"><g fill="${filled ? "currentColor" : "none"}" fill-opacity=".18">${outline(s, b, cx, cy)}</g>${text}</g></g>`;
+  return `${group}<g transform="rotate(${rotation} ${cx} ${cy})" stroke-width="${s.strokeWidth ?? 2}"><g fill="${filled ? "currentColor" : "none"}" fill-opacity=".18">${outline(s, b, cx, cy)}</g>${shapeLabel(s, cx, cy)}</g></g>`;
 };
 
 const primitive = (p: AgentPrimitive): string => {

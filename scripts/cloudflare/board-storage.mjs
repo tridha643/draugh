@@ -5,6 +5,7 @@
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
+import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
@@ -16,6 +17,11 @@ function readStoredBoard(json) {
   const board = JSON.parse(json);
   for (const card of board.cards) card.kind = storedKind(card.kind);
   return board;
+}
+/** Workers deployed before reviews had their own event name saved them as `feedback.submitted`. */
+function readStoredEvent(json) {
+  const event = JSON.parse(json);
+  return event.type === "feedback.submitted" ? { ...event, type: "review.submitted" } : event;
 }
 const EVENT_RETENTION_LIMIT = 2000;
 const SNAPSHOT_RETENTION_LIMIT = 250;
@@ -222,8 +228,7 @@ function markSummary(mark) {
     status: mark.status || "open",
     author: mark.author || "owner@cloudflare",
     authorKind: mark.authorKind === "agent" ? "agent" : "human",
-    text: text.slice(0, 4000),
-    textTruncated: text.length > 4000,
+    ...workerMarkText(text),
     target: mark.target || { cardId: null, x: 0, y: 0, w: 0, h: 0 },
     anchor: mark.anchor || { x: 0, y: 0 },
     strokeCount: listLen(mark.strokes),
@@ -824,9 +829,12 @@ export function createWorkspaceStorage(storage) {
         const registry = readRegistry();
         const idx = registry.projects.findIndex((p) => p.id === projectId);
         if (idx === -1) throw new StorageError(404, "not_found", `project ${projectId} not found`);
+        const removed = registry.boards.filter((b) => b.projectId === projectId);
+        if (removed.some((b) => b.id === DEFAULT_BOARD_ID)) {
+          throw new StorageError(400, "bad_request", `Project ${projectId} holds board main; move it to another project first.`);
+        }
         registry.projects.splice(idx, 1);
-        const removed = registry.boards.filter((b) => b.projectId === projectId && b.id !== DEFAULT_BOARD_ID);
-        registry.boards = registry.boards.filter((b) => b.projectId !== projectId || b.id === DEFAULT_BOARD_ID);
+        registry.boards = registry.boards.filter((b) => b.projectId !== projectId);
         for (const b of removed) dropBoardTables(b.id);
         writeRegistry(registry);
         return { deleted: true };
@@ -1223,14 +1231,14 @@ export function createWorkspaceStorage(storage) {
           author: caller.instance,
           message: "submit feedback",
           recordSnapshot: false,
-          eventOf: (res, _s, now) => makeEvent("feedback.submitted", res.seq, now, caller, boardId, { markIds: res.markIds, message: typeof body?.message === "string" ? body.message : undefined }),
+          eventOf: (res, _s, now) => makeEvent("review.submitted", res.seq, now, caller, boardId, { markIds: res.markIds, message: typeof body?.message === "string" ? body.message : undefined }),
         },
       );
     },
 
     replayEvents(boardId, since = 0, excludeInstance = null) {
       const rows = [...sql.exec("SELECT seq, event FROM board_events WHERE board_id = ? AND seq > ? ORDER BY seq ASC", boardId, Number(since) || 0)];
-      const events = rows.map((r) => JSON.parse(r.event)).filter((ev) => !excludeInstance || ev.instance !== excludeInstance);
+      const events = rows.map((r) => readStoredEvent(r.event)).filter((ev) => ev.instance !== excludeInstance);
       return { seq: getBoardState(boardId).seq, events };
     },
 
@@ -1238,7 +1246,7 @@ export function createWorkspaceStorage(storage) {
       const cap = Math.max(1, Math.min(200, Number(limit) || 50));
       const boardNames = new Map(readRegistry().boards.map((b) => [b.id, b.name]));
       const rows = [...sql.exec("SELECT board_id, event FROM board_events ORDER BY rowid DESC LIMIT ?", cap)];
-      return { items: rows.map((r) => ({ ...JSON.parse(r.event), boardId: r.board_id, boardName: boardNames.get(r.board_id) ?? r.board_id })) };
+      return { items: rows.map((r) => ({ ...readStoredEvent(r.event), boardId: r.board_id, boardName: boardNames.get(r.board_id) ?? r.board_id })) };
     },
 
     readTrace(boardId, limit = 500) {

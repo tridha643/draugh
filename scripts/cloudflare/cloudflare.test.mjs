@@ -3,11 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
+import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
 import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
+import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 
 import { DraughWorkspaceDO } from "./worker.mjs";
 
@@ -93,6 +95,11 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const req = (path, init = {}) =>
     router(new Request(`https://draugh.example.workers.dev${path}`, { ...init, headers: { ...authHeaders, ...(init.headers ?? {}) } }));
   return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
+}
+
+async function failure(reply, status, code, message) {
+  const res = await reply;
+  assert.deepEqual([res.status, await res.json()], [status, { error: { code, message } }]);
 }
 
 const deviceRequest = (name, requestedScopes = ["read"]) => ({ name, label: "mac", host: "mac.local", requestedScopes });
@@ -473,6 +480,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("sends Cards with the main server's sandbox headers", async () => {
+    const h = makeHarness({ publicRead: "board" });
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content: "<main>Plan</main>" }) });
+    for (const method of ["GET", "HEAD"]) {
+      const reply = await h.router(new Request(`${origin}/s/plan`, { method }));
+      const { headers } = reply;
+      assert.equal(headers.get("content-type"), "text/html; charset=utf-8");
+      assert.equal((await reply.text()).includes("<main>Plan</main>"), method === "GET");
+      const csp = headers.get("content-security-policy");
+      assert.equal(csp, sandboxCsp(origin));
+      assert.match(csp, /; sandbox allow-scripts$/);
+      assert.equal(headers.get("referrer-policy"), "no-referrer");
+    }
+  });
+
   it("inserts the scroll bridge before a closing body or appends it when the end tag is omitted", () => {
     const render = (end) => renderSandboxHtml(
       { id: "plan", kind: "html", content: `<html><body>Plan${end}` }, "night", "https://draugh.example.workers.dev",
@@ -480,6 +504,16 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const open = render("");
     assert.ok(open.includes("desk:scroll-state"));
     assert.equal(render("</body></html>"), `${open}</body></html>`);
+  });
+
+  it("puts the theme in its own sheet for every kind of Card", () => {
+    const contents = { html: "<main>Plan</main>", md: "# Plan", diff: "+a", json: "{}", shader: "void main() {}", trace: "" };
+    for (const [kind, content] of Object.entries(contents)) {
+      const html = renderSandboxHtml({ id: "plan", kind, title: "Plan", content }, "peach", "https://draugh.example.workers.dev");
+      assert.ok(html.includes(`<style id="desk-palette">${paletteCss("peach")}</style>`), kind);
+    }
+    const card = (content) => renderSandboxHtml({ id: "plan", kind: "html", content }, "peach", "https://draugh.example.workers.dev");
+    assert.equal(card(undefined), card(""));
   });
 
   it("connects a Card's scrolling and input to the Board only inside an app frame", async () => {
@@ -493,10 +527,11 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const html = await (await h.req(path)).text();
       const listeners = { message: [], wheel: [], keydown: [], click: [] };
       const posts = [];
+      const paletteSheet = { textContent: /<style id="desk-palette">([^<]*)/.exec(html)?.[1] };
       const parent = { postMessage: (message, target) => posts.push({ ...message, target }) };
       const addEventListener = (type, run) => listeners[type]?.push(run);
       const page = {
-        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener },
+        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener, getElementById: (id) => (id === "desk-palette" ? paletteSheet : null) },
         addEventListener,
         name,
         setTimeout: (run) => run(),
@@ -513,7 +548,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
         for (const run of listeners[type]) run({ preventDefault: () => (prevented = true), cancelable: true, timeStamp: 1000, ...event });
         return prevented;
       };
-      return { page, posts, listeners, send, parent, types: () => posts.map((post) => post.type) };
+      return { page, posts, listeners, send, parent, paletteSheet, types: () => posts.map((post) => post.type) };
     };
 
     const board = await open("/s/plan?palette=night&rev=1");
@@ -533,7 +568,9 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     board.send("message", { source: board.parent, origin, data: { type: "desk:board-input", on: true } });
     assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [true, true]);
     assert.deepEqual(board.types().slice(posted), ["desk:wheel", "desk:key"]);
+    assert.equal(board.paletteSheet.textContent, paletteCss("night"));
     board.send("message", { source: board.parent, origin, data: { type: "desk:palette", palette: "peach" } });
+    assert.equal(board.paletteSheet.textContent, paletteCss("peach"));
     assert.equal(board.page.document.documentElement.dataset.palette, "peach");
 
     const [, src, name] = /<iframe src="([^"]+)".* name="([^"]+)"/.exec(await (await h.req("/p/plan")).text());
@@ -967,8 +1004,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal((await submit({ ...review, message: "Second pass" })).status, 409);
     assert.equal((await submit({ ...review, markIds: ["m99"] })).status, 409);
     assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
-    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "feedback.submitted", "mark.resolved"]);
+    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "review.submitted", "mark.resolved"]);
     assert.equal(h.broadcasts[1].event.message, review.message);
+  });
+
+  it("replays reviews saved under their old event name as review.submitted", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    await h.req("/v1/feedback/submit", { method: "POST", body: "{}" });
+    h.sqlStorage.sql.exec("UPDATE board_events SET event = replace(event, 'review.submitted', 'feedback.submitted')");
+    const [created, review] = h.store.replayEvents("main").events;
+    assert.deepEqual([created.type, review.type, review.markIds], ["mark.created", "review.submitted", [id]]);
+    const [latest] = h.store.recentFeed().items;
+    assert.deepEqual([latest.type, latest.boardId, latest.boardName], ["review.submitted", "main", h.store.workspaceView().boards[0].name]);
+    assert.deepEqual(h.store.replayEvents("main", 0, review.instance).events, []);
+    assert.equal(h.store.replayEvents("main", 0, "someone@else").events.length, 2);
+    assert.match(await (await h.req("/v1/stream")).text(), /^event: review\.submitted$/m);
   });
 
   it("keeps a retried batch intact and lets a fresh key explicitly resend an open mark", async () => {
@@ -1044,6 +1096,67 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("takes the main server's upload types and still opens files it used to take", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = (type, body) => h.req("/v1/assets", { method: "POST", headers: { "content-type": type }, body });
+    const opened = async (url) => {
+      const { headers } = await h.req(url);
+      return [headers.get("content-type"), headers.get("content-disposition").split(";")[0]];
+    };
+    const accepted = {
+      "application/jsonl": ["application/x-ndjson; charset=utf-8", "attachment"],
+      "image/png": ["image/png", "inline"],
+      "image/jpeg": ["image/jpeg", "inline"],
+      "Text/Plain; charset=utf-8": ["text/plain; charset=utf-8", "attachment"],
+    };
+    for (const [type, served] of Object.entries(accepted)) {
+      const reply = await upload(type, "{}");
+      assert.equal(reply.status, 201, type);
+      assert.deepEqual(await opened((await reply.json()).url), served);
+    }
+    for (const type of ["audio/mpeg", "text/markdown", "text/html"]) {
+      await failure(upload(type, "x"), 400, "bad_request", `unsupported asset content-type: ${type}`);
+    }
+    for (const [name, served] of Object.entries({ "old.v1.mp3": ["audio/mpeg", "inline"], "old.wav": ["audio/wav", "inline"], "old.ogg": ["audio/ogg", "inline"], "old.md": ["text/markdown", "attachment"], "old.jpg": ["image/jpeg", "inline"] })) {
+      await h.bucket.put(name, new Uint8Array([1]));
+      assert.deepEqual(await opened(`/a/${name}`), served);
+    }
+  });
+
+  it("caps an upload at 16 MB, or 64 MB for a video", async () => {
+    const h = makeHarness({ budgetBytes: 100 * 1024 * 1024 });
+    onTestFinished(() => h.sqlStorage.close());
+    const tooBig = new Uint8Array(16 * 1024 * 1024 + 1);
+    await assert.rejects(h.assets.upload(tooBig, "image/png"), { status: 413, code: "payload_too_large", message: "asset exceeds 16777216 byte limit" });
+    assert.equal((await h.assets.upload(tooBig.subarray(1), "image/png")).bytes, tooBig.byteLength - 1);
+    await assert.rejects(h.assets.upload(tooBig), { status: 400, message: "unsupported asset content-type: (empty)" });
+    assert.equal((await h.assets.upload(tooBig, "video/mp4")).bytes, tooBig.byteLength);
+  });
+
+  it("answers 400 to an upload that isn't base64", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = (dataBase64) => h.req("/v1/assets", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mimeType: "text/plain", dataBase64 }),
+    });
+    await failure(upload("not base64!"), 400, "bad_request", "dataBase64 is not valid base64");
+    const saved = await (await upload("aGk=")).json();
+    assert.equal(await (await h.req(saved.url)).text(), "hi");
+  });
+
+  it("returns Mark text whole up to the limit of 8,000 characters", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const create = async (text) => (await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ text }) })).json();
+    const short = await create("Hi");
+    assert.deepEqual([short.text, short.textTruncated], ["Hi", false]);
+    const whole = await create("x".repeat(8000));
+    assert.deepEqual([whole.text.length, whole.textTruncated], [8000, false]);
+    const longer = await create("x".repeat(8001));
+    assert.deepEqual([longer.text.length, longer.textTruncated], [8000, true]);
   });
 
   it("closes only the revoked agent's sockets, even alongside sockets without an attachment", async () => {
@@ -1390,10 +1503,6 @@ describe("Cloudflare access rules", () => {
     return h;
   };
   const worker = (h, path, init = {}, origin = ORIGIN) => handleWorkerRequest(new Request(origin + path, init), h.workerEnv);
-  const failure = async (reply, status, code, message) => {
-    const res = await reply;
-    assert.deepEqual([res.status, await res.json()], [status, { error: { code, message } }]);
-  };
   const storeFailure = (run, status, code, message) => assert.rejects(async () => run(), { status, code, message });
 
   async function setupAgents(options) {
@@ -1445,6 +1554,21 @@ describe("Cloudflare access rules", () => {
     assert.deepEqual(h.workspaceBroadcasts.map(({ caller, boardId, marksOnly }) => [caller.instance, boardId, marksOnly]), [
       ["editor@test", null, false], ["editor@test", "main", false], ["editor@test", "main", true],
     ]);
+  });
+
+  it("keeps the project that holds main until main moves out", async () => {
+    const h = setup();
+    const send = (method, path, body) => h.req(path, { method, body: JSON.stringify(body) });
+    const { id } = await (await send("POST", "/v1/projects", { name: "Side" })).json();
+    await send("POST", "/v1/boards", { projectId: id, name: "Extra" });
+    await send("PATCH", "/v1/boards/main", { projectId: id });
+    const before = h.store.workspaceView();
+    await failure(send("DELETE", `/v1/projects/${id}`), 400, "bad_request", `Project ${id} holds board main; move it to another project first.`);
+    assert.deepEqual(h.store.workspaceView(), before);
+    await send("PATCH", "/v1/boards/main", { projectId: "default" });
+    assert.equal((await send("DELETE", `/v1/projects/${id}`)).status, 200);
+    const { projects, boards } = h.store.workspaceView();
+    assert.deepEqual([projects.map((p) => p.id), boards.map((b) => [b.id, b.projectId])], [["default"], [["main", "default"]]]);
   });
 
   it("connects and disconnects cards over HTTP and MCP", async () => {
@@ -1672,6 +1796,29 @@ describe("Cloudflare access rules", () => {
     await failure(enroll(ping.padEnd(16385)), 413, "bad_request", "Request too large");
     const notified = await enroll(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }));
     assert.deepEqual([notified.status, await notified.text()], [202, ""]);
+  });
+
+  it("shows anonymous visitors only the routes the main server opens in board mode", async () => {
+    const statuses = async (publicRead, paths, init) => {
+      const { h } = await setupAgents({ publicRead });
+      const { name } = await h.assets.upload(new Uint8Array([1]), "image/png");
+      const replies = paths.map((path) => h.router(new Request(ORIGIN + path.replace("ASSET", name), init)));
+      return (await Promise.all(replies)).map((res, i) => `${paths[i]} ${res.status}`);
+    };
+    const all = (paths, status) => paths.map((path) => `${path} ${status}`);
+    const shown = ["/v1/board", "/v1/cards/one", "/v1/stream", "/a/ASSET", "/p/one", "/s/one"];
+    const hidden = [
+      "/v1/workspace", "/v1/cards/one/history", "/v1/cards/one/markdown", "/v1/feed", "/v1/marks",
+      "/v1/board/history", "/v1/trace", "/health", "/guide", "/llms.txt", "/setup", "/mcp",
+    ];
+    assert.deepEqual(await statuses("board", shown), all(shown, 200));
+    assert.deepEqual(await statuses("board", hidden), all(hidden, 401));
+    assert.deepEqual(await statuses("board", ["/x/s/one", "/s/one/more"]), ["/x/s/one 401", "/s/one/more 401"]);
+    assert.deepEqual(await statuses("board", ["/a/ASSET", "/s/one"], { method: "HEAD" }), all(["/a/ASSET", "/s/one"], 200));
+    assert.deepEqual(await statuses("board", shown, { method: "DELETE" }), all(shown, 401));
+    assert.deepEqual(await statuses("off", [...shown, ...hidden]), all([...shown, ...hidden], 401));
+    const readable = [...shown, ...hidden.slice(0, -1)];
+    assert.deepEqual(await statuses("full", readable), all(readable, 200));
   });
 
   it("closes an identity's sockets only when its token changes", async () => {
