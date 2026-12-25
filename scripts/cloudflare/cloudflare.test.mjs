@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
+import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
 import { renderSandboxHtml } from "./sandbox.mjs";
@@ -470,6 +471,20 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(snapAfterFork.edges.length, 1);
     } finally {
       h.sqlStorage.close();
+    }
+  });
+
+  it("sends Cards with the main server's sandbox headers", async () => {
+    const h = makeHarness({ publicRead: "board" });
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "html", content: "<main>Plan</main>" }) });
+    for (const method of ["GET", "HEAD"]) {
+      const { headers } = await h.router(new Request(`${origin}/s/plan`, { method }));
+      const csp = headers.get("content-security-policy");
+      assert.equal(csp, sandboxCsp(origin));
+      assert.match(csp, /; sandbox allow-scripts$/);
+      assert.equal(headers.get("referrer-policy"), "no-referrer");
     }
   });
 

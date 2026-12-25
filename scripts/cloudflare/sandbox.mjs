@@ -10,15 +10,6 @@ import { bridgeJs } from "../../src/adapters/http/sandbox-bridge.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";
 import { PALETTES } from "./board-storage.mjs";
 
-const CDN_ALLOWLIST = [
-  "https://cdnjs.cloudflare.com",
-  "https://esm.sh",
-  "https://cdn.jsdelivr.net",
-  "https://unpkg.com",
-  "https://fonts.googleapis.com",
-  "https://fonts.gstatic.com",
-];
-
 const CARD_FONT_LINK =
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap">';
 const RENDER_TOKEN_TTL_SEC = 1800;
@@ -54,22 +45,6 @@ export function createRenderTokenCodec(secret) {
       return a.length === b.length && timingSafeEqual(a, b);
     },
   };
-}
-
-export function sandboxCsp(mainOrigin) {
-  const cdns = CDN_ALLOWLIST.join(" ");
-  return [
-    "default-src 'none'",
-    `script-src 'unsafe-inline' ${cdns}`,
-    `style-src 'unsafe-inline' ${cdns}`,
-    `font-src data: ${cdns}`,
-    `img-src https: data: blob: ${mainOrigin}`,
-    `media-src https: blob: ${mainOrigin}`,
-    `frame-ancestors 'self' ${mainOrigin}`,
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join("; ");
 }
 
 const RICH_CSS = `
