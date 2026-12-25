@@ -572,9 +572,8 @@ describe("control/workspace assets", () => {
       .uploadAsset({ contentType: "text/plain", bytes: Buffer.from("large-payload") }, agentCaller)
       .then(() => order.push("upload"));
 
-    const boardHandlers = await workspace.board(created.id);
+    await workspace.board(created.id);
     order.push("board");
-    expect(boardHandlers).toBeDefined();
     expect((await workspace.view(reader)).boards).toHaveLength(2);
     order.push("view");
     expect((await workspace.feed({}, reader)).items).toEqual([]);

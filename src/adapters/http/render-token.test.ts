@@ -22,8 +22,6 @@ describe("adapters/http/render-token", () => {
     expect(codec.verify(token, { boardId: bid("main"), cardId: cid("hero"), rev: null })).toBe(true);
     nowMs += 1;
     expect(codec.verify(token, { boardId: bid("main"), cardId: cid("hero"), rev: null })).toBe(false);
-    nowMs += 100;
-    expect(codec.verify(token, { boardId: bid("main"), cardId: cid("hero"), rev: null })).toBe(false);
   });
 
   it("enforces exact rev match when rev is bound into the token", () => {

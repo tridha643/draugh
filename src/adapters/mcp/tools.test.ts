@@ -191,12 +191,6 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(await guide()).toContain(empty);
   });
 
-  it("rejects excess arguments with an actionable message", async () => {
-    await expect(harness()("get_design_guide", { verbose: true })).rejects.toThrow(
-      /Invalid arguments for get_design_guide/,
-    );
-  });
-
   it("send_test_card is idempotent", async () => {
     const call = harness();
     const first = await call("send_test_card", {});

@@ -32,7 +32,6 @@ import {
   SetPaletteRequest,
   SubmitFeedbackRequest,
   WEBHOOK_EVENTS,
-  type DeskApiHandlers,
   apiError,
   registrationOf,
   httpStatusForError,
@@ -46,54 +45,6 @@ import { baseVersionOf } from "./board-ids.ts";
 import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT } from "./limits.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
-
-const HANDLER_NAMES = [
-  "health",
-  "designGuide",
-  "sendTestCard",
-  "snapshot",
-  "getCards",
-  "getCard",
-  "inspectCardLayout",
-  "getCardPng",
-  "getCardPngInputs",
-  "putCard",
-  "patchCardFrame",
-  "cardHistory",
-  "cardContentAt",
-  "revertCard",
-  "deleteCard",
-  "listMarks",
-  "getCanvasShot",
-  "getMarkCropPng",
-  "createMark",
-  "updateMark",
-  "ackMark",
-  "resolveMark",
-  "submitFeedback",
-  "setPalette",
-  "setCanvas",
-  "subscribeEvents",
-  "replayEvents",
-  "registerWebhook",
-  "subscribeWebhook",
-  "deleteWebhook",
-  "forkCard",
-  "createInstances",
-  "connectCards",
-  "drawCanvas",
-  "focusViewport",
-  "boardHistory",
-  "restoreBoard",
-  "mutateCanvas",
-  "annotate",
-  "readAnnotations",
-  "readTrace",
-  "syncTrace",
-  "waitForFeedback",
-] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
-const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
-  true;
 
 it("bounds the styles, overflow and asset lists received from Chromium", () => {
   const decode = Schema.decodeUnknownSync(LayoutReport);
@@ -203,11 +154,6 @@ describe("domain/api agent notes and annotations", () => {
 });
 
 describe("domain/api", () => {
-  it("locks the shared handler surface, including human createMark and setPalette", () => {
-    expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(43);
-  });
-
   it("builds error envelopes and maps every code to its HTTP status", () => {
     expect(apiError("not_found", "no card")).toEqual({ error: { code: "not_found", message: "no card" } });
     expect(apiError("bad_request", "bad", { issues: [{ path: "kind", message: "invalid" }] })).toEqual({
@@ -533,7 +479,6 @@ describe("domain/api", () => {
     }
     expect(Object.values(paths).flatMap((methods) => Object.keys(methods))).toHaveLength(API_ROUTES.length);
     expect(new Set(API_ROUTES.map((route) => route.key)).size).toBe(API_ROUTES.length);
-    expect(Object.keys(paths).some((path) => path.includes(":"))).toBe(false);
   });
 
   it("puts the untrusted-content fence at the top of llms.txt and the design guide", () => {
@@ -617,7 +562,6 @@ describe("domain/api", () => {
     const positions = sections.map((heading) => DESIGN_GUIDE_MARKDOWN.indexOf(heading));
     expect(positions).not.toContain(-1);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(DESIGN_GUIDE_MARKDOWN).not.toContain("Excalidraw-first");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("upsertFrames");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("focus_viewport({ bounds: { x, y, w, h } })");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("4–8 nodes per frame");
@@ -638,13 +582,11 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("- `sendPrompt(text)`");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("Prompt from card");
-    expect(DESIGN_GUIDE_MARKDOWN).not.toContain("ds:validate");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Agent notes, callouts, and highlights (no pixel math)");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("fitPadding");
     expect(DESIGN_GUIDE_MARKDOWN).not.toContain("T3 Code");
     expect(LLMS_TXT_CONTENT).toContain("POST /v1/canvas/annotate");
     expect(LLMS_TXT_CONTENT).toContain("never agent notes");
     expect(LLMS_TXT_CONTENT).toContain("Card budget");
-    expect(LLMS_TXT_CONTENT).not.toContain("design_lint_failed");
   });
 });

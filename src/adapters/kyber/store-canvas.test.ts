@@ -124,7 +124,6 @@ describe("adapters/kyber/store marks and canvas", () => {
       const saved = await run(store.seedMark({ ...markDraft("m1"), noteSize: { w: 340, h: 180 } }));
       const reopened = await open(dir);
       expect(await run(reopened.getMark(mid("m1")))).toEqual(saved);
-      expect((await run(reopened.getMark(mid("m1"))))?.noteSize).toEqual({ w: 340, h: 180 });
     }));
   it("sets the palette and returns the new seq", () =>
     withTempBoard(async (dir) => {

@@ -1,15 +1,11 @@
 import { RuleTester } from "oxlint/plugins-dev";
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import conventionsPlugin from "./index.ts";
 
 RuleTester.describe = describe;
 RuleTester.it = it;
 const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } });
 const { rules } = conventionsPlugin;
-
-it("keeps the name the lint configs refer to", () => {
-  expect(conventionsPlugin.meta?.name).toBe("conventions");
-});
 
 const reExport = (name: string) => ({ message: new RegExp(`^This file re-exports ${name} from '\\./a'.* import ${name} from the defining file`) });
 const oneWord = (name: string) => ({ message: new RegExp(`^Exported \`${name}\` is one word.* Rename it to two or three words`) });

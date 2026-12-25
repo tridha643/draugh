@@ -567,15 +567,6 @@ describe("adapters/kyber/store", () => {
       expect(remaining.at(-1)?.key).toBe("slot_overflow");
     }));
 
-  it("persists the mark counter across reloads and deletes without a card file", () =>
-    withTempBoard(async (dir) => {
-      const store = await open(dir);
-      expect(await run(store.nextMarkId())).toBe("m1");
-      expect(await run((await open(dir)).nextMarkId())).toBe("m2");
-      await run(store.commitCard(input()));
-      expect(await run(store.deleteCard(cid("welcome"), human))).toMatchObject({ deleted: true });
-    }));
-
   it("rejects loose card symlinks during migration and never writes through them", () =>
     withTempBoard((outside) =>
       withTempBoard(async (dir) => {

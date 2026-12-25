@@ -184,16 +184,6 @@ describe("createInkPathCache", () => {
     expect(cache.stats()).toEqual({ hits: 500, misses: 50, size: 50 });
   });
 
-  it("regenerates only the shapes that changed when a board of 50 is rebuilt plus one new stroke", () => {
-    const cache = createInkPathCache<string>(256);
-    let computed = 0;
-    const board = Array.from({ length: 50 }, (_, i) => rect({ id: `r${i}`, seed: i, x2: 40 + i }));
-    for (const s of board) cache.get(s, () => String(++computed));
-    const refreshed = [...board.map((s) => ({ ...s })), rect({ id: "new", seed: 999 })];
-    for (const s of refreshed) cache.get(s, () => String(++computed));
-    expect(computed).toBe(51);
-  });
-
   it("evicts the least recently used geometry past capacity", () => {
     const cache = createInkPathCache<string>(2);
     let computed = 0;

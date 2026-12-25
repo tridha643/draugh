@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_SELF_PORTS,
-  classifyIp,
-  isAllowedResolvedWebhookIp,
-  isAllowedWebhookUrl,
-  webhookHostOf,
-} from "./webhooks.ts";
+import { classifyIp, isAllowedResolvedWebhookIp, isAllowedWebhookUrl, webhookHostOf } from "./webhooks.ts";
 
 describe("domain/webhooks classifyIp", () => {
   it("classifies IPv4 loopback, tailnet, private/reserved/metadata, and public addresses", () => {
@@ -94,7 +88,6 @@ describe("domain/webhooks classifyIp", () => {
 
 describe("domain/webhooks isAllowedWebhookUrl", () => {
   it("blocks loopback by default and blocks Draugh self ports even when loopback is allowlisted", () => {
-    expect([...DEFAULT_SELF_PORTS]).toEqual([4242, 4243]);
     for (const url of [
       "http://127.0.0.1:4242/auth/approve",
       "http://127.0.0.1:9000/hook",

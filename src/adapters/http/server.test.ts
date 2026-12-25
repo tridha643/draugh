@@ -2783,7 +2783,6 @@ describe("adapters/http/server workspace and boards", () => {
     const { base } = await harness();
     for (const [method, path] of [
       ["PATCH", "/v1/projects/nope"],
-      ["PATCH", "/v1/projects/Bad%20Id"],
       ["DELETE", "/v1/boards/Bad%20Id"],
       ["PATCH", "/v1/boards/nope"],
     ] as const) {

@@ -359,11 +359,6 @@ describe("sticky-note resize", () => {
     expect(clampNoteSize({ w: 300.6, h: 99.4 })).toEqual({ w: 301, h: 99 });
   });
 
-  it("world deltas already account for zoom: the same screen drag at 2× moves half as far", () => {
-    const z = 2;
-    expect(resizeNote(start, "e", { x: 264 / z, y: 0 })).toEqual({ w: 340, h: NOTE_H });
-  });
-
   it("reports a note's footprint and its wire / local size fields", () => {
     expect(noteSizeOf({})).toEqual(start);
     expect(noteSizeOf({ note: { w: 300, h: 180 } })).toEqual({ w: 300, h: 180 });

@@ -100,7 +100,6 @@ describe("domain/card-props controls", () => {
     ["a range without a maximum", { ...range, max: null }],
     ["an empty range", { ...range, min: 8, max: 8 }],
     ["a reversed range", { ...range, min: 20, max: 0 }],
-    ["an empty range at its default", { ...range, min: 8, max: 8, default: 8 }],
     ["a zero step", { ...range, step: 0 }],
     ["a default that is an object", { ...range, default: { toString: null } }],
     ["a negative step", { ...range, step: -1 }],

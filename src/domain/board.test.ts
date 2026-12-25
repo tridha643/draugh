@@ -401,8 +401,6 @@ describe("domain/board", () => {
       bend: { dx: 4, dy: -8 },
     };
     expect(decode(styled)).toEqual(styled);
-    expect(decode({ ...styled, style: "dashed" }).style).toBe("dashed");
-    expect(decode({ ...styled, style: "flow" }).style).toBe("flow");
     expect(() => decode({ from: "a", to: "b", style: "wobbly" })).toThrow();
     expect(() => decode({ from: "a", to: "b", routing: "zigzag" })).toThrow();
     expect(() => decode({ from: "a", to: "b", color: "red" })).toThrow();

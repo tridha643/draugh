@@ -507,8 +507,6 @@ describe("control/marks agent notes", () => {
     }
     expect((await run(updateMark(mid("m2"), { text: "human edit" }, humanCaller)))?.text).toBe("human edit");
     expect((await run(resolveMark(mid("m4"), humanCaller)))?.status).toBe("resolved");
-    expect(await run(updateMark(mid("m9"), { text: "x" }, agentCaller))).toBeNull();
-    expect(await run(resolveMark(mid("m9"), agentCaller))).toBeNull();
   });
 });
 

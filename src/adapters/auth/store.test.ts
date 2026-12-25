@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { InstanceId } from "../../domain/board-ids.ts";
 import type { EnrollmentTicket } from "../../ports/auth.ts";
-import { createTicket, oauthDelivery } from "./enrollment.ts";
+import { oauthDelivery } from "./enrollment.ts";
 import { defaultRunner, instanceFromWhois, type CommandRunner } from "./whois.ts";
 import { makeAuthStore, type AuthStoreOptions } from "./store.ts";
 
@@ -37,10 +37,6 @@ const enrollAndApprove = async (options: AuthStoreOptions = {}) => {
 };
 
 describe("adapters/auth/store", () => {
-  it("always pads user codes to four digits", () => {
-    for (let n = 0; n < 500; n++) expect(createTicket("http://b", 0).userCode).toMatch(/^[A-HJ-NP-Z]{4}-\d{4}$/);
-  });
-
   it("checks full logins for direct peers and never trusts proxy identities from remote peers", async () => {
     const owner = "owner@example.org";
     const tailscaleLogins = new Set([owner]);

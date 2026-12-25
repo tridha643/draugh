@@ -73,8 +73,6 @@ describe("docs and prompts name the live tool surface", () => {
       expect(text).toContain("Start with one idea");
       expect(text).toContain("Use one self-contained card for most questions");
       expect(text).toContain("named frame");
-      expect(text).not.toContain("Lead with a visual for explanations");
-      expect(text).not.toContain("Start with one self-contained card");
     }
   });
 

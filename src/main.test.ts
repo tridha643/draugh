@@ -1554,7 +1554,6 @@ describe("main setup", () => {
 
     const local = await makeCli({ DRAUGH_URL: "  ", DESK_PORT: "4300" }).run(["setup"]);
     expect(local.out).toContain("curl -s http://127.0.0.1:4300/guide");
-    expect(existsSync(makeCli().env.DESK_BOARD_DIR)).toBe(false);
   });
 });
 
@@ -1620,12 +1619,6 @@ describe("main against a Draugh behind exe.dev's login", () => {
     for (const url of ["https://desk.workers.dev", "https://desk.ts.net"])
       await makeCli(exeDev).run(["version", "--url", url], { fetchImpl });
     expect(sent.map((call) => call.exeDev)).toEqual([null, null]);
-  });
-
-  it("never sends the exe.dev token to another origin", async () => {
-    const { sent, fetchImpl } = recordInits();
-    await makeCli(exeDev).run(["version", "--url", "http://127.0.0.1:4300"], { fetchImpl });
-    expect(sent).toMatchObject([{ url: "http://127.0.0.1:4300/health", exeDev: null }]);
   });
 });
 

@@ -535,7 +535,7 @@ describe("extensions/draugh HTTP wiring", () => {
     );
     expect(scoped.marks.map((mark) => mark.id)).toEqual(["m1"]);
 
-    expect(jsonOf<{ focused: boolean }>(await run("focus_viewport", { cardId: "a" }))).toMatchObject({});
+    await run("focus_viewport", { cardId: "a" });
     await expect(run("focus_viewport", { cardId: "nope" })).rejects.toThrow("not_found");
   });
 

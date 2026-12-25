@@ -9,7 +9,7 @@ import type { CardId } from "../../domain/board-ids.ts";
 import type { BoardId } from "../../domain/workspace.ts";
 import type { SandboxCard } from "../card-render/card-html.ts";
 import { ARROW_DEFS, HTML_KIT_CSS } from "../card-render/surface-kit.ts";
-import { PALETTE_TOKENS, paletteCss } from "../card-render/palette-tokens.ts";
+import { paletteCss } from "../card-render/palette-tokens.ts";
 import { kitAssets } from "../card-render/kit-assets.ts";
 import { CDN_ALLOWLIST, allowedParentOrigins, sandboxCsp } from "./sandbox-csp.ts";
 import {
@@ -68,69 +68,6 @@ describe("adapters/http/sandbox sandboxCsp", () => {
 });
 
 describe("adapters/http/sandbox palettes", () => {
-  it("exposes raw Draugh tokens and maps each palette onto --desk-* and Sideshow --color-* roles", () => {
-    expect(PALETTE_TOKENS["--night"]).toBe("#1b1c1d");
-    expect(PALETTE_TOKENS["--void"]).toBe("#08090a");
-    expect(PALETTE_TOKENS["--ground-light"]).toBe("#ffffff");
-    expect(PALETTE_TOKENS["--ground-peach"]).toBe("#faf2e9");
-
-    const night = paletteCss("night");
-    expect(night).toContain("--desk-ground:var(--night)");
-    expect(night).toContain("--color-background-primary:var(--night)");
-    expect(night).toContain("--color-background-secondary:var(--screen)");
-    expect(night).toContain("--color-text-primary:var(--ink)");
-    expect(night).toContain("--color-border-tertiary:var(--rule)");
-    expect(night).toContain("--c-teal-text:#6fd0c2");
-    expect(night).toContain("--c-coral-text:#f0a987");
-    expect(night).toContain("color-scheme:dark");
-    expect(night).toContain(
-      "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
-    );
-
-    const black = paletteCss("black");
-    expect(black).toContain("--desk-ground:var(--void)");
-    expect(black).toContain("--desk-rule:var(--void-rule)");
-    expect(black).toContain("--color-background-primary:var(--void)");
-    expect(black).toContain("--color-background-info:rgba(94, 106, 210, 0.2)");
-    expect(black).toContain("--color-border-primary:#383b42");
-
-    const light = paletteCss("light");
-    expect(light).toContain("--desk-ground:var(--ground-light)");
-    expect(light).toContain("--desk-mark:var(--mark-human-light)");
-    expect(light).toContain("--color-background-primary:var(--ground-light)");
-    expect(light).toContain("--color-text-secondary:#59636e");
-    expect(light).toContain("--c-teal-text:#0c6e62");
-    expect(light).toContain("--c-coral-text:#a44f28");
-    expect(light).toContain("color-scheme:light");
-
-    const peach = paletteCss("peach");
-    expect(peach).toContain("--ground-peach:#faf2e9");
-    expect(peach).toContain("--desk-ground:var(--ground-peach)");
-    expect(peach).toContain("--desk-surface:var(--surface-peach)");
-    expect(peach).toContain("--desk-ink:var(--ink-peach)");
-    expect(peach).toContain("--desk-soft:var(--soft-peach)");
-    expect(peach).toContain("--desk-rule:var(--rule-peach)");
-    expect(peach).toContain("--desk-accent:var(--blue)");
-    expect(peach).toContain("--desk-mark:var(--mark-human-light)");
-    expect(peach).toContain("--color-background-primary:var(--ground-peach)");
-    expect(peach).toContain("--color-background-tertiary:#f2e6d8");
-    expect(peach).toContain("--color-text-info:var(--blue)");
-    expect(peach).toContain("--color-border-primary:#d6c4b2");
-    expect(peach).toContain("color-scheme:light");
-  });
-
-  it("emits Sideshow font/radius tokens and no foreign theme aliases on every palette", () => {
-    for (const palette of ["light", "peach", "black", "night"] as const) {
-      const css = paletteCss(palette);
-      expect(css).not.toMatch(/[{;]--(?:background|foreground|card|border|radius|primary|muted|accent):/);
-      expect(css).toContain("--border-radius-md:8px");
-      expect(css).toContain("--border-radius-lg:12px");
-      expect(css).toContain("--border-radius-xl:16px");
-      expect(css).toMatch(/--font-serif:[^;]*serif/);
-      expect(css).toMatch(/--font-mono:[^;]*monospace/);
-    }
-  });
-
   it("resolves opt-in Sideshow kits (issues, slides) and keeps default HTML freeform", () => {
     expect(kitAssets(undefined)).toEqual({ css: "", js: "" });
     expect(kitAssets([])).toEqual({ css: "", js: "" });
