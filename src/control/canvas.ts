@@ -10,14 +10,14 @@ import type {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
-import { agentColorOf, type AgentPrimitive } from "../domain/canvas-shapes.ts";
+import { agentPrimitive, withIds } from "../domain/canvas-input.ts";
+import type { AgentPrimitive } from "../domain/canvas-shapes.ts";
 import type { BoardSummary } from "../domain/board.ts";
 import type { CardId } from "../domain/board-ids.ts";
 import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
 import { freeOrphan } from "../domain/canvas-nesting.ts";
 import type { Scene } from "../domain/placement.ts";
-import { growLabel } from "../domain/text-fonts.ts";
-import { connectorWarnings, followBindings, boundsTouch } from "../domain/canvas.ts";
+import { boundsTouch, connectorWarnings, settleInk } from "../domain/canvas.ts";
 import type { Bounds } from "../domain/geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import { annotationsView } from "../domain/annotation-views.ts";
@@ -25,7 +25,7 @@ import type { CanvasMutationView, CanvasView, EdgesView, FocusView } from "../do
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type CanvasEdit } from "../ports/board-store.ts";
-import { changeItems, editFrames, editShapes, withIds } from "./canvas-edit.ts";
+import { changeItems, editFrames, editShapes } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFoundError> =>
@@ -69,17 +69,12 @@ export const commitCanvas = Effect.fn(function* <A extends CanvasEdit>(
   );
 });
 
-const toPrimitive = (input: AgentPrimitiveInput, id: string, caller: Caller): AgentPrimitive => {
-  const { color, ...rest } = input;
-  return { ...rest, id, color: agentColorOf(color), author: caller.instance };
-};
-
 const addPrimitives = (
   current: ReadonlyArray<AgentPrimitive>,
   inputs: ReadonlyArray<AgentPrimitiveInput>,
   caller: Caller,
 ): ReadonlyArray<AgentPrimitive> => {
-  const added = withIds(inputs, current, "p").map(({ input, id }) => toPrimitive(input, id, caller));
+  const added = withIds(inputs, current, "p").map(({ input, id }) => agentPrimitive(input, id, caller));
   const ids = new Set(added.map((p) => p.id));
   return [...current.filter((p) => !ids.has(p.id)), ...added];
 };
@@ -156,8 +151,7 @@ export const editCanvas = Effect.fn(function* (board: Scene, req: MutateCanvasRe
   yield* requireWithin(shapes.length, MAX_CANVAS_SHAPES, "shapes");
   yield* requireWithin(nextFrames.length, MAX_CANVAS_FRAMES, "frames");
   const { frames, ink: arranged } = yield* arrangeCanvas(board, nextFrames, shapes, req);
-  const sized = arranged.map((s) => ("x1" in s && s.kind !== "line" && s.kind !== "arrow" ? growLabel(s) : s));
-  return { canvasShapes: followBindings({ cards: board.cards, frames, ink: sized }), canvasFrames: frames };
+  return { canvasShapes: settleInk({ cards: board.cards, frames, ink: arranged }), canvasFrames: frames };
 });
 
 const differences = <T extends { readonly id: string }>(before: readonly T[], after: readonly T[]) => {

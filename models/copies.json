@@ -21,7 +21,7 @@
   },
   "canvas-edits": {
     "src/control/annotate.ts#annotate": "87ba4054bb08",
-    "src/control/canvas.ts#addPrimitives": "6d346914c5fd",
+    "src/control/canvas.ts#addPrimitives": "e7b2ab2fe247",
     "src/control/canvas.ts#clearPrimitives": "24146792b294",
     "src/adapters/kyber/store.ts#updateCanvas": "dc772cc21503"
   },
