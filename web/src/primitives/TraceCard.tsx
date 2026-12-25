@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
 import { cardRawUrl } from "../engine/server-sync/cardUrls";
+import { fetchWithRetry } from "../engine/server-sync/fetchWithRetry";
 import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
 import { formatDuration, parseTraceFile, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";
@@ -16,14 +17,14 @@ function useTraceContent(card: Card): TraceContent | null | undefined {
     const controller = new AbortController();
     const { signal } = controller;
     const load = async (): Promise<TraceContent | null> => {
-      const res = await fetch(url, { signal });
-      const detail = res.ok ? await res.json() : null;
+      const res = await fetchWithRetry(url, signal);
+      const detail = await res?.json();
       if (signal.aborted || typeof detail?.content !== "string") return null;
       const parsed = parseTraceFile(detail.content);
       if (parsed.steps.length > 0 || !parsed.assetUrl?.startsWith("/a/")) return parsed;
       setLoaded({ key, trace: parsed });
-      const file = await fetch(assetHref(parsed.assetUrl), { signal }).catch(() => null);
-      if (!file?.ok) return parsed;
+      const file = await fetchWithRetry(assetHref(parsed.assetUrl), signal);
+      if (!file) return parsed;
       return { ...parsed, steps: parseTraceFile(await file.text()).steps };
     };
     void load().catch(() => null).then((trace) => {

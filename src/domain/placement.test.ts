@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentCaller, cid, DEFAULT_FRAME, makeCard, makeMark } from "../../test/fakes.ts";
 import type { AgentPrimitive, CanvasShape } from "./canvas-shapes.ts";
+import type { Bounds } from "./geo.ts";
 import {
   autoCardOrigin,
   grownBounds,
@@ -177,6 +178,21 @@ describe("domain/placement autoCardOrigin", () => {
       [1520, 1000],
       [2280, 0],
     ]);
+  });
+
+  it("grows a branch away from its grandparent, even past a full column", () => {
+    const parent = { x: 0, y: 0, ...size };
+    const full = { y: 0, w: 100, h: 1900 };
+    const place = (grandparentX: number, frames: ReadonlyArray<Bounds> = []) =>
+      autoCardOrigin([parent, ...frames], parent, size, { ...parent, x: grandparentX });
+    expect(place(-220)).toEqual({ x: 220, y: 0 });
+    expect(place(-220, [{ ...full, x: 220 }])).toEqual({ x: 440, y: 0 });
+    expect(place(0, [{ ...full, x: 220 }])).toEqual({ x: 440, y: 0 });
+    expect(place(220)).toEqual({ x: -220, y: 0 });
+    expect(place(220, [{ ...full, x: -220 }])).toEqual({ x: -440, y: 0 });
+    const wall = { ...full, x: -1e100, w: 2e100 };
+    expect(place(-220, [wall])).toEqual({ x: 220, y: 2020 });
+    expect(place(220, [wall])).toEqual({ x: -220, y: 2020 });
   });
 
   it("fills a column to exactly its limit and gives a taller child a column of its own", () => {

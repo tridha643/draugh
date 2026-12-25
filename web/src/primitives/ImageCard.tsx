@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "./icons";
 import { cardRawUrl } from "../engine/server-sync/cardUrls";
+import { fetchWithRetry, MAX_RETRIES, retryDelay } from "../engine/server-sync/fetchWithRetry";
 import { parseImageContent } from "../engine/server-sync/cardContent";
 import { isSafeMediaUrl } from "../engine/safeLinks";
 import { containBox } from "../engine/diveInk";
@@ -12,19 +13,40 @@ export function useImageContent(card: Card): ImageContent | null | undefined {
   const key = `${card.id}:${card.rev}`;
   useEffect(() => {
     if (card.kind !== "image" || card.image) return;
-    let alive = true;
-    fetch(cardRawUrl(card))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((detail: { readonly content?: string } | null) => (detail?.content ? (parseImageContent(detail.content) ?? null) : null))
+    const controller = new AbortController();
+    fetchWithRetry(cardRawUrl(card), controller.signal)
+      .then((res) => res?.json())
+      .then((detail?: { readonly content?: string }) => (detail?.content ? (parseImageContent(detail.content) ?? null) : null))
       .catch(() => null)
       .then((image) => {
-        if (alive) setLoaded({ key, image });
+        if (!controller.signal.aborted) setLoaded({ key, image });
       });
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, [card.id, card.url, card.rev, card.image, card.kind, key]);
   return card.image ?? (loaded?.key === key ? loaded.image : undefined);
+}
+
+function failureText(image: ImageContent | null | undefined, broken: boolean): string | null {
+  if (image === null) return "Couldn’t load this image.";
+  return broken ? "Image unavailable — the asset may have been removed." : null;
+}
+
+export function usePicture(image: ImageContent | null | undefined) {
+  const url = image?.url;
+  const [last, setLast] = useState({ url, failures: 0, waiting: false });
+  const { failures, waiting } = last.url === url ? last : { failures: 0, waiting: false };
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLast({ url, failures, waiting: false }), retryDelay(failures));
+    return () => clearTimeout(timer);
+  }, [url, failures, waiting]);
+  const failure = failureText(image, !waiting && failures > MAX_RETRIES);
+  return {
+    loading: image === undefined || waiting,
+    failure,
+    shown: waiting || failure !== null ? null : image,
+    onError: () => setLast({ url, failures: failures + 1, waiting: failures < MAX_RETRIES }),
+  };
 }
 
 export const isOpenableImage = (url: string): boolean => isSafeMediaUrl(url);
@@ -49,8 +71,8 @@ interface ImageCardProps {
 
 export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed }: ImageCardProps): ReactElement {
   const image = useImageContent(card);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const broken = image != null && failedUrl === image.url;
+  const { loading, failure, shown, onError } = usePicture(image);
+  const openable = shown && isOpenableImage(shown.url) ? shown : null;
   const { x, y, w, h } = card.frame;
   return (
     <div
@@ -66,19 +88,18 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
         <span className="card-label">
           <span className="card-title">{card.title}</span>
         </span>
-        {image && !broken && isOpenableImage(image.url) && (
+        {openable && (
           <span className="card-tools">
-            <IconButton icon="external" label="Open full image" onClick={() => window.open(image.url, "_blank", "noopener,noreferrer")} />
+            <IconButton icon="external" label="Open full image" onClick={() => window.open(openable.url, "_blank", "noopener,noreferrer")} />
           </span>
         )}
       </div>
       <div className="card-body card-body--image">
         <div className="image-card__frame">
-          {image === undefined && <span className="image-pending">Loading image…</span>}
-          {image === null && <span className="image-card__missing">Couldn’t load this image.</span>}
-          {image && broken && <span className="image-card__missing">Image unavailable — the asset may have been removed.</span>}
-          {image && !broken && isOpenableImage(image.url) && (
-            <img className="image-card__img" src={image.url} alt={image.alt || image.caption || card.title} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(image.url)} />
+          {loading && <span className="image-pending">Loading image…</span>}
+          {failure && <span className="image-card__missing">{failure}</span>}
+          {openable && (
+            <img className="image-card__img" src={openable.url} alt={openable.alt || openable.caption || card.title} draggable={false} referrerPolicy="no-referrer" onError={onError} />
           )}
         </div>
         {image?.caption && <p className="image-card__caption">{image.caption}</p>}

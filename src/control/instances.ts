@@ -8,7 +8,7 @@ import { cardPropsIn, instanceContent, misfitKeys, parseInstance, type CardProps
 import type { MarkRecord } from "../domain/mark-record.ts";
 import { MAX_TITLE_CHARS } from "../domain/limits.ts";
 import { truncateText } from "../domain/mark-views.ts";
-import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.ts";
+import { childOrigin, type Scene } from "../domain/placement.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { BoardStore } from "../ports/board-store.ts";
 import { BadRequestError } from "../ports/errors.ts";
@@ -37,14 +37,13 @@ const misfitIssues = ({ controls }: CardProps, { instances }: InstancesRequest) 
     })),
   );
 
-const gridFrames = (board: Scene, main: Frame, req: InstancesRequest): ReadonlyArray<Frame> => {
+const gridFrames = (board: Scene, main: CardRecord, req: InstancesRequest): ReadonlyArray<Frame> => {
   const count = req.instances.length;
   const columns = Math.min(count, req.columns ?? Math.ceil(Math.sqrt(count)));
   const rows = Math.ceil(count / columns);
-  const cell: Frame = { ...main, ...(req.frame?.h === undefined ? {} : { heightMode: "fixed" }), ...req.frame };
+  const cell: Frame = { ...main.frame, ...(req.frame?.h === undefined ? {} : { heightMode: "fixed" }), ...req.frame };
   const [dx, dy] = [cell.w + GRID_GAP, cell.h + GRID_GAP];
-  const { x, y } =
-    req.frame ?? autoCardOrigin(cardObstacles(board), main, { w: columns * dx - GRID_GAP, h: rows * dy - GRID_GAP });
+  const { x, y } = req.frame ?? childOrigin(board, main.id, { w: columns * dx - GRID_GAP, h: rows * dy - GRID_GAP });
   return req.instances.map((_, i) => ({ ...cell, x: x + (i % columns) * dx, y: y + Math.floor(i / columns) * dy }));
 };
 
@@ -63,7 +62,7 @@ const buildInstances = (req: InstancesRequest, author: InstanceId) => (main: Car
   const issues = misfitIssues(props, req);
   if (issues.length !== 0)
     return new BadRequestError({ message: "Some values do not fit the component's controls.", issues });
-  const frames = gridFrames(latest, main.frame, req);
+  const frames = gridFrames(latest, main, req);
   if (!frames.every(isFrame)) {
     const message = "The grid reaches past the largest position a card can have.";
     return new BadRequestError({ message, issues: [{ path: "frame", message }] });

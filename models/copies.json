@@ -32,7 +32,7 @@
   },
   "card-placement": {
     "src/adapters/kyber/cards.ts#revisionFrame": "8904d0fef485",
-    "src/control/cards.ts#autoPlacement": "55921975fe99"
+    "src/control/cards.ts#autoPlacement": "1ce90dc553dc"
   },
   "card-writes": {
     "src/adapters/kyber/cards.ts#writeCard": "4ebf993fe61b",

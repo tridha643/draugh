@@ -196,7 +196,7 @@ export const forkCardTool = defineBoardTool({
     }),
     frame: ForkCardRequest.fields.frame.annotate({
       description:
-        "Position and size; omit to keep the source's size and fan out in a column 120px right of the source, below earlier variants.",
+        "Position and size; omit to keep the source's size and place the variant beside the source, below earlier ones.",
     }),
     commitMessage: ForkCardRequest.fields.commitMessage.annotate({ description: "Revision message." }),
     idempotencyKey: IdempotencyKeyArg,
@@ -230,7 +230,7 @@ export const createInstancesTool = defineBoardTool({
       description: "Cells per row. Match it to one axis of the matrix; defaults to a near-square grid.",
     }),
     frame: CreateInstancesRequest.fields.frame.annotate({
-      description: "First cell's position and size. Omit to place the grid right of the source at the source's size.",
+      description: "First cell's position and size. Omit to place the grid beside the source at the source's size.",
     }),
     idempotencyKey: IdempotencyKeyArg,
   }),

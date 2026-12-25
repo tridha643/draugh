@@ -11,7 +11,7 @@ export function textLayout(shape: Labelled) {
   const b = inkShapeBounds(shape);
   if (shape.kind === "text") {
     const align = shape.align ?? "start";
-    return { ...shape, align, x: shape.x + b.w * fraction[align] };
+    return { ...shape, align, x: shape.x + b.w * fraction[align], onLine: false };
   }
   if (!shape.label) return null;
   const line = isLineShape(shape);
@@ -33,6 +33,7 @@ export function textLayout(shape: Labelled) {
     size,
     text,
     align,
+    onLine: line,
     richText: shape.richText,
     fontFamily: shape.fontFamily ?? "tldraw",
     labelColor: shape.labelColor ?? (shape.fillStyle === "fill" ? "var(--ground, white)" : undefined),
@@ -78,6 +79,7 @@ export function InkText({ layout }: { layout: Layout }) {
       textAnchor={layout.align}
       className="ink-text"
       data-font={layout.fontFamily ?? "excalidraw"}
+      data-on-line={layout.onLine || undefined}
       fontSize={layout.size}
       fill={layout.labelColor ?? "currentColor"}
       xmlSpace="preserve"
@@ -98,6 +100,7 @@ export function paintText(el: SVGTextElement, layout: Layout) {
   el.setAttribute("y", String(layout.y));
   el.setAttribute("font-size", String(layout.size));
   el.setAttribute("data-font", layout.fontFamily ?? "excalidraw");
+  el.toggleAttribute("data-on-line", layout.onLine);
   el.setAttribute("xml:space", "preserve");
   const parts = spans(layout);
   while (el.childNodes.length > parts.length) el.removeChild(el.lastChild!);

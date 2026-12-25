@@ -10,8 +10,8 @@ import { escapeHtml } from "../../domain/html-escape.ts";
 type Rough = Extract<CanvasShape, { x1: number }>;
 const isColor = Schema.is(HexColor);
 
-const label = (text: string, x: number, y: number, size = 16, anchor = "start"): string =>
-  `<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" fill="currentColor" stroke="none">` +
+const label = (text: string, x: number, y: number, size = 16, anchor = "start", stroke = 'stroke="none"'): string =>
+  `<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" fill="currentColor" ${stroke}>` +
   text
     .split("\n")
     .map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : "1.25em"}">${escapeHtml(line)}</tspan>`)
@@ -46,13 +46,14 @@ const middleOf = (s: Rough): Point => {
 };
 
 const LABEL_SIZE = 16;
+const LABEL_GAP = 'stroke="var(--desk-ground)" stroke-width="8" paint-order="stroke"';
 
 const shapeLabel = (s: Rough, cx: number, cy: number): string => {
   if (!s.label) return "";
   if (s.kind !== "line" && s.kind !== "arrow") return label(s.label, cx, cy + 5, LABEL_SIZE, "middle");
-  // why: the board writes a connector's label above its middle, and agents move labels the shot shows struck through.
+  // why: the board writes a connector's label above its middle and clears the line behind it. Agents move labels that look struck through.
   const { x, y } = middleOf(s);
-  return label(s.label, x, y - s.label.split("\n").length * LABEL_SIZE * 0.65, LABEL_SIZE, "middle");
+  return label(s.label, x, y - s.label.split("\n").length * LABEL_SIZE * 0.65, LABEL_SIZE, "middle", LABEL_GAP);
 };
 
 const connector = (s: Rough): string => {

@@ -934,7 +934,7 @@ button {
 }
 
 .image-pending {
-  margin: auto 0 0;
+  margin: 0;
   font: 400 12px/1 var(--sans);
   color: var(--faint);
 }
@@ -961,6 +961,13 @@ button {
 .ink-text-draft[data-font="tldraw"],
 .rig-tb__font[data-font="tldraw"] {
   font-family: "Shantell Sans Informal", var(--font-excalidraw);
+}
+/* why: a steep line runs through its own label, so the label clears a gap in the line behind it. */
+.ink-text[data-on-line] {
+  paint-order: stroke;
+  stroke: var(--ground);
+  stroke-width: 8px;
+  stroke-linejoin: round;
 }
 .note-leader {
   fill: none;

@@ -1259,7 +1259,7 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 ## Card layout
 
-- Omit \`frame\`. Children fill the right of their parent, then the left. Cards placed
+- Omit \`frame\`. Children line up beside their parent, growing outward. Cards placed
   by hand overlap once they render.
 - Name the branch and finding in each title (“Closed · Signatures block valid events”).
   Keep sibling titles distinct.
