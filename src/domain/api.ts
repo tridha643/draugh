@@ -44,6 +44,7 @@ import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
 import type { SnapshotView } from "./snapshot-scale.ts";
+import type { ReservationsView, ReserveRequest, ReserveView } from "./reservations.ts";
 import type { ReadTraceQuery, SyncTraceRequest, TraceSyncView, TraceView } from "./trace.ts";
 import type { AnnotationView, AnnotationsView } from "./annotation-views.ts";
 import type {
@@ -495,7 +496,7 @@ export type IssueGrantRequest = typeof IssueGrantRequest.Type;
 export const RevokeRequest = Schema.Struct({ instance: InstanceId });
 type RevokeRequest = typeof RevokeRequest.Type;
 
-const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set(["viewport.focus", "trace.updated"]);
+const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set(["viewport.focus", "trace.updated", "reservation.updated"]);
 
 export const isEphemeralEvent = (event: { readonly type: string }): boolean => EPHEMERAL_EVENTS.has(event.type);
 
@@ -690,6 +691,8 @@ export interface DeskApiHandlers {
   readonly restoreBoard: (req: RestoreBoardRequest, caller: Caller) => Promise<BoardRestoreView>;
   readonly readTrace: (query: ReadTraceQuery, caller: Caller) => Promise<TraceView>;
   readonly syncTrace: (req: SyncTraceRequest, caller: Caller) => Promise<TraceSyncView>;
+  readonly reservations: (caller: Caller) => Promise<ReservationsView>;
+  readonly reserve: (req: ReserveRequest, caller: Caller) => Promise<ReserveView>;
   readonly subscribeEvents: (
     since: number,
     caller: Caller,
@@ -788,6 +791,13 @@ export const API_ROUTES = [
   ),
   route("POST", "/v1/test-card", "write", "Idempotently create or reuse the welcome verification card"),
   route("GET", "/v1/board", "read", "Board snapshot without card bodies: cards, edges, open marks, head, seq"),
+  route(
+    "GET",
+    "/v1/reservations",
+    "read",
+    "Cards and frames that agents reserved, with each holder and who waits next",
+  ),
+  route("POST", "/v1/reservations", "edit", "Claim, renew or release an agent's reservation; people may only release"),
   route("GET", "/v1/workspace", "read", "Projects and boards with settled state, card counts, and open marks"),
   route("GET", "/v1/feed", "read", "Newest cards across every active board, with board and project ids"),
   route("POST", "/v1/projects", "write", "Create a project"),
@@ -1019,6 +1029,9 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
+
+## Working beside other agents
+- POST /v1/reservations {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?} shows what you are editing. held:false names the agent that has it. It never blocks a write. GET /v1/reservations lists them.
 
 ## Events
 - GET /v1/stream?since=<seq> streams board events as SSE.
@@ -1379,7 +1392,7 @@ Identical bytes have the same id. At 512 MiB, unreferenced assets go first.
 Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`list_marks\`,
 \`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
-\`fork_card\`, \`create_instances\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
+\`fork_card\`, \`create_instances\`, \`reserve_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`rename_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,

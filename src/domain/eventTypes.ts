@@ -14,4 +14,5 @@ export const DESK_EVENT_TYPES = [
   "viewport.focus",
   "workspace.updated",
   "trace.updated",
+  "reservation.updated",
 ] as const;

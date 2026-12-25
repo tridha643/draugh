@@ -35,6 +35,7 @@ import { createInstances } from "./instances.ts";
 import { createMark } from "./create-mark.ts";
 import { listMarks } from "./mark-pages.ts";
 import { submitFeedback, waitForFeedback } from "./submit-feedback.ts";
+import { readReservations, updateReservation } from "./reservations.ts";
 import { readTrace, syncTrace } from "./trace.ts";
 
 export type DeskPorts = BoardStore | CaptureService | AuthStore | EventBus;
@@ -146,6 +147,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
       readTrace: (query, caller) => run(readTrace(query, caller)),
       syncTrace: (req, caller) => run(syncTrace(req, caller)),
+      reservations: (caller) => run(readReservations(caller)),
+      reserve: (req, caller) => run(updateReservation(req, caller)),
       subscribeEvents: (since, caller, opts) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller, opts?.includeSelf), context)),
       replayEvents: (since, caller, mode) => run(replayEvents(since, caller, mode)),

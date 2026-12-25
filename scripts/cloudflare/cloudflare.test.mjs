@@ -445,6 +445,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal((await put2.json()).rev, 2);
 
       const snap = await (await h.req("/v1/board")).json();
+      assert.deepEqual(await (await h.req("/v1/reservations")).json(), { reservations: [] });
       const cardUrl = new URL(snap.cards[0].url);
       assert.equal(cardUrl.pathname, "/s/hero");
       assert.ok(cardUrl.searchParams.get("rt"));

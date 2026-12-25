@@ -151,7 +151,7 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 42 tools share one handler contract with the HTTP API.
+The 43 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
@@ -159,6 +159,7 @@ The 42 tools share one handler contract with the HTTP API.
 | Marks and crops | `list_marks`, `wait_for_feedback`, `connect_thread`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |
+| Working beside other agents | `reserve_card` |
 | Assets | `upload_asset` |
 | Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `rename_board`, `settle_board` |
 | History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |
@@ -173,7 +174,7 @@ Every write returns a response. Check `userFeedback[]` for unseen human Marks, i
 
 ### Hosting and upgrades
 
-Keep both ports on loopback. For remote access, follow the [Tailscale instructions](docs/connecting-agents.md#tailscale) or the [deployment guide](docs/deploying.md). The [Cloudflare deployment](scripts/cloudflare/README.md) uses Workers, SQLite Durable Objects, and R2. T3 Code delivery and Kyber review replay require the Node server.
+Keep both ports on loopback. For remote access, follow the [Tailscale instructions](docs/connecting-agents.md#tailscale) or the [deployment guide](docs/deploying.md). The [Cloudflare deployment](scripts/cloudflare/README.md) uses Workers, SQLite Durable Objects, and R2. T3 Code delivery, Kyber review replay and `reserve_card` require the Node server.
 
 <details>
 <summary>Upgrade from Git storage</summary>

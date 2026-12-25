@@ -441,6 +441,21 @@ const TOOLS = [
     request: ({ id, ...json }) => ({ path: `${markPath(id)}/reply`, method: "POST", json }),
   },
   {
+    name: "reserve_card",
+    label: "Draugh Reserve",
+    description:
+      "Tell other agents that you are editing a card or frame. If held is false, reservation names the agent that has it, so work elsewhere and claim again later. Release passes it to the agent in wantedBy. Reservations end by themselves and never block a write.",
+    promptSnippet: "Claim a Draugh card or frame before editing beside other agents.",
+    properties: {
+      action: { type: "string", enum: ["claim", "renew", "release"], description: "claim before editing, release after." },
+      target: object("{kind: 'card' | 'frame', id}."),
+      minutes: number("How long to hold it from now, 1 to 60. Default 10."),
+      note: string("What you are changing, shown on the board."),
+    },
+    required: ["action", "target"],
+    request: (json) => ({ path: "/v1/reservations", method: "POST", json }),
+  },
+  {
     name: "focus_viewport",
     label: "Draugh Focus",
     description:

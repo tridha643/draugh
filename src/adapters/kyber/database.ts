@@ -140,6 +140,11 @@ const installReviewReceivers = (tx: ISql) => tx`create table draugh_review_recei
     board text primary key references draugh_boards on delete cascade,
     receiver text not null, seq bigint not null, seen_at timestamptz not null default now())`;
 
+const installReservations = (tx: ISql) => tx`create table draugh_reservations (
+    board text not null references draugh_boards on delete cascade, kind text not null, id text not null,
+    instance text not null, note text, since text not null, expires_at text not null, wanted_by text,
+    primary key (board, kind, id))`;
+
 const migrateLegacyBoards = async (tx: ISql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
@@ -174,11 +179,14 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
       // why: repeating ALTER TABLE on reconnect can deadlock with history readers that take the locks in reverse order.
-      const [schema] = await tx<[{ installed: boolean; revisions: boolean; threads: boolean; receivers: boolean }]>`
+      const [schema] = await tx<
+        [{ installed: boolean; revisions: boolean; threads: boolean; receivers: boolean; reservations: boolean }]
+      >`
         select to_regclass('draugh_history_keyframes') is not null as installed,
                to_regclass('draugh_card_revisions') is not null as revisions,
                to_regclass('draugh_review_threads') is not null as threads,
-               to_regclass('draugh_review_receivers') is not null as receivers`;
+               to_regclass('draugh_review_receivers') is not null as receivers,
+               to_regclass('draugh_reservations') is not null as reservations`;
       if (!schema.installed) {
         for (const stmt of CORE_DDL) await tx.unsafe(stmt);
         for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
@@ -187,6 +195,7 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       if (!schema.revisions) await installCardRevisions(tx);
       if (!schema.threads) await installReviewThreads(tx);
       if (!schema.receivers) await installReviewReceivers(tx);
+      if (!schema.reservations) await installReservations(tx);
       await migrateLegacyBoards(tx);
     });
     return sql;

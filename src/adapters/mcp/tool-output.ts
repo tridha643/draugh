@@ -8,6 +8,7 @@ import {
 } from "../../domain/api.ts";
 import type { AssetView } from "../../domain/assets.ts";
 import { CardId, MarkId } from "../../domain/board-ids.ts";
+import type { Reservation, ReserveView } from "../../domain/reservations.ts";
 import type { TraceSyncView, TraceView } from "../../domain/trace.ts";
 import type { AnnotationView, AnnotationsView } from "../../domain/annotation-views.ts";
 import type {
@@ -73,8 +74,9 @@ type StructuredResult =
   | ReturnType<typeof callerIdentity>
   | DesignGuideDoc
   | CardWriteView
-  | (BoardListView & { readonly boardId?: BoardId })
-  | CardDetailView
+  | (BoardListView & { readonly boardId?: BoardId; readonly reservations?: ReadonlyArray<Reservation> })
+  | (CardDetailView & { readonly reservation?: Reservation })
+  | ReserveView
   | CardHistoryResult
   | CreateInstancesResponse
   | MarkPage

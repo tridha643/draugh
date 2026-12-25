@@ -18,6 +18,7 @@ import { useAutoFitHeights } from "./useAutoFitHeights";
 import { useCardDeletes } from "./useCardDeletes";
 import { useBoardRefresh } from "./useBoardRefresh";
 import { useDeskEvents } from "./useDeskEvents";
+import { useReservations } from "./useReservations";
 import { usePageCatchUp } from "./usePageCatchUp";
 import { useFeedbackSubmit } from "./useFeedbackSubmit";
 
@@ -64,6 +65,8 @@ export function useBoardState(
     workspaceRef,
   });
 
+  const reservations = useReservations(client, liveStatus.reservationRev);
+
   const { flushCanvas } = canvas;
   const { syncNote, endNoteEdit, flushNotes, persistNoteRef } = noteSaves;
   const flushPending = useCallback((keepalive: boolean) => {
@@ -102,6 +105,7 @@ export function useBoardState(
     choosePalette,
     readonly,
     agentWrites,
+    reservations,
     syncNote,
     endNoteEdit,
     persistNoteNow,

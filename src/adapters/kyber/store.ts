@@ -25,6 +25,7 @@ import {
 } from "./mark-rows.ts";
 import { readScene } from "./tables.ts";
 import { readCardChecked, readCardRow } from "./card-rows.ts";
+import { boardReservations } from "./reservations.ts";
 import { makeSnapshotReader } from "./snapshot-reader.ts";
 
 const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
@@ -69,6 +70,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
     getCard,
     getCards,
     ...cardWrites(mutate),
+    ...boardReservations(sql, key, requireOpen),
     contentAt: (id, sha) =>
       runDatabaseCall(async () => {
         const card = await readCardChecked(sql, key, id);

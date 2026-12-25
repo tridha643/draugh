@@ -594,6 +594,46 @@
       }
     },
     {
+      "name": "draugh_reserve_card",
+      "label": "Draugh Reserve",
+      "description": "Tell other agents that you are editing a card or frame. If held is false, reservation names the agent that has it, so work elsewhere and claim again later. Release passes it to the agent in wantedBy. Reservations end by themselves and never block a write.",
+      "promptSnippet": "Claim a Draugh card or frame before editing beside other agents.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "claim",
+              "renew",
+              "release"
+            ],
+            "description": "claim before editing, release after."
+          },
+          "target": {
+            "type": "object",
+            "description": "{kind: 'card' | 'frame', id}."
+          },
+          "minutes": {
+            "type": "number",
+            "description": "How long to hold it from now, 1 to 60. Default 10."
+          },
+          "note": {
+            "type": "string",
+            "description": "What you are changing, shown on the board."
+          },
+          "boardId": {
+            "type": "string",
+            "description": "Board to act on, from draugh_list_projects. Omit for the active board."
+          }
+        },
+        "required": [
+          "action",
+          "target"
+        ]
+      }
+    },
+    {
       "name": "draugh_focus_viewport",
       "label": "Draugh Focus",
       "description": "Pan the human's browser camera to a card or a world-space region so they see what you changed. Nothing is stored.",

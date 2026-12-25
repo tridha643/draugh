@@ -9,7 +9,9 @@ import type { RegionMark } from "../generate";
 import type { CardProps, PropValues } from "../../../../src/domain/card-props";
 import type { PropView } from "../propView";
 import { isObj } from "../loose";
+import type { Reservation, ReservationTarget } from "../reservations";
 import type { TraceStep } from "../trace";
+import { toReservations } from "./reservationDecode";
 import { readNumber } from "./wireFields";
 import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
@@ -157,6 +159,14 @@ export class DeskClient {
     if (!isObj(output)) return null;
     const { toTraceSteps } = await import("../trace");
     return toTraceSteps(output.steps);
+  }
+
+  async reservations(): Promise<readonly Reservation[] | null> {
+    return toReservations(await this.#outbox.send("/v1/reservations", "GET"));
+  }
+
+  releaseReservation(target: ReservationTarget): Promise<unknown> {
+    return this.#outbox.send("/v1/reservations", "POST", { action: "release", target });
   }
 
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {

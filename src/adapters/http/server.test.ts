@@ -1837,6 +1837,23 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     ]);
   });
 
+  it("reserves cards for agents over HTTP and lets a person release them", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const token = await enrollAgent(base, ["read", "edit"]);
+    const target = { kind: "card", id: "a" };
+    const send = (action: string, auth?: string) =>
+      call(base, "/v1/reservations", { method: "POST", json: { action, target }, ...(auth ? { token: auth } : {}) });
+    expect(await body(await send("claim", token))).toMatchObject({ held: true, reservation: { target } });
+    const listed = await call(base, "/v1/reservations");
+    expect(listed.headers.get("cache-control")).toBe("no-store");
+    expect(await body(listed)).toMatchObject({ reservations: [{ target }] });
+    expect((await send("claim")).status).toBe(403);
+    expect(await body(await send("release"))).toEqual({ held: false, reservation: null });
+    expect((await send("renew", token)).status).toBe(409);
+    expect((await send("steal", token)).status).toBe(400);
+    expect(await body(await call(base, "/v1/reservations"))).toEqual({ reservations: [] });
+  });
+
   it("registers and deletes tailnet webhooks", async () => {
     const { base } = await harness();
     const created = await call(base, "/v1/webhooks", {

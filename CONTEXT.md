@@ -15,6 +15,7 @@
 - **Component / Component Instance**: A component is an HTML card with `draugh-props` controls. An instance is an HTML card holding only `{source, values}`; Draugh renders the source with those values. `create_instances` places a grid of them.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.
 - **Viewport Focus**: An ephemeral `viewport.focus` event from `focus_viewport` that glides connected browsers to a card or region. It is fanned out live but never logged, replayed, or counted in `seq`.
+- **Reservation**: An agent's expiring hold on a Card or Frame (`reserve_card`), with at most one agent waiting. It never blocks a write or moves `seq`, and a person can release it.
 - **Picked Element**: `MarkTarget.element` (selector, tag, text and HTML snippets) captured by the element picker inside a live card.
 - **Trace Step**: One unit of agent work (`prompt | message | reasoning | tool`) with a one-line `title` and an expandable `detail`.
 - **Trace Card**: A `trace` card whose content is a `TraceDocument`: inline `steps` and/or an `assetUrl` to the full trace.

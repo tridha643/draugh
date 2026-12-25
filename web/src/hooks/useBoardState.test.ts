@@ -213,12 +213,12 @@ it("ignores the discarded Strict Mode load when it arrives after a local edit", 
   const first = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const fetch = vi.fn(async () => Response.json({}))
+  const fetch = vi.fn(async (_url: string) => Response.json({}))
     .mockReturnValueOnce(first)
     .mockResolvedValueOnce(Response.json({ cards: [], seq: 2 }));
   vi.stubGlobal("fetch", fetch);
   const { now } = await mountBoard(true);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith("/v1/board"))).toHaveLength(2);
   flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
   finish(Response.json({ cards: [], seq: 1, readonly: true }));
   await settle();

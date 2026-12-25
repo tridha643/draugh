@@ -60,6 +60,8 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 - For one unique literal match, pass `content: {oldText, newText}` if supported. Otherwise send the full body.
 - On conflict (409), call `read_card`, reapply the edit and use the new version and a fresh `idempotencyKey`.
 - Reuse the same key for an identical retry to replay the first result.
+- Beside other agents, claim a card or frame with `reserve_card`, then release it. If `held` is false, work
+  elsewhere and claim again later. It never blocks writes. Sessions on one grant count as one agent.
 
 ## Layout
 

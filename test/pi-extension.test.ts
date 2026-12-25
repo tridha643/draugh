@@ -271,6 +271,7 @@ describe("extensions/draugh registration", () => {
       "draugh_list_marks",
       "draugh_get_mark_crop",
       "draugh_ack_mark",
+      "draugh_reserve_card",
       "draugh_focus_viewport",
       "draugh_upload_asset",
       "draugh_list_projects",
@@ -804,6 +805,8 @@ describe("extensions/draugh request shape", () => {
     expect(await route("ack_mark", { id: "m 1", status: "seen", body: "on it" })).toBe(
       'POST /v1/marks/m%201/reply {"status":"seen","body":"on it"}',
     );
+    const claim = { action: "claim", target: { kind: "card", id: "a" } };
+    expect(await route("reserve_card", claim)).toBe(`POST /v1/reservations ${JSON.stringify(claim)}`);
     expect(await route("focus_viewport", { cardId: "a" })).toBe('POST /v1/viewport/focus {"cardId":"a"}');
   });
 

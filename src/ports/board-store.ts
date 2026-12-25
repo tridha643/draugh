@@ -17,7 +17,16 @@ import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
 import type { CardKind, CardMeta, HtmlKit } from "../domain/card-meta.ts";
 import type { Edge, EdgeChange } from "../domain/card-edges.ts";
 import type { MarkRecord } from "../domain/mark-record.ts";
-import type { BadRequestError, ConflictError, InternalError, NotFoundError, PayloadTooLargeError } from "./errors.ts";
+import type { Hold } from "../domain/reservation-hold.ts";
+import type { Reservation, ReservationTarget } from "../domain/reservations.ts";
+import type {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  InternalError,
+  NotFoundError,
+  PayloadTooLargeError,
+} from "./errors.ts";
 
 export interface CommitCardInput {
   readonly id: CardId;
@@ -171,6 +180,11 @@ export interface BoardStoreShape {
   readonly updateTrace: (
     update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>,
   ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
+  readonly readReservations: (now: string) => Effect.Effect<ReadonlyArray<Reservation>, InternalError>;
+  readonly changeReservation: (
+    target: ReservationTarget,
+    change: (saved: Hold | null) => Hold | null | ConflictError | ForbiddenError,
+  ) => Effect.Effect<Hold | null, ConflictError | ForbiddenError | InternalError>;
 }
 
 export const readBoardMeta = (store: BoardStoreShape): Effect.Effect<BoardSummary, InternalError> =>
