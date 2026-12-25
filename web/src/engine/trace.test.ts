@@ -54,7 +54,7 @@ describe("parseTraceFile", () => {
 
 describe("formatDuration", () => {
   it("scales from milliseconds to minutes", () => {
-    expect([0, 849.6, 999, 1000, 2540, 59_940, 60_000, 65_400, 3_599_600].map(formatDuration)).toEqual(["0ms", "850ms", "999ms", "1.0s", "2.5s", "59.9s", "1m 00s", "1m 05s", "60m 00s"]);
+    expect([0, 849.6, 999, 1000, 2540, 59_949, 59_950, 60_000, 65_400, 3_599_600].map(formatDuration)).toEqual(["0ms", "850ms", "999ms", "1.0s", "2.5s", "59.9s", "1m 00s", "1m 00s", "1m 05s", "60m 00s"]);
   });
 });
 

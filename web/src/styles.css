@@ -3336,7 +3336,8 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-dot--connecting {
+  .status-dot--connecting,
+  .status-dot--reconnecting {
     animation: none;
   }
   .dive-panel,
