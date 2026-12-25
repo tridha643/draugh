@@ -33,7 +33,7 @@ function readResults(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function plan(scope, diff) {
+function plan(scope, { diff, maxShards } = {}) {
   const raw = runFallow([...scope, "--plan", "--allow-side-effects", "--format", "json"], {
     input: diff,
     encoding: "utf8",
@@ -43,7 +43,7 @@ function plan(scope, diff) {
   // Fallow runs a survivor or a timeout a second time to confirm it.
   const runs = ({ status }) => (status === "survived" || status === "timeout" ? 2 : 1);
   const durations = new Map(entries.map(([id, entry]) => [id, runs(entry) * entry.duration_ms]));
-  return planShards(JSON.parse(raw), { durations });
+  return planShards(JSON.parse(raw), { durations, maxShards });
 }
 
 function runShard(shard, concurrency, timeBudget) {
@@ -85,9 +85,10 @@ if (values["run-shard"]) {
   mkdirSync(dirname(RESULTS), { recursive: true });
   writeFileSync(RESULTS, JSON.stringify(mergeResults(caches)));
 } else {
+  // why: with ten shards, the slowest would run past the 80 minute time budget of a full run.
   const shards = values.all
-    ? plan(["src"])
-    : plan(["--diff-stdin"], shardDiff({ lines: changedLines(values["changed-since"], ".") }));
+    ? plan(["src"], { maxShards: 20 })
+    : plan(["--diff-stdin"], { diff: shardDiff({ lines: changedLines(values["changed-since"], ".") }) });
   if (values["github-output"]) {
     appendFileSync(process.env.GITHUB_OUTPUT, `has_mutants=${shards.length > 0}\nshards=${JSON.stringify(shards)}\n`);
   }
