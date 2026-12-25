@@ -10,7 +10,6 @@ import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
-import { decodeBase64 } from "./r2-assets.mjs";
 import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml } from "./sandbox.mjs";
 
 const ALL_SCOPES = new Set([...REMOTE_SCOPES, "admin", "webhooks"]);
@@ -78,11 +77,13 @@ function cardToMarkdown(card, origin, boardId) {
 }
 
 /** The main server's rules for anonymous reads. It serves Card pages on their own, in both public modes. */
-function isPublicRead(mode, method, pathname) {
+function isPublicRead(mode, { method, headers }, pathname) {
   const verb = method === "HEAD" ? "GET" : method;
   const [, prefix] = /^(\/v1\/cards|\/a|\/p|\/s)\/[^/]+$/.exec(pathname) ?? [];
   const template = prefix ? `${prefix}/:id` : pathname;
   if (template === "/s/:id") return mode !== "off" && verb === "GET";
+  // A refused bearer token answers 401. A stale cookie reads as an anonymous visitor.
+  if (/^bearer\s/i.test(headers.get("authorization"))) return false;
   return isPublicReadable(mode, verb, template);
 }
 
@@ -126,11 +127,7 @@ async function handleAssetUpload(ctx) {
   requireScope(ctx.caller, "write");
   const contentType = ctx.request.headers.get("content-type") ?? "";
   if (contentType.split(";")[0].trim().toLowerCase() === "application/json") {
-    const body = await readJson(ctx.request);
-    if (typeof body.mimeType !== "string" || typeof body.dataBase64 !== "string") {
-      throw new StorageError(400, "bad_request", "JSON asset upload requires mimeType and dataBase64");
-    }
-    return json(201, await ctx.assets.upload(decodeBase64(body.dataBase64), body.mimeType), NO_STORE);
+    return json(201, await ctx.assets.uploadEnvelope(await readJson(ctx.request)), NO_STORE);
   }
   return json(201, await ctx.assets.upload(new Uint8Array(await ctx.request.arrayBuffer()), contentType), NO_STORE);
 }
@@ -368,7 +365,7 @@ export function createWorkspaceRouter({
   async function resolveCaller(request, pathname) {
     const caller = await resolveToken(extractRequestToken(request), pathname === "/mcp");
     if (caller || pathname.startsWith("/auth/")) return caller;
-    return isPublicRead(publicRead, request.method, pathname) ? PUBLIC_READER : null;
+    return isPublicRead(publicRead, request, pathname) ? PUBLIC_READER : null;
   }
 
   async function enrollMcp({ request, enrollment }) {

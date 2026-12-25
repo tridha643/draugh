@@ -2,6 +2,7 @@
 // Keeps the original single-board `BoardStorage` class plus `createWorkspaceStorage` for full
 // multi-project, multi-board persistence, revisions, marks, events, auth, and R2 asset LRU tracking.
 
+import { isDeepStrictEqual } from "node:util";
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
@@ -480,7 +481,7 @@ function liftOut(item, deletedParents) {
     unvisited.delete(parentId);
     parentId = outer;
   }
-  return { ...item, parentId };
+  return parentId === item.parentId ? item : { ...item, parentId };
 }
 
 /** `editCanvas` in src/control/canvas.ts without its checks on locks, nesting and size. */
@@ -500,6 +501,15 @@ function editCanvas(state, body) {
   const arranged = carryContents(frames.map(lift), shapes.map(lift), frameEdits.patches, shapeEdits.patches);
   state.canvasFrames = arranged.frames;
   state.canvasShapes = arranged.shapes;
+}
+
+function differences(before, after) {
+  const prior = new Map(before.map((item) => [item.id, item]));
+  const kept = new Set(after.map((item) => item.id));
+  return {
+    changed: after.filter((item) => !isDeepStrictEqual(prior.get(item.id), item)),
+    deleted: [...prior.keys()].filter((id) => !kept.has(id)),
+  };
 }
 
 /** `mode` is what the Worker's own MCP tool used to take. */
@@ -539,7 +549,12 @@ function detachCardMarks(marks, cardId, seq) {
   }
 }
 
+function requireMarkLength(text) {
+  if (typeof text === "string" && workerMarkText(text).textTruncated) throw new StorageError(400, "bad_request", "text is longer than 8,000 characters");
+}
+
 function applyMarkPatch(state, mark, body) {
+  requireMarkLength(body.text);
   if (typeof body.text === "string") mark.text = body.text;
   if (body.tone !== undefined) mark.tone = body.tone;
   if (body.noteSize === null) delete mark.noteSize;
@@ -877,9 +892,11 @@ export function createWorkspaceStorage(storage) {
         const registry = readRegistry();
         const board = registry.boards.find((b) => b.id === boardId);
         if (!board) throw new StorageError(404, "not_found", `board ${boardId} not found`);
+        const projectId = patch.projectId ?? board.projectId;
+        if (!registry.projects.some((p) => p.id === projectId)) throw new StorageError(404, "not_found", `project ${projectId} not found`);
         if (typeof patch.name === "string" && patch.name.trim()) board.name = patch.name.trim();
         if (typeof patch.settled === "boolean") board.settled = patch.settled;
-        if (typeof patch.projectId === "string" && registry.projects.some((p) => p.id === patch.projectId)) board.projectId = patch.projectId;
+        board.projectId = projectId;
         writeRegistry(registry);
         return boardMetaSummary(board, registry.palette || "night");
       });
@@ -1083,8 +1100,12 @@ export function createWorkspaceStorage(storage) {
 
     mutateCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "mutate canvas", (state, nextSeq) => {
+        const { canvasShapes, canvasFrames } = state;
         editCanvas(state, body ?? {});
-        return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
+        if (!body?.changesOnly) return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
+        const shapes = differences(canvasShapes, state.canvasShapes);
+        const frames = differences(canvasFrames, state.canvasFrames);
+        return { seq: nextSeq, ink: shapes.changed, frames: frames.changed, deletedShapeIds: shapes.deleted, deletedFrameIds: frames.deleted };
       }),
 
     setAgentPrimitives: (boardId, body, caller) =>
@@ -1130,6 +1151,7 @@ export function createWorkspaceStorage(storage) {
 
     createMark(boardId, rawBody, caller) {
       const body = rawBody ?? {};
+      requireMarkLength(body.text);
       const authorKind = caller.kind === "agent" ? "agent" : "human";
       const pickArr = (v) => (authorKind === "agent" || !Array.isArray(v) ? [] : v);
       return commitBoard(
@@ -1193,6 +1215,7 @@ export function createWorkspaceStorage(storage) {
           const mark = findMarkOrThrow(state, markId);
           const status = ["seen", "working", "addressed"].includes(body?.status) ? body.status : "seen";
           const replyBody = typeof body?.body === "string" ? body.body : typeof body?.reply === "string" ? body.reply : "";
+          requireMarkLength(replyBody);
           mark.replies = [...(Array.isArray(mark.replies) ? mark.replies : []), { instance: caller.instance, status, body: replyBody, at: now }];
           mark.feedbackSeq = markFeedbackSeq(mark);
           mark.seq = nextSeq;
@@ -1227,6 +1250,7 @@ export function createWorkspaceStorage(storage) {
 
     async submitFeedback(boardId, body, caller, idempotencyKey) {
       requireHuman(caller);
+      requireMarkLength(body?.message);
       const idem = feedbackKey(idempotencyKey, body);
       const fingerprint = idem && await sha256Hex(JSON.stringify([body?.markIds, body?.message]));
       return commitBoard(

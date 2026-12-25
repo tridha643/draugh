@@ -3,7 +3,6 @@ import { WORKER_HOUSE_STYLE, workerDesignGuide } from "../../src/adapters/cloudf
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
 import { PALETTES, StorageError } from "./board-storage.mjs";
-import { decodeBase64 } from "./r2-assets.mjs";
 
 const PROTOCOL_VERSION = "2025-03-26";
 
@@ -51,7 +50,7 @@ const TOOLS = [
   toolSpec("resolve_note", "Resolve a note/mark.", { id: { type: "string" }, board: { type: "string" } }, ["id"]),
   toolSpec("connect_cards", "Add or remove a lineage edge between two cards.", { from: { type: "string" }, to: { type: "string" }, disconnect: { type: "boolean" }, board: { type: "string" } }, ["from", "to"]),
   toolSpec("canvas_draw", "Add or clear cobalt agent canvas primitives. Clear removes the given ids, or everything without ids.", { action: { type: "string", enum: ["add", "clear"] }, primitives: { type: "array" }, ids: { type: "array" }, board: { type: "string" } }),
-  toolSpec("mutate_canvas", "Upsert, patch or delete canvas shapes and frames. In a patch, dx and dy move an item and null clears a field.", { upsertShapes: { type: "array" }, patchShapes: { type: "array" }, deleteShapeIds: { type: "array" }, upsertFrames: { type: "array" }, patchFrames: { type: "array" }, deleteFrameIds: { type: "array" }, board: { type: "string" } }),
+  toolSpec("mutate_canvas", "Upsert, patch or delete canvas shapes and frames. In a patch, dx and dy move an item and null clears a field. With changesOnly, the reply lists only what changed.", { changesOnly: { type: "boolean" }, upsertShapes: { type: "array" }, patchShapes: { type: "array" }, deleteShapeIds: { type: "array" }, upsertFrames: { type: "array" }, patchFrames: { type: "array" }, deleteFrameIds: { type: "array" }, board: { type: "string" } }),
   toolSpec("focus_viewport", "Smoothly glide connected browsers to a card or bounds.", { cardId: { type: "string" }, bounds: { type: "object" }, board: { type: "string" } }),
   {
     ...toolSpec("get_identity", "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting."),
@@ -68,7 +67,7 @@ const TOOLS = [
   toolSpec("read_trace", "Read board Timeline trace steps.", { limit: { type: "integer" }, board: { type: "string" } }),
   toolSpec("sync_trace", "Sync trace steps into the board Timeline.", { source: { type: "string" }, steps: { type: "array" }, board: { type: "string" } }, ["steps"]),
   toolSpec("set_palette", `Switch board palette (${PALETTES.join(" | ")}).`, { palette: { type: "string" }, board: { type: "string" } }, ["palette"]),
-  toolSpec("upload_asset", "Upload a base64-encoded asset to R2 under /a/<id>.<ext>.", { mimeType: { type: "string" }, dataBase64: { type: "string" } }, ["mimeType", "dataBase64"]),
+  toolSpec("upload_asset", "Upload a base64-encoded asset to R2 under /a/<id>.<ext>, with contentType or filename.", { contentType: { type: "string" }, filename: { type: "string" }, dataBase64: { type: "string" } }, ["dataBase64"]),
 ];
 
 const jsonRpcResult = (id, result) => ({ jsonrpc: "2.0", id, result });
@@ -184,7 +183,7 @@ const TOOL_HANDLERS = {
     },
   },
   set_palette: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.setPalette(b, a.palette, c.caller)) },
-  upload_asset: { scope: "write", run: (c, _b, a) => c.assets.upload(decodeBase64(a.dataBase64), a.mimeType) },
+  upload_asset: { scope: "write", run: (c, _b, a) => c.assets.uploadEnvelope(a) },
 };
 
 function resolveBoardArg(args, fallback) {

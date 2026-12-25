@@ -795,6 +795,26 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual([old.ink.length, old.frames.length], [2, 0]);
   });
 
+  it("answers a changesOnly edit with only the items it changed or deleted", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    const at = (id) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 });
+    const frame = (id) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9 });
+    await patch({ upsertShapes: ["a", "b", "c"].map(at), upsertFrames: ["f", "g", "k"].map(frame) });
+    const { seq, ...changed } = await patch({
+      changesOnly: true,
+      upsertShapes: [at("b")], patchShapes: [{ id: "a", dx: 1 }], deleteShapeIds: ["c", "never"],
+      patchFrames: [{ id: "f", name: "New" }], deleteFrameIds: ["g"],
+    });
+    assert.deepEqual(changed, {
+      ink: [{ ...at("a"), x1: 1, x2: 10 }], frames: [{ ...frame("f"), name: "New" }], deletedShapeIds: ["c"], deletedFrameIds: ["g"],
+    });
+    const { ink, frames } = h.store.boardView("main");
+    assert.deepEqual([ink.length, frames.length, seq], [2, 2, 2]);
+    assert.deepEqual(await patch(null), { seq: 3, ink, frames });
+  });
+
   it("moves every part of a canvas item and whatever belongs to it", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -877,11 +897,16 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
-  it("lists the canvas tools' arguments over MCP", async () => {
+  it("lists the canvas and upload tools' arguments over MCP", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
     const list = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     const { tools } = (await list.json()).result;
+    const upload = tools.find((tool) => tool.name === "upload_asset");
+    assert.match(upload.description, /contentType or filename/);
+    assert.deepEqual(upload.inputSchema, {
+      type: "object", required: ["dataBase64"], properties: { contentType: { type: "string" }, filename: { type: "string" }, dataBase64: { type: "string" } },
+    });
     const argumentTypes = (name) => {
       const { description, inputSchema } = tools.find((tool) => tool.name === name);
       assert.match(description, /canvas/);
@@ -890,6 +915,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(argumentTypes("canvas_draw"), { action: "string", primitives: "array", ids: "array", board: "string" });
     assert.deepEqual(tools.find((tool) => tool.name === "canvas_draw").inputSchema.properties.action.enum, ["add", "clear"]);
     assert.deepEqual(argumentTypes("mutate_canvas"), {
+      changesOnly: "boolean",
       upsertShapes: "array", patchShapes: "array", deleteShapeIds: "array",
       upsertFrames: "array", patchFrames: "array", deleteFrameIds: "array", board: "string",
     });
@@ -1179,8 +1205,44 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mimeType: "text/plain", dataBase64 }),
     });
     await failure(upload("not base64!"), 400, "bad_request", "dataBase64 is not valid base64");
+    await failure(upload(undefined), 400, "bad_request", "JSON asset upload requires dataBase64");
     const saved = await (await upload("aGk=")).json();
     assert.equal(await (await h.req(saved.url)).text(), "hi");
+  });
+
+  it("takes a JSON upload's type from contentType, mimeType or the file name", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const typeOf = async (body) => {
+      const reply = await h.req("/v1/assets", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, dataBase64: "aGk=" }),
+      });
+      const { mimeType, error } = await reply.json();
+      return mimeType ?? error.message;
+    };
+    assert.equal(await typeOf({ contentType: "image/png", mimeType: "text/csv", filename: "a.gif" }), "image/png");
+    assert.equal(await typeOf({ mimeType: "text/csv", filename: "a.gif" }), "text/csv");
+    assert.equal(await typeOf({ filename: "a.gif" }), "image/gif");
+    assert.equal(await typeOf({}), "unsupported asset content-type: (empty)");
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upload_asset", arguments: { contentType: "image/webp", dataBase64: "aGk=" } } };
+    const { result } = await (await h.req("/mcp", { method: "POST", body: JSON.stringify(call) })).json();
+    assert.equal(JSON.parse(result.content[0].text).mimeType, "image/webp");
+  });
+
+  it("sends uploads with the main server's sandbox and private cache, whole, in part or refused", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { url } = await h.assets.upload(new Uint8Array([1, 2, 3]), "image/png");
+    const requests = { 200: {}, 206: { headers: { range: "bytes=0-1" } }, 416: { headers: { range: "bytes=9-" } } };
+    for (const [status, init] of Object.entries({ ...requests, "200 HEAD": { method: "HEAD" } })) {
+      const reply = await h.req(url, init);
+      assert.equal(reply.status, parseInt(status, 10));
+      assert.equal(reply.headers.get("content-security-policy"), "default-src 'none'; sandbox", status);
+      assert.equal(reply.headers.get("cache-control"), "private, max-age=31536000, immutable", status);
+    }
+    const refused = await h.req(url, requests[416]);
+    assert.deepEqual(["content-type", "content-range"].map((name) => refused.headers.get(name)), ["text/plain; charset=utf-8", "bytes */3"]);
+    assert.equal(await refused.text(), "Range Not Satisfiable");
   });
 
   it("returns Mark text whole up to the limit of 8,000 characters", async () => {
@@ -1191,8 +1253,26 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual([short.text, short.textTruncated], ["Hi", false]);
     const whole = await create("x".repeat(8000));
     assert.deepEqual([whole.text.length, whole.textTruncated], [8000, false]);
-    const longer = await create("x".repeat(8001));
-    assert.deepEqual([longer.text.length, longer.textTruncated], [8000, true]);
+  });
+
+  it("refuses longer text in Marks, edits, replies and review messages, and saves none of it", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const text = "x".repeat(8001);
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ text: "Hi" }) })).json();
+    const { seq } = h.store.getBoardState("main");
+    const refused = [
+      ["POST", "/v1/marks", { text }],
+      ["PATCH", `/v1/marks/${id}`, { text }],
+      ["POST", `/v1/marks/${id}/reply`, { body: text }],
+      ["POST", `/v1/marks/${id}/reply`, { reply: text }],
+      ["POST", "/v1/feedback/submit", { message: text }],
+    ];
+    for (const [method, path, body] of refused) {
+      await failure(h.req(path, { method, body: JSON.stringify(body) }), 400, "bad_request", "text is longer than 8,000 characters");
+    }
+    assert.equal(h.store.getBoardState("main").seq, seq);
+    assert.equal((await h.req(`/v1/marks/${id}/reply`, { method: "POST", body: JSON.stringify({ body: text.slice(1) }) })).status, 200);
   });
 
   it("closes only the revoked agent's sockets, even alongside sockets without an attachment", async () => {
@@ -1599,6 +1679,7 @@ describe("Cloudflare access rules", () => {
     await send("POST", "/v1/boards", { projectId: id, name: "Extra" });
     await send("PATCH", "/v1/boards/main", { projectId: id });
     const before = h.store.workspaceView();
+    await failure(send("PATCH", "/v1/boards/main", { projectId: "gone", name: "Lost" }), 404, "not_found", "project gone not found");
     await failure(send("DELETE", `/v1/projects/${id}`), 400, "bad_request", `Project ${id} holds board main; move it to another project first.`);
     assert.deepEqual(h.store.workspaceView(), before);
     await send("PATCH", "/v1/boards/main", { projectId: "default" });
@@ -1832,6 +1913,17 @@ describe("Cloudflare access rules", () => {
     await failure(enroll(ping.padEnd(16385)), 413, "bad_request", "Request too large");
     const notified = await enroll(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }));
     assert.deepEqual([notified.status, await notified.text()], [202, ""]);
+  });
+
+  it("refuses a bad token on a public Worker but lets a stale cookie read as anonymous", async () => {
+    for (const publicRead of ["board", "full"]) {
+      const h = setup({ publicRead });
+      const read = (headers) => worker(h, "/v1/board", { headers });
+      await failure(read({ authorization: "Bearer revoked" }), 401, "unauthorized", "missing bearer token or session cookie");
+      for (const headers of [{ cookie: "draugh_key=stale" }, { authorization: "Basic bearer x" }]) assert.equal((await read(headers)).status, 200);
+      assert.equal((await read({ authorization: `Bearer ${h.ownerToken}` })).status, 200);
+      assert.equal((await read()).status, 200);
+    }
   });
 
   it("shows anonymous visitors only the routes the main server opens in board mode", async () => {
