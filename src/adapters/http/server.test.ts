@@ -62,6 +62,7 @@ const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 interface HarnessOptions extends Partial<
   Pick<
     DeskHttpServerOptions,
+    | "renderPdf"
     | "relayDir"
     | "webDistDir"
     | "tailnetOnly"
@@ -4034,6 +4035,117 @@ describe("adapters/http/server security hardening", () => {
       onClose: () => undefined,
     });
     expect(finiteWritten).toEqual([makeEvent(9)]);
+  });
+});
+
+describe("PDF export", () => {
+  const alpha = makeCard("alpha", { content: "x".repeat(9000) });
+  const beta = makeCard("beta", { rev: 4 });
+  const pin = ({ id, rev, baseVersion }: CardRecord) => ({ id, rev, baseVersion });
+  const post = (base: string, cards: ReadonlyArray<ReturnType<typeof pin>>, suffix = "") =>
+    call(base, "/v1/cards/pdf" + suffix, { method: "POST", json: { palette: "peach", cards } });
+
+  const failure = async (pending: Promise<Response>, status: number, message: string) => {
+    const response = await pending;
+    expect(response.status).toBe(status);
+    expect((await bodyAs<ErrorBody>(response)).error.message).toContain(message);
+  };
+
+  it("prints raw Cards once, in request order, on the requested Board only", async () => {
+    const rendered: string[] = [];
+    const { base, workspace } = await harness({
+      cards: [alpha, beta],
+      renderPdf: async (cards, palette) => {
+        rendered.push(palette, ...cards.map((card) => card.content));
+        return Buffer.from("%PDF-fixture");
+      },
+    });
+    const pins = [pin(beta), pin(alpha)];
+    await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Side" }, humanCaller);
+    await failure(post(base, pins, "?board=side"), 404, "beta is no longer available");
+    await failure(post(base, [pin(alpha), { ...pin(beta), rev: 3 }]), 409, "beta changed");
+    expect((await post(base, [{ ...pin(alpha), baseVersion: beta.baseVersion }])).status).toBe(409);
+    await failure(post(base, []), 400, "PDF selection");
+    await failure(post(base, [pin(alpha), pin(alpha)]), 400, "each Card only once");
+    const tooMany = Array.from({ length: 13 }, (_, i) => pin(makeCard("card" + i)));
+    expect((await post(base, tooMany)).status).toBe(400);
+    expect((await post(base, Array(40).fill(pin(alpha)))).status).toBe(413);
+    const res = await post(base, pins);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="main.pdf"');
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.text()).toBe("%PDF-fixture");
+    expect(rendered).toEqual(["peach", beta.content, alpha.content]);
+  });
+
+  it("requires authenticated Board read access even in public mode", async () => {
+    const { base, auth } = await harness({ humans: new Map(), publicRead: "full", cards: [alpha] });
+    expect((await post(base, [pin(alpha)])).status).toBe(401);
+    const granted = await serviceGrant(auth, ["read"], "reader");
+    await failure(
+      call(base, "/v1/cards/pdf", { method: "POST", token: granted, json: { cards: [pin(alpha)], palette: "night" } }),
+      503,
+      "unavailable",
+    );
+    const token = await serviceGrant(auth, ["write"]);
+    expect((await call(base, "/v1/cards/pdf", { method: "POST", token })).status).toBe(403);
+  });
+
+  it("rejects unsupported or oversized Cards before Chromium and caps the download", async () => {
+    const square = (id: string, side: number) => makeCard(id, { frame: { ...alpha.frame, w: side, h: side } });
+    const large = square("large", 4096);
+    const huge = square("huge", 4097);
+    const other = square("other", 3000);
+    const shader = makeCard("fx", { kind: "shader" });
+    const instance = makeCard("button", { content: instanceContent({ source: "alpha", values: {} }) });
+    const first = makeCard("one", { content: "a".repeat(2 ** 21) });
+    const second = makeCard("two", { content: "b".repeat(2 ** 21) });
+    let prints = 0;
+    const { base } = await harness({
+      cards: [alpha, large, huge, shader, instance, first, second, other],
+      renderPdf: async () => {
+        prints++;
+        return Buffer.alloc(MAX_BODY_BYTES + 1);
+      },
+    });
+    for (const card of [shader, instance, huge]) await failure(post(base, [pin(card)]), 400, card.id);
+    await failure(post(base, [pin(large), pin(other)]), 413, "24 megapixels");
+    expect((await post(base, [pin(first), pin(second), pin(alpha)])).status).toBe(413);
+    expect(prints).toBe(0);
+    await failure(post(base, [pin(first), pin(second)]), 413, "16 MiB");
+    expect((await post(base, [pin(large)])).status).toBe(413);
+    expect(prints).toBe(2);
+  });
+
+  it("allows the exact pixel and download limits and treats code containing instance markup as code", async () => {
+    const cards = ["a", "b"].map((id) =>
+      makeCard(id, {
+        kind: "code",
+        content: instanceContent({ source: "hero", values: {} }),
+        frame: { ...alpha.frame, w: 4000, h: 3000 },
+      }),
+    );
+    const { base } = await harness({ cards, renderPdf: async () => Buffer.alloc(MAX_BODY_BYTES) });
+    const res = await post(base, cards.map(pin));
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBe(MAX_BODY_BYTES);
+  });
+
+  it("rejects concurrent jobs and releases the renderer after failure", async () => {
+    let overlapping: number | undefined;
+    let count = 0;
+    const { base } = await harness({
+      cards: [alpha],
+      renderPdf: async () => {
+        if (count++ > 0) return Buffer.from("%PDF");
+        overlapping = (await post(base, [pin(alpha)])).status;
+        return Buffer.alloc(MAX_BODY_BYTES + 1);
+      },
+    });
+    expect((await post(base, [pin(alpha)])).status).toBe(413);
+    expect(overlapping).toBe(503);
+    expect((await post(base, [pin(alpha)])).status).toBe(200);
   });
 });
 

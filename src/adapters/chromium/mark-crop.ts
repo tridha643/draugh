@@ -47,7 +47,9 @@ const imageFields = Schema.decodeUnknownOption(
   ),
 );
 
-const imageBody = (card: CardRecord): string => {
+type PrintableCard = Pick<CardRecord, "id" | "kind" | "content" | "title" | "kits" | "meta">;
+
+const imageBody = (card: PrintableCard): string => {
   const { url, alt: description } = Option.getOrUndefined(imageFields(card.content)) ?? {};
   const alt = escapeHtml(description || card.title);
   if (!url?.startsWith("/a/"))
@@ -63,7 +65,7 @@ const APPLY_PROPS = `<script>addEventListener("DOMContentLoaded", () => {
   } catch {}
 });</script>`;
 
-export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
+export const cardMarkup = async (card: PrintableCard, palette: Palette): Promise<string> => {
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>${APPLE_FONT_STAND_IN}`;
   const body =
     card.kind === "image" ? imageBody(card) : await cardBody(card, card.kind === "trace" ? "" : ASSET_ORIGIN);

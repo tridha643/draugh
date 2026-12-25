@@ -20,6 +20,7 @@ export interface Card {
   readonly kind: CardKind;
   readonly title: string;
   readonly rev: number;
+  readonly baseVersion?: string;
   readonly frame: Frame;
   readonly order: number;
   readonly url?: string;

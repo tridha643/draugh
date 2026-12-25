@@ -41,14 +41,17 @@ export const readBodyBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): 
   });
 };
 
-export const readBodyText = async (req: IncomingMessage): Promise<string> =>
-  (await readBodyBytes(req)).toString("utf8");
+export const readBodyText = async (req: IncomingMessage, maxBytes?: number): Promise<string> =>
+  (await readBodyBytes(req, maxBytes)).toString("utf8");
 
 export const jsonRecordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) ? value : {};
 
-export const readJsonRecord = async (req: IncomingMessage): Promise<Readonly<Record<string, unknown>>> => {
-  const text = await readBodyText(req);
+export const readJsonRecord = async (
+  req: IncomingMessage,
+  maxBytes?: number,
+): Promise<Readonly<Record<string, unknown>>> => {
+  const text = await readBodyText(req, maxBytes);
   if (text.trim() === "") return {};
   try {
     return jsonRecordOf(JSON.parse(text));
