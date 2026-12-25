@@ -138,13 +138,15 @@ export async function modelProblems(source, earlier = "") {
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 
 function changedModels(base) {
-  const range = `${base}...HEAD`;
-  const lines = git("diff", "--name-status", "--no-renames", "--diff-filter=AM", range, "--", "models/*.tla.ts");
   const fork = git("merge-base", base, "HEAD").trim();
-  return Array.from(lines.matchAll(/^([AM])\t(.+)$/gm), ([, status, file]) => ({
-    file,
-    earlier: status === "M" ? git("show", `${fork}:${file}`) : "",
-  }));
+  const changed = (filter) =>
+    git("diff", "--name-only", "--no-renames", `--diff-filter=${filter}`, fork, "HEAD", "--", "models/*.tla.ts")
+      .split("\n")
+      .filter(Boolean);
+  return [
+    ...changed("A").map((file) => ({ file })),
+    ...changed("M").map((file) => ({ file, earlier: git("show", `${fork}:${file}`) })),
+  ];
 }
 
 export async function runModelBreaks(args) {
@@ -154,6 +156,7 @@ export async function runModelBreaks(args) {
     allowPositionals: true,
   });
   const base = values["changed-since"];
+  if (!base && !positionals.length) throw Error("Pass --changed-since <commit> or model files.");
   for (const { file, earlier } of base ? changedModels(base) : positionals.map((file) => ({ file }))) {
     const problems = await modelProblems(readFileSync(file, "utf8"), earlier);
     for (const problem of problems) console.error(`${basename(file, ".tla.ts")}: ${problem}`);

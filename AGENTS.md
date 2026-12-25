@@ -6,4 +6,4 @@
 - GitHub Actions runs `pnpm check`, `pnpm --dir web test`, `pnpm web:check` and PR mutations. Fix failures without weakening tests, TypeScript, lint or Fallow settings.
 - Run full mutations or benchmarks via Actions → CI → Run workflow. Test killable survivors. Only equivalent mutants belong in `mutation-verdicts.json`.
 - Keep both Draugh skills in sync. Run tests with Docker available.
-- `pnpm tla` checks `models/`. After changing a model, run `node scripts/model-breaks.mjs --changed-since origin/main`. Move models from `models/open/` once fixed.
+- `pnpm tla` checks `models/`. Move models from `models/open/` once fixed.

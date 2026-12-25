@@ -1,23 +1,15 @@
-import { execFileSync } from "node:child_process";
-import { globSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { breaksOf, idleActions, modelProblems, runModelBreaks } from "./model-breaks.mjs";
 
-const TICKETS = `let left = 2;
-let open = true;
-export const take = () => {
-  if (!open) return;
-  if (left === 0) return;
-  left = Math.max(left - 1, -1);
-};
-export const close = () => {
-  open = false;
-};
-`;
-const RULE = "export const neverOversold = () => left >= 0;\n";
-const IDLE = "export const reset = () => {\n  if (left < 9) return;\n  left = 2;\n};\n";
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, spawn: vi.fn(original.spawn) };
+});
 
 const home = process.cwd();
 let folder;
@@ -28,12 +20,14 @@ beforeEach(() => {
   symlinkSync(join(home, "node_modules"), join(folder, "node_modules"));
   process.chdir(folder);
   errors = [];
+  vi.mocked(spawn).mockClear();
   vi.spyOn(console, "error").mockImplementation((text) => errors.push(text));
 });
 afterEach(() => {
   process.chdir(home);
   process.exitCode = undefined;
-  vi.restoreAllMocks();
+  vi.mocked(console.error).mockRestore();
+  vi.mocked(spawn).mockReset();
   rmSync(folder, { recursive: true });
 });
 
@@ -67,7 +61,16 @@ describe("breaksOf", () => {
   it("only breaks code that changes the state", () => {
     const state = "let n = { a: [0] }; let m = 0; const other = 0;";
     const body = (change) => `${state}\nfunction act(x) { if (x) return; ${change} }`;
-    for (const change of ["n = x", "n.a[0] = x", "n.a[0]++", "--m", "m += 1", "m ??= 1", "[1].map(() => (m = x))"])
+    for (const change of [
+      "n = x",
+      "n.a[0] = x",
+      "n.a[0]++",
+      "--m",
+      "m += 1",
+      "m ??= 1",
+      "m ^= 1",
+      "[1].map(() => (m = x))",
+    ])
       expect(namesOf(body(change)), change).toEqual(["act without `if (x) return;`"]);
     for (const change of ["other = x", "m + 1", "!m", "m === 1", "read(m)", "const own = m"])
       expect(namesOf(body(change)), change).toEqual([]);
@@ -90,55 +93,152 @@ describe("breaksOf", () => {
     const body = (comment) => `let n = 0;\nconst act = (x, y) => {\n  ${comment}\n  if (x && y) return;\n  n = 1;\n};`;
     expect(namesOf(body("// skip check: it only keeps the model small."))).toEqual([]);
     expect(namesOf(body("// skip check: "))).toHaveLength(3);
+    const inside = "let n = 0;\nconst act = (x) => {\n  if (x) { // skip check: no\n    return;\n  }\n  n = 1;\n};";
+    expect(namesOf(inside)).toHaveLength(1);
     expect(namesOf(body("// why: it keeps the model small."))).toHaveLength(3);
   });
 });
 
 it("reads the actions that never wrote from the coverage report", () => {
   const line = (name, counts) => `<${name} line 1, col 1 to line 1, col 4 of module ProgramCode>${counts}`;
-  const report = [line("add", ": 2:10"), line("reset", ": 0:0"), line("same", ": 0:3"), line("rule", ""), "  x: 0:0"];
-  expect(idleActions(report.join("\n"))).toEqual(["reset"]);
+  const report = [
+    line("add", ": 2:10"),
+    line("reset", ": 0:0"),
+    line("same", ": 0:3"),
+    line("late", ": 12:0"),
+    line("rule", ""),
+    `|${line("inner", ": 0:0")}`,
+    line("cut", ": 0:0 more"),
+  ];
+  expect(idleActions(report.join("\n"))).toEqual(["reset", "late"]);
 });
 
-it("finds idle actions and breaks no rule notices, and cleans up", async () => {
-  expect(await modelProblems(TICKETS + IDLE + RULE)).toEqual([
-    "reset never writes to the state",
-    "no rule notices take without `if (!open) return;`",
-    "no rule notices reset without `if (left < 9) return;`",
+it("finds idle actions and unnoticed breaks with the real checker", () => {
+  const model = `let left = 2;
+let open = true;
+export const take = () => {
+  if (!open) return;
+  if (left === 0) return;
+  left = Math.max(left - 1, -1);
+};
+export const close = () => {
+  open = false;
+};
+export const reset = () => {
+  if (left < 9) return;
+  left = 2;
+};
+export const neverOversold = () => left >= 0;
+`;
+  writeFileSync("models/tickets.tla.ts", model);
+  const script = join(home, "scripts/model-breaks.mjs");
+  const run = spawnSync(process.execPath, [script, "models/tickets.tla.ts"], { cwd: folder, encoding: "utf8" });
+  expect(run.stderr.split("\n").slice(0, 3)).toEqual([
+    "tickets: reset never writes to the state",
+    "tickets: no rule notices take without `if (!open) return;`",
+    "tickets: no rule notices reset without `if (left < 9) return;`",
   ]);
+  expect(run.status).toBe(1);
+}, 60_000);
+
+/**
+ * Stands in for the checker, which takes a second per run. `// red without: <code>` in a model is a rule that fails
+ * once that code is gone, `// slow without: <code>` never ends then, and `// idle: <name>` is an action that never writes.
+ */
+function fakeChecker() {
+  vi.mocked(spawn).mockImplementation((_node, [, path, ...flags]) => {
+    const [code, ...notes] = readFileSync(path, "utf8").split("// rules\n");
+    const textAfter = (label) =>
+      Array.from(notes.join("").matchAll(RegExp(`// ${label}: (.*)`, "g")), ([, text]) => text);
+    const isGone = (text) => !code.includes(text);
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() });
+    setImmediate(() => {
+      if (flags.includes("-coverage"))
+        for (const name of textAfter("idle")) {
+          child.stdout.emit("data", `<${name} line 1, col 1 to line 1, col 4`);
+          child.stdout.emit("data", " of module ProgramCode>: 0:0\n");
+        }
+      if (textAfter("slow without").some(isGone)) child.emit("close", null);
+      else child.emit("close", textAfter("red without").some(isGone) ? 12 : 0);
+    });
+    return child;
+  });
+}
+
+const GATE = `let n = 0;
+export const act = (a, b, c) => {
+  if (a) return;
+  if (b) return;
+  if (c) return;
+  n = 1;
+};
+// rules
+`;
+
+it("runs the checker once for the model and once for each break", async () => {
+  fakeChecker();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const rules = "// red without: if (b)\n// slow without: if (c)\n// idle: act\n// idle: other\n";
+  expect(await modelProblems(GATE + rules)).toEqual([
+    "act never writes to the state",
+    "other never writes to the state",
+    "no rule notices act without `if (a) return;`",
+  ]);
+  expect(log.mock.calls).toEqual([["Not decided after 60 seconds: act without `if (c) return;`"]]);
+  log.mockRestore();
   expect(globSync(".model-breaks-*")).toEqual([]);
-}, 30_000);
+
+  const calls = vi.mocked(spawn).mock.calls.map(([, [, path, ...flags], options]) => [path, flags, options]);
+  const options = { stdio: ["ignore", "pipe", "inherit"], killSignal: "SIGKILL" };
+  const pathOf = (name) => expect.stringMatching(RegExp(`^\\.model-breaks-\\w+/${name}\\.tla\\.ts$`));
+  expect(calls).toEqual([
+    [pathOf("model"), ["-noTE", "-coverage", "60"], { ...options, timeout: undefined }],
+    ...[0, 1, 2].map((index) => [pathOf(`break-${index}`), ["-noTE"], { ...options, timeout: 60_000 }]),
+  ]);
+});
 
 it("stops at a model that already fails", async () => {
-  const [problem, ...more] = await modelProblems(
-    "let n = 0;\nexport const up = () => {\n  n = 1;\n};\nexport const zero = () => n === 0;\n",
-  );
-  expect(problem).toMatch(/^the checker fails before anything is broken:\n[^]*Invariant zero is violated/);
-  expect(more).toEqual([]);
-}, 30_000);
+  fakeChecker();
+  expect(await modelProblems(`${GATE}// red without: gone\n// idle: act\n`)).toEqual([
+    "the checker fails before anything is broken:\n<act line 1, col 1 to line 1, col 4 of module ProgramCode>: 0:0\n",
+  ]);
+});
 
 it("fails a branch only for what it adds to its changed models", async () => {
+  fakeChecker();
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: folder });
   const commit = (files) => {
     for (const [name, source] of Object.entries(files)) writeFileSync(join("models", name), source);
-    git("add", "models");
+    git("add", "-A", "models");
     git("commit", "-qm", "change");
   };
+  const covered = "// red without: if (b)\n// red without: if (c)\n";
   git("init", "-qb", "main");
-  commit({ "old.tla.ts": TICKETS + IDLE + RULE, "kept.tla.ts": TICKETS + IDLE, "notes.ts": "1" });
+  const old = `${GATE}${covered}// idle: act\n`;
+  commit({ "old.tla.ts": old, "kept.tla.ts": GATE, "moved.tla.ts": GATE, "notes.ts": "1" });
   git("checkout", "-qb", "work");
-  commit({ "old.tla.ts": `// Sells tickets.\n${TICKETS}${IDLE}${RULE}`, "notes.ts": "2" });
+  git("checkout", "-q", "main");
+  commit({ "old.tla.ts": GATE, "later.tla.ts": GATE });
+  git("checkout", "-q", "work");
+
+  commit({ "old.tla.ts": `// A gate.\n${old}`, "notes.ts": "2" });
   await runModelBreaks(["--changed-since", "main"]);
   expect([errors, process.exitCode]).toEqual([[], undefined]);
 
-  commit({ "old.tla.ts": TICKETS + IDLE.replaceAll("reset", "restock"), "new.tla.ts": TICKETS + RULE });
+  git("mv", "models/moved.tla.ts", "models/new.tla.ts");
+  commit({ "old.tla.ts": `${GATE}// red without: if (c)\n// idle: act\n// idle: other\n` });
   await runModelBreaks(["--changed-since", "main"]);
   expect(errors).toEqual([
-    "new: no rule notices take without `if (!open) return;`",
-    "old: restock never writes to the state",
-    "old: no rule notices take without `if (left === 0) return;`",
-    "old: no rule notices restock without `if (left < 9) return;`",
-    expect.stringContaining("// skip check: <why>"),
+    "new: no rule notices act without `if (a) return;`",
+    "new: no rule notices act without `if (b) return;`",
+    "new: no rule notices act without `if (c) return;`",
+    "old: other never writes to the state",
+    "old: no rule notices act without `if (b) return;`",
+    "\nFix an action that never writes. Add a rule for each break, or put `// skip check: <why>` above a harmless one.",
   ]);
   expect(process.exitCode).toBe(1);
-}, 60_000);
+});
+
+it("asks for models or a commit", async () => {
+  await expect(runModelBreaks([])).rejects.toThrow("Pass --changed-since <commit> or model files.");
+});
