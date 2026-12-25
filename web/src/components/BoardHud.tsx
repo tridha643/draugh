@@ -40,7 +40,7 @@ const ShortcutsModal = lazy(() =>
 function ConnectionPill({ state, chrome, onNotify }: Pick<BoardHudProps, "state" | "chrome" | "onNotify">) {
   const layout = state.client.layout;
   const recovery = useSyncExternalStore(layout.subscribe, layout.snapshot);
-  if (recovery && !state.readonly && state.status !== "denied") return (
+  if (recovery === "account-changed" || (recovery && !state.readonly && state.status !== "denied")) return (
     <Suspense fallback={null}>
       <LayoutRecovery client={state.client} record={recovery} seq={state.board.seq} refresh={state.refresh} notify={onNotify} />
     </Suspense>

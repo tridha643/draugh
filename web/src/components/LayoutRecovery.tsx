@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { writeClipboard } from "../engine/clipboard";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { LayoutNotice } from "../engine/server-sync/layoutJournal";
-import { readLayout, resolveLayout } from "../engine/server-sync/layoutRecovery";
+import { readLayout } from "../engine/server-sync/layoutRecord";
+import { resolveLayout } from "../engine/server-sync/layoutRecovery";
 
 interface Props {
   client: DeskClient;
@@ -14,7 +15,13 @@ interface Props {
 
 export function LayoutRecovery({ client, record, seq, refresh, notify }: Props) {
   const [busy, setBusy] = useState(false);
-  const data = useMemo(() => record === "unavailable" ? null : readLayout(record.raw), [record]);
+  const data = useMemo(() => typeof record === "string" ? null : readLayout(record.raw), [record]);
+  if (record === "account-changed") return (
+    <div className="conn-pill layout-recovery" role="status">
+      You’re signed in as someone else. Reload to edit this Board.
+      <button onClick={() => window.location.reload()}>Reload</button>
+    </div>
+  );
   if (record === "unavailable") return (
     <div className="conn-pill layout-recovery" role="status">Can’t back up this layout. Keep this tab open until it saves.</div>
   );

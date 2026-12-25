@@ -229,6 +229,53 @@ it("ignores the discarded Strict Mode load when it arrives after a local edit", 
   expect(now().client.readonly).toBe(false);
 });
 
+it.each(["bob@desk", null])("refreshes but stops editing when the writable owner changes to %s", async (owner) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ seq: 1 }, { headers: { "X-Draugh-Layout-Owner": "ann@desk" } }))
+    .mockImplementation(async () => Response.json({ seq: 5, readonly: !owner, cards: [{ id: "new" }] },
+      { headers: owner ? { "X-Draugh-Layout-Owner": owner } : {} }));
+  vi.stubGlobal("fetch", fetch);
+  const { now } = await mountBoard();
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  const key = sessionStorage.key(0)!;
+  const backup = sessionStorage.getItem(key);
+  expect(key).toContain("ann@desk");
+  await now().refresh();
+  await vi.waitFor(() => expect(now().readonly).toBe(true));
+  expect(now().board).toMatchObject({ seq: 5, cards: [{ id: "new" }], ink: [] });
+  expect(now().client.layout.snapshot()).toBe(owner ? "account-changed" : null);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  expect(now().present().ink).toEqual([]);
+  expect(now().canUndo).toBe(false);
+  await now().refresh();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(sessionStorage.getItem(key)).toBe(backup);
+  expect(sessionStorage.length).toBe(1);
+});
+
+it("uses the latest inline event as the base and freezes it while layout edits are pending", async () => {
+  let emit!: (seq: number) => void;
+  vi.stubGlobal("EventSource", class {
+    onmessage?: (message: object) => void;
+    constructor() {
+      emit = (seq) => this.onmessage?.({ type: "card.frame", lastEventId: String(seq),
+        data: JSON.stringify({ seq, type: "card.frame", cardId: "hero", frame: { x: seq } }) });
+    }
+    addEventListener(): void {}
+    close(): void {}
+  });
+  vi.stubGlobal("fetch", async () => Response.json({ seq: 1, cards: [{ id: "hero" }] },
+    { headers: { "X-Draugh-Layout-Owner": "ann@desk" } }));
+  const { now } = await mountBoard();
+  flushSync(() => emit(2));
+  expect(now().present().seq).toBe(2);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  flushSync(() => emit(3));
+  expect(now().present().seq).toBe(3);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE, { ...SHAPE, id: "second" }] }));
+  expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!).seq).toBe(2);
+});
+
 it("keeps a move undoable after a save echo while accepting another editor's moves", async () => {
   const card = { id: "a", title: "A", kind: "html" as const, rev: 1, order: 0, frame: { x: 0, y: 0, w: 480, h: 380 } };
   const moved = { ...card, frame: { ...card.frame, x: 5024, y: 3024, w: 700, h: 500, heightMode: "fixed" as const } };
@@ -327,7 +374,7 @@ describe("saving the canvas while others draw", () => {
     const headers = { "X-Draugh-Layout-Owner": "tri@mac" };
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
-      return Response.json({ seq: 1, ink: [existing] }, { headers });
+      return Response.json(saves.length ? { seq: 2, ink: [existing, SHAPE] } : { seq: 1, ink: [existing] }, { headers });
     });
     const { now } = await mountBoard();
     const stored = () => JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!);
@@ -345,7 +392,7 @@ describe("saving the canvas while others draw", () => {
     const reloaded = await mountBoard();
     expect(reloaded.now().client.layout.snapshot()).toMatchObject({ raw: JSON.stringify(stored()) });
     expect(saves).toHaveLength(2);
-    expect(reloaded.now().present().ink).toEqual([existing]);
+    expect(reloaded.now().present().ink).toEqual([existing, SHAPE]);
   });
 
   it("retains the undo of a pagehide copy until the final ordered save answers", async () => {

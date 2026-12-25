@@ -742,6 +742,19 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("keeps the layout owner private on read-only and agent Board responses", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const verify = vi.spyOn(h.store, "verifyGrantToken");
+    for (const [kind, scopes] of [["human", ["read"]], ["agent", ["read", "write"]]]) {
+      verify.mockResolvedValueOnce({ kind, instance: "viewer@cloudflare", scopes: new Set(scopes) });
+      const response = await h.req("/v1/board", { headers: { authorization: "Bearer viewer" } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.has("X-Draugh-Layout-Owner"), false);
+      assert.equal((await response.json()).readonly, !scopes.includes("write"));
+    }
+  });
+
   it("checks the owner and version before a recovered layout can change the Board", async () => {
     const h = makeHarness();
     try {
@@ -761,6 +774,9 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal((await move({ instance, seq })).status, 200);
       await failure(draw({ instance, seq }), 409, "conflict", "Layout changed");
       assert.equal((await draw({ instance, seq: seq + 1 })).status, 200);
+      const emptyPatch = await h.req("/v1/cards/hero/frame", { method: "PATCH", body: "null" });
+      assert.equal(emptyPatch.status, 200);
+      assert.equal((await emptyPatch.json()).frame.x, 24);
     } finally {
       h.sqlStorage.close();
     }

@@ -68,10 +68,13 @@ export class DeskClient {
       });
       signal?.throwIfAborted();
       const { board, palette } = normalizeBoard(raw);
-      this.online = true;
-      this.#denied = false;
       this.readonly ||= isObj(raw) && raw.readonly === true;
       this.layout.open(this.base, this.board, this.readonly ? null : owner, board.seq);
+      this.readonly ||= this.layout.retired;
+      await this.layout.observe(board, raw, signal);
+      signal?.throwIfAborted();
+      this.online = true;
+      this.#denied = false;
       return { board, palette, live: true, readonly: this.readonly };
     } catch (error) {
       this.#denied = error instanceof DeniedError;

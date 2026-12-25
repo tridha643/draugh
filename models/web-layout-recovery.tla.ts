@@ -1,75 +1,117 @@
-// why: two edits to one item, one live answer, one reload, one cloned tab, one other account and one remote change. Omits storage failures, multi-item batches and the ordinary outbox.
+// why: two moves on one item, one live delivery, one inline event, one concurrent edit, a reload and a clone. Omits storage errors, batches and ordinary outbox retries.
 import { acceptsLayout } from "../src/domain/layout-guard.ts";
 
-type Edit = 0 | 1 | 2;
 type Tab = "original" | "clone";
-let latest: Edit = 0;
-let pending: Edit = 0;
+type Resolution = "pending" | "discarded" | "answered" | "observed";
+let latest = 0;
+let pending = 0;
 let base = 0;
 let seq = 0;
-let liveAnswered = false;
-let reloaded = false;
-let remote = false;
+let saved = 0;
+let live = false;
+let inline = false;
+let remoteSeq = 0;
 let switched = false;
-let retryCount = 0;
-let wrongOwner = false;
-let overwroteRemote = false;
-let released: Record<Tab, boolean> = { original: false, clone: false };
-let acknowledged: Record<Tab, boolean> = { original: false, clone: false };
-let discarded: Record<Tab, boolean> = { original: false, clone: false };
+let reloaded = false;
+let snapshot = 0;
+let retries = 0;
+let lastAction = { owner: true, loaded: true, pending: true };
+let retried = { base: 0, remoteSeq: 0 };
+let observedValue = -1;
+let answeredBy: Tab | null = null;
+let resolution: Record<Tab, Resolution> = { original: "pending", clone: "pending" };
 
 export const move = () => {
-  if (reloaded || latest === 2) return;
-  latest = latest === 0 ? 1 : 2;
-  pending = latest;
+  if (reloaded) return;
+  if (latest < 2) {
+    latest++;
+    pending = latest;
+  }
+};
+
+const deliverFirstMove = () => {
+  live = true;
+  saved = 1;
+  seq++;
 };
 
 export const firstMoveAnswered = () => {
-  if (reloaded || latest === 0 || liveAnswered) return;
-  liveAnswered = true;
-  seq++;
-  if (seq === base + 1) base = seq;
-  if (pending === 1) pending = 0;
+  if (reloaded) return;
+  if (latest > 0 && !live) {
+    deliverFirstMove();
+    if (seq === base + 1) base = seq;
+    if (pending === 1) pending = 0;
+  }
 };
 
-export const reloadAndDuplicate = () => {
-  if (reloaded || pending === 0) return;
-  reloaded = true;
+export const liveWriteLandsUnanswered = () => {
+  if (latest > 0 && !live) deliverFirstMove();
+};
+
+export const inlineEventApplied = () => {
+  if (!inline) {
+    inline = true;
+    seq++;
+    if (!pending) base = seq;
+  }
 };
 
 export const anotherEdit = () => {
-  if (remote || !latest) return;
-  remote = true;
-  seq++;
+  if (!remoteSeq) {
+    saved = 3;
+    seq++;
+    remoteSeq = seq;
+  }
+};
+
+export const reloadAndDuplicate = () => {
+  if (!pending) return;
+  reloaded = true;
+  snapshot = pending;
 };
 
 export const changeAccount = () => {
   switched = !switched;
 };
 
+const recordAction = (tab: Tab, reason: Resolution) => {
+  lastAction = { owner: !switched, loaded: reloaded, pending: resolution[tab] === "pending" };
+  resolution = { ...resolution, [tab]: reason };
+};
+
 export const discard = (tab: Tab) => {
-  if (!reloaded || released[tab] || switched) return;
-  discarded = { ...discarded, [tab]: true };
-  released = { ...released, [tab]: true };
+  if (!reloaded || switched || resolution[tab] !== "pending") return;
+  recordAction(tab, "discarded");
+};
+
+export const observeBoard = (tab: Tab) => {
+  if (!reloaded || switched || resolution[tab] !== "pending") return;
+  if (saved !== snapshot) return;
+  observedValue = saved;
+  recordAction(tab, "observed");
 };
 
 export const retry = (tab: Tab, answered: boolean) => {
-  if (!reloaded || released[tab] || retryCount >= 2) return;
+  if (!reloaded || resolution[tab] !== "pending") return;
   const caller = switched ? "other" : "owner";
   if (!acceptsLayout({ instance: "owner", seq: base }, caller, seq)) return;
-  wrongOwner = switched;
-  overwroteRemote = remote;
+  retried = { base, remoteSeq };
+  saved = snapshot;
   seq++;
-  retryCount++;
-  if (!answered) return;
-  acknowledged = { ...acknowledged, [tab]: true };
-  released = { ...released, [tab]: true };
+  retries++;
+  if (answered) answeredBy = tab;
+  recordAction(tab, answered ? "answered" : "pending");
 };
 
-export const onlyTheOwnerCanRetry = () => !wrongOwner;
-export const aConcurrentEditSurvives = () => !overwroteRemote;
-export const duplicatedTabsCannotApplyTwice = () => retryCount <= 1;
+export const onlyOwnerActsOnOutstandingRecords = () => lastAction.owner && lastAction.loaded && lastAction.pending;
+export const retriesNeverOverwriteConcurrentChanges = () => retried.remoteSeq <= retried.base;
+export const duplicatedTabsCannotApplyTwice = () => retries <= 1;
 export const olderAnswersKeepNewerChanges = () => latest !== 2 || pending === 2;
-export const onlyAcknowledgementOrDiscardClears = () =>
-  (!released.original || acknowledged.original || discarded.original) &&
-  (!released.clone || acknowledged.clone || discarded.clone);
+export const reloadFreezesPendingWork = () => !reloaded || (snapshot > 0 && snapshot === pending);
+export const onlyTheAnsweredTabClearsOnRetry = () =>
+  (resolution.original !== "answered" || answeredBy === "original") &&
+  (resolution.clone !== "answered" || answeredBy === "clone");
+export const onlyMatchingSnapshotsRelease = () => observedValue < 0 || observedValue === snapshot;
+export const eachDeliveryAdvancesOnce = () =>
+  seq === (live ? 1 : 0) + (remoteSeq ? 1 : 0) + (inline ? 1 : 0) + retries;
+export const noUnsentDeliveries = () => !live || latest > 0;

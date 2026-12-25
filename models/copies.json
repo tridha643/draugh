@@ -210,7 +210,7 @@
     "models/t3-review-delivery.tla.ts": "fcf4d6a48b3c"
   },
   "web-board-reads": {
-    "web/src/hooks/useBoardRefresh.ts#refreshRemote": "21f864c2b31e",
+    "web/src/hooks/useBoardRefresh.ts#refreshRemote": "d122ac32f572",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyEvent": "04c052e2b228",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyKnownEvent": "f29b43d39b05",
     "web/src/engine/server-sync/writeOutbox.ts#cardWritesSettled": "16bd585ae93d",
@@ -255,11 +255,24 @@
     "models/web-drag.tla.ts": "5048d1b11b9e"
   },
   "web-layout-recovery": {
-    "web/src/engine/server-sync/layoutJournal.ts#frame": "1ffbcfc5b4f0",
-    "web/src/engine/server-sync/layoutJournal.ts#acknowledge": "3dc41a2ca449",
-    "web/src/engine/server-sync/layoutRecovery.ts#retryLayoutWrite": "900a7b531840",
+    "web/src/engine/server-sync/deskClient.ts#loadBoard": "de5e3ec4e888",
+    "web/src/engine/server-sync/layoutJournal.ts#open": "eab8774506f4",
+    "web/src/engine/server-sync/layoutJournal.ts#retired": "23f3fdd5ce82",
+    "web/src/engine/server-sync/layoutJournal.ts#advance": "3780bffc6205",
+    "web/src/engine/server-sync/layoutJournal.ts#observe": "b7caf1c90816",
+    "web/src/engine/server-sync/layoutJournal.ts#findRecovery": "d24a3c12d448",
+    "web/src/engine/server-sync/layoutRecord.ts#readLayout": "454caf0cb713",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesLayout": "f78a2c9f9a52",
+    "web/src/engine/server-sync/layoutRecord.ts#stackingValues": "0a8ec94b13dc",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesCanvas": "2af7d48decd8",
+    "web/src/engine/server-sync/layoutRecord.ts#matchesItems": "e4197b54c5bc",
+    "web/src/engine/server-sync/layoutRecovery.ts#retry": "2648bd1da87b",
+    "web/src/hooks/useDeskEvents.ts#applyBoardEvent": "31af80d977d4",
+    "web/src/engine/server-sync/layoutJournal.ts#frame": "6f221b05d287",
+    "web/src/engine/server-sync/layoutJournal.ts#acknowledge": "2197776ec04d",
+    "web/src/engine/server-sync/layoutRecovery.ts#retryLayoutWrite": "bd92e7845656",
     "web/src/engine/server-sync/layoutRecovery.ts#resolveLayout": "be119fe13d94",
-    "models/web-layout-recovery.tla.ts": "1ed3f0c1d300"
+    "models/web-layout-recovery.tla.ts": "e6daea9f0da9"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",
@@ -273,9 +286,9 @@
   "web-outbox": {
     "web/src/engine/server-sync/frameWriteQueue.ts#sendFrame": "4bcda0b0e177",
     "web/src/engine/server-sync/frameWriteQueue.ts#flushFrames": "eefb40eb7bfd",
-    "web/src/engine/server-sync/deskClient.ts#loadBoard": "4565a6dfc68d",
+    "web/src/engine/server-sync/deskClient.ts#loadBoard": "de5e3ec4e888",
     "web/src/engine/server-sync/writeOutbox.ts#sendOrQueue": "5538e68c7349",
-    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "8d88913b62e1",
+    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "f6398f8f1bc9",
     "models/web-outbox.tla.ts": "eebee5b0f1ab"
   },
   "web-pen-hold": {
@@ -330,8 +343,9 @@
     "scripts/fixtures/lean-demo/Eviction.lean": "1b67144325d1"
   },
   "react/BoardLoad": {
-    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "063f0c5c4fda",
-    "web/src/hooks/useBoardRefresh.ts#reload": "941b676858be",
+    "web/src/hooks/useBoardRefresh.ts#resetBoard": "65ed5c4f69aa",
+    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "a447b6545520",
+    "web/src/hooks/useBoardRefresh.ts#reload": "235d9fd413e0",
     "models/react/BoardLoad.tla": "e27e4a97712e"
   },
   "react/ToastTimer": {

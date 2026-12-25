@@ -17,7 +17,7 @@ function mount(seq: number) {
   client.online = true;
   client.layout.open("", "main", "tri@mac", seq);
   const record = client.layout.snapshot();
-  if (!record || record === "unavailable") throw new Error("Missing layout");
+  if (!record || typeof record === "string") throw new Error("Missing layout");
   const refresh = vi.fn(async () => undefined);
   root = createRoot(host);
   flushSync(() => root.render(createElement(LayoutRecovery, { client, record, seq, refresh, notify: vi.fn() })));
@@ -56,4 +56,13 @@ it("waits for an explicit retry and refreshes after the server accepts it", asyn
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(sessionStorage.getItem(record.key)).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("asks for a reload without offering the previous account’s layout", () => {
+  root = createRoot(host);
+  flushSync(() => root.render(createElement(LayoutRecovery, {
+    client: new DeskClient(), record: "account-changed", seq: 5, refresh: vi.fn(), notify: vi.fn(),
+  })));
+  expect(host.textContent).toContain("signed in as someone else");
+  expect([...host.querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Reload"]);
 });
