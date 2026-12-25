@@ -80,7 +80,6 @@ const modelPath = (name) => {
 function importsCode(path) {
   const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
   return file.statements.some((statement) => {
-    if (!ts.isImportDeclaration(statement)) return false;
     const clause = statement.importClause;
     if (!clause || clause.isTypeOnly) return false;
     const bindings = clause.namedBindings;

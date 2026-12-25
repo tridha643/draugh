@@ -8,6 +8,8 @@ import { codeHash, DRIFT_ADVICE, runModelDrift as modelDrift } from "./model-dri
 import { blocksInCard, printCard, renderBlocks } from "./review-blocks.mjs";
 import { runModelCard as tlaCard } from "./tla-card.mjs";
 
+vi.mock("node:child_process", { spy: true });
+
 const home = process.cwd();
 const eviction = readFileSync("scripts/fixtures/lean-demo/eviction.jsonl", "utf8");
 let folder;
@@ -238,6 +240,7 @@ test("checks React and Lean against their own runners before recording either co
   save(Object.fromEntries(names.map((name) => [name, { "code.ts#rate": "old" }])));
   const before = saved();
   expect(() => modelDrift(["--compared", ...names])).toThrow("Nothing was recorded");
+  expect(spawnSync).toHaveBeenLastCalledWith("pnpm", ["lean:check"], { stdio: "inherit" });
   expect(saved()).toBe(before);
   expect(readFileSync("react-checked", "utf8")).toBe("yes");
   expect(readFileSync("args", "utf8")).toBe("lean:check\n");
