@@ -59,6 +59,10 @@ export const someoneElseWrites = () => {
   card = { body: "other", version: card.version + 1 };
 };
 
+// The three ordered saves and one competing write can each land at most once.
+export const noDuplicateRevisions = () => card.version <= 4;
+export const boundedLoss = () => repliesLost <= 2;
+
 export const otherPeoplesCardIsKept = () => !othersWrote || card.body === "other";
 
 /** @alwaysEventually */
