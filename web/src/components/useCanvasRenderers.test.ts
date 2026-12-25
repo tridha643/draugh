@@ -22,7 +22,6 @@ it.each([true, false])("only blocks on ink during initial load (already interact
   const root = createRoot(host);
   onTestFinished(() => root.unmount());
 
-  // Both updates commit before the dynamic import can resolve.
   flushSync(() => root.render(createElement(Canvas, { board: EMPTY_BOARD, loaded: interactive })));
   flushSync(() => root.render(createElement(Canvas, { board: marked, loaded: true })));
   expect(host.firstElementChild?.getAttribute("data-ink")).toBe("false");
