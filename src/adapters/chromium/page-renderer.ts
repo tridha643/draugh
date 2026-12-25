@@ -2,9 +2,11 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page as PlaywrightPage } from "playwright";
+import type { LayoutCapture, LayoutOptions } from "../../domain/card-layout.ts";
 import { isAssetName } from "../../domain/assets.ts";
 import { assetMimeForFilename, isSafeInlineMime, MAX_BODY_BYTES } from "../../domain/limits.ts";
 import { type CardFonts, createCardFonts, isFontType, MAX_FONTS_PER_RENDER } from "./card-fonts.ts";
+import { inspectPage } from "./inspect-page.ts";
 import { type RenderJob, ASSET_ORIGIN, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 export const POOL_SIZE = 2;
@@ -12,6 +14,7 @@ export const POOL_SIZE = 2;
 const MAX_RENDERS_PER_PAGE = 100;
 
 export interface PageRenderer {
+  readonly inspect: (job: RenderJob, options: LayoutOptions) => Promise<LayoutCapture>;
   readonly render: (job: RenderJob) => Promise<Uint8Array>;
 }
 
@@ -47,6 +50,8 @@ interface CapturePage {
   readonly setContent: (html: string, options: { readonly waitUntil: "load" }) => Promise<void>;
   readonly screenshot: (options: { readonly type: "png" }) => Promise<Uint8Array>;
 }
+
+const isPlaywrightPage = (page: CapturePage): page is PlaywrightPage => "context" in page;
 
 interface CaptureBrowserContext {
   readonly newPage: () => Promise<CapturePage>;
@@ -115,16 +120,7 @@ export const createPooledPageRenderer = (
   }
   const idle: PooledPage[] = [];
 
-  const acquirePage = async (job: RenderJob): Promise<PooledPage> => {
-    const reused = idle.pop();
-    if (reused !== undefined) {
-      if (reused.width !== job.width || reused.height !== job.height) {
-        await reused.page.setViewportSize({ width: job.width, height: job.height });
-        reused.width = job.width;
-        reused.height = job.height;
-      }
-      return reused;
-    }
+  const createPage = async (job: RenderJob): Promise<PooledPage> => {
     const context = await browser.newContext({
       viewport: { width: job.width, height: job.height },
       deviceScaleFactor: DEVICE_SCALE_FACTOR,
@@ -138,6 +134,19 @@ export const createPooledPageRenderer = (
       isFontType(resourceType) && fonts.left-- > 0 ? cardFont(url, resourceType) : undefined,
     );
     return { context, page, fonts, width: job.width, height: job.height, renders: 0 };
+  };
+
+  const acquirePage = async (job: RenderJob): Promise<PooledPage> => {
+    const reused = idle.pop();
+    if (reused !== undefined) {
+      if (reused.width !== job.width || reused.height !== job.height) {
+        await reused.page.setViewportSize({ width: job.width, height: job.height });
+        reused.width = job.width;
+        reused.height = job.height;
+      }
+      return reused;
+    }
+    return createPage(job);
   };
 
   const recycleOrClose = async (slot: PooledPage): Promise<void> => {
@@ -156,6 +165,15 @@ export const createPooledPageRenderer = (
   };
 
   return {
+    inspect: async (job, options) => {
+      const { page, context } = await createPage(job);
+      try {
+        if (!isPlaywrightPage(page)) throw new Error("Layout inspection needs Chromium");
+        return await inspectPage(page, job, options);
+      } finally {
+        await context.close().catch(() => undefined);
+      }
+    },
     render: async (job) => {
       const slot = await acquirePage(job);
       slot.fonts.left = MAX_FONTS_PER_RENDER;

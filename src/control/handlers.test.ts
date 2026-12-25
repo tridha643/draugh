@@ -119,6 +119,15 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect((await handlers.listMarks({ status: "all" }, agentCaller)).items).toHaveLength(2);
   });
 
+  it("checks read access before looking up a Card for layout inspection", async () => {
+    const { handlers, capture } = harness([makeCard("doc")]);
+    const denied: Caller = { ...agentCaller, scopes: new Set(["write"]) };
+    for (const id of ["doc", "absent"]) {
+      expect(await wireError(handlers.inspectCardLayout(cid(id), {}, denied))).toMatchObject({ status: 403 });
+    }
+    expect(capture.renders).toEqual([]);
+  });
+
   it("routes reads, history, test card, crops, and palette through the control layer", async () => {
     const { handlers } = harness([makeCard("a")]);
     expect((await handlers.snapshot({}, agentCaller)).cards.map((c) => c.id)).toEqual(["a"]);
