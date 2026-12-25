@@ -53,14 +53,14 @@ it("hides the redundant Prompt label under the You heading", async () => {
 it("clamps a long prompt only until it is opened", async () => {
   const row = await render({ title: "long ".repeat(48), detail: "full text" });
   const button = row.querySelector("button")!;
-  expect(styleOf(row, "title").getPropertyValue("-webkit-line-clamp")).toBe("3");
+  expect(styleOf(row, "title").getPropertyValue("line-clamp")).toBe("3");
   await act(async () => button.click());
   expect(button.getAttribute("aria-expanded")).toBe("true");
-  expect(styleOf(row, "title").getPropertyValue("-webkit-line-clamp")).toBe("");
+  expect(styleOf(row, "title").getPropertyValue("line-clamp")).toBe("");
 });
 
 it("shows a long prompt in full when there is nothing to open", async () => {
-  expect(styleOf(await render({ title: "long ".repeat(48) }), "title").getPropertyValue("-webkit-line-clamp")).toBe("");
+  expect(styleOf(await render({ title: "long ".repeat(48) }), "title").getPropertyValue("line-clamp")).toBe("");
 });
 
 it("names a prompt button whose title is blank", async () => {

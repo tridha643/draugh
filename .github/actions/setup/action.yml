@@ -28,7 +28,7 @@ runs:
           sudo systemctl restart docker
         fi
         docker run -d --name kyber -e POSTGRES_PASSWORD=test -p 5432:5432 \
-          ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5 \
+          ghcr.io/reylosql/kyber:18@sha256:a771b0020b21067a1d95fc559fe723d8d30274ca7458ed25ad5f00b404139bd3 \
           postgres "${flags[@]}" > "$RUNNER_TEMP/kyber.log" 2>&1 &
         echo "DRAUGH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
     # setup-node spends 3 seconds printing tool versions, so use the runner's copy of Node when it has one.
@@ -45,7 +45,7 @@ runs:
           fi
         done
     - if: steps.node.outputs.found != 'true'
-      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 26
         package-manager-cache: false

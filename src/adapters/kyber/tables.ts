@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import type { Scene } from "../../domain/placement.ts";
 import { decodeBoardFile, type BoardFile, type HistoryDelta, type StoredCard } from "./records.ts";
@@ -6,7 +6,7 @@ import { insertBatched, textKey } from "./row-values.ts";
 import { writeVersionOf } from "./card-version.ts";
 import { markRowOf } from "./mark-rows.ts";
 
-export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) => {
+export const writeBoardRecords = async (tx: ISql, key: string, board: BoardFile) => {
   await tx`delete from draugh_cards where board=${key}`;
   await tx`delete from draugh_edges where board=${key}`;
   await tx`delete from draugh_marks where board=${key}`;
@@ -68,7 +68,7 @@ interface LoadedBoard {
   readonly board: BoardFile;
 }
 
-const assembleBoardStateSql = (db: Sql) => db`
+const assembleBoardStateSql = (db: ISql) => db`
   concat('{"seq":', b.seq,
   ',"palette":', to_json(b.palette)::text,
   ',"markCounter":', b.mark_counter,
@@ -81,7 +81,7 @@ const assembleBoardStateSql = (db: Sql) => db`
   ']}')`;
 
 export const readBoardAtomic = async (
-  db: Sql,
+  db: ISql,
   key: string,
   unchanged?: { readonly seq: number; readonly head: string | null },
 ): Promise<LoadedBoard | null> => {
@@ -100,7 +100,7 @@ export const readBoardAtomic = async (
   return { head: row.head, board: decodeBoardFile(row.state) };
 };
 
-export const readScene = async (tx: Sql, key: string): Promise<Scene> => {
+export const readScene = async (tx: ISql, key: string): Promise<Scene> => {
   const loaded = await readBoardAtomic(tx, key);
   if (!loaded) throw new Error("Board deleted");
   return { canvasShapes: [], canvasFrames: [], agentPrimitives: [], ...loaded.board };
@@ -115,7 +115,7 @@ interface Revision {
 }
 
 export const saveRevision = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   { sha, author, message, at, card }: Revision,
   data: { readonly state: BoardFile | "current" } | { readonly delta: HistoryDelta },
@@ -132,7 +132,7 @@ export const saveRevision = async (
     values (${key},${sha},${"state" in data},${state},${delta},${author},${message},${at},${id},${kind},${rev},${writeVersionOf(card)})`;
 };
 
-export const saveRestoredCards = (tx: Sql, key: string, sha: string, board: BoardFile) =>
+export const saveRestoredCards = (tx: ISql, key: string, sha: string, board: BoardFile) =>
   insertBatched(
     tx,
     "draugh_restored_cards",

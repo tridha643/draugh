@@ -163,7 +163,7 @@ describe("adapters/kyber/review-threads", () => {
     await run(threads.connect(main, HOOK, agent));
     await sql`update draugh_review_threads set missing=5 where board=${key}`;
     await send(6);
-    let answer = (_: Response): void => undefined;
+    let answer: (value: Response) => void = () => undefined;
     const answered = new Promise<Response>((resolve) => (answer = resolve));
     const slow = recordingFetch(false, () => answered);
     const late = run(makeReviewThreads(sql, key, () => key, slow.fetchImpl).deliver());
@@ -178,7 +178,7 @@ describe("adapters/kyber/review-threads", () => {
   it("ignores a late reply after another process claimed the review again", async () => {
     await run(threads.connect(main, HOOK, agent));
     await send(6);
-    let answer = (_: Response): void => undefined;
+    let answer: (value: Response) => void = () => undefined;
     const answered = new Promise<Response>((resolve) => (answer = resolve));
     const slow = recordingFetch(false, () => answered);
     const late = run(makeReviewThreads(sql, key, () => key, slow.fetchImpl).deliver());
@@ -195,7 +195,7 @@ describe("adapters/kyber/review-threads", () => {
   it("does not post a review twice while another process is posting it", async () => {
     await run(threads.connect(main, HOOK, agent));
     await send(6);
-    let accept = (_: Response): void => undefined;
+    let accept: (value: Response) => void = () => undefined;
     const accepted = new Promise<Response>((resolve) => (accept = resolve));
     const slow = recordingFetch(false, () => accepted);
     const slowThreads = makeReviewThreads(sql, key, () => key, slow.fetchImpl);

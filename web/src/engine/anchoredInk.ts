@@ -41,8 +41,9 @@ export function resolveAnchoredShape(
   const targetY = rect ? frame.y + rect.y + anchor.offsetY : frame.y + anchor.fallbackDocY - scrollTop;
   const dx = Math.round((targetX - b.x) * 10) / 10;
   const dy = Math.round((targetY - b.y) * 10) / 10;
-  const shifted = dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
-  const sb: Bounds = dx === 0 && dy === 0 ? b : { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
+  if (dx === 0 && dy === 0) return { shape, dx, dy, visible: boundsIntersect(b, frame) };
+  const shifted = translateShape(shape, dx, dy);
+  const sb: Bounds = { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
   return { shape: shifted, dx, dy, visible: boundsIntersect(sb, frame) };
 }
 

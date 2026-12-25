@@ -35,7 +35,7 @@ export const agentColorOf = (color: string | undefined): string =>
   color === undefined || HUMAN_COLORS.has(color.toLowerCase()) ? AGENT_COLOR : color.toLowerCase();
 
 export const AgentPrimitive = Schema.Struct({
-  id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i))),
+  id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u))),
   kind: Schema.Literals(PRIMITIVE_KINDS),
   x: Schema.Finite,
   y: Schema.Finite,
@@ -52,7 +52,7 @@ export const AgentPrimitive = Schema.Struct({
 });
 export type AgentPrimitive = typeof AgentPrimitive.Type;
 
-export const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
+export const ShapeId = Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 128)));
 
 export const SectionAnchor = Schema.Struct({
   selector: cappedString(240),
@@ -64,7 +64,7 @@ export const SectionAnchor = Schema.Struct({
   fitPadding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
 });
 
-export const AnnotationId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i)));
+export const AnnotationId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u)));
 
 const Membership = {
   annotation: Schema.optionalKey(

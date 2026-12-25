@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useState, type ComponentProps } from "react";
 import { isSafari } from "../engine/device";
 import { cardPngUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
 import { markSnapshot } from "./missingSnapshots";
@@ -71,7 +71,8 @@ function useSnapshotRetry(card: Card, version: string, wanted: boolean) {
   const [attempt, setAttempt] = useState(0);
   const missing = wanted && (failed || card.srcdoc !== undefined);
 
-  useEffect(() => {
+  // why: a passive effect can clear the first image error before its live fallback mounts.
+  useLayoutEffect(() => {
     setFailed(false);
     setFailures(0);
   }, [version]);

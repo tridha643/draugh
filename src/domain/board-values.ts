@@ -28,7 +28,7 @@ export const BIND_TARGET_KINDS = ["card", "shape", "frame"] as const;
 /** @public Imported by web/src, which Fallow does not scan. */
 export type BindTargetKind = (typeof BIND_TARGET_KINDS)[number];
 
-export const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/u;
 export const AGENT_COLOR = "#2f3cff";
 
 export const NOTE_BOX = { w: 208, h: 72 } as const;

@@ -21,7 +21,7 @@ export function applyMarqueeFrame(
   const movedPastSlop =
     Math.hypot(world.x - gesture.origin.x, world.y - gesture.origin.y) * ctx.camera.z >=
     DRAG_SLOP_PX;
-  if (!gesture.moved && movedPastSlop) gesture.moved = true;
+  gesture.moved ||= movedPastSlop;
   if (!gesture.moved) return;
   const rect = normalizeRect(gesture.origin, world);
   ctx.selectionOverlay?.setMarquee(rect);

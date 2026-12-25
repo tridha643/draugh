@@ -39,15 +39,19 @@ interface Glide {
   cancel: (() => void) | null;
 }
 
+function indicatorTarget(dock: HTMLElement | null, pill: HTMLElement, tool: Tool): number | undefined {
+  const slot = dock?.querySelector<HTMLElement>(`[data-dock-tool="${tool}"]`);
+  pill.hidden = !slot;
+  return slot?.offsetLeft;
+}
+
 function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, tool: Tool, instant: boolean, layoutKey: string): void {
   const glideRef = useRef<Glide | null>(null);
   useEffect(() => () => glideRef.current?.cancel?.(), []);
   useLayoutEffect(() => {
     const pill = pillRef.current;
-    const slot = dockRef.current?.querySelector<HTMLElement>(`[data-dock-tool="${tool}"]`);
     if (!pill) return;
-    pill.hidden = !slot;
-    const target = slot?.offsetLeft;
+    const target = indicatorTarget(dockRef.current, pill, tool);
     const glide = glideRef.current;
     if (target === undefined || target === glide?.target) return;
     glide?.cancel?.();

@@ -5,10 +5,13 @@ import { panBy, pinchCamera } from "../engine/camera";
 import { trackVelocity } from "../engine/spring";
 import type { Point } from "../../../src/domain/geo";
 import { NO_HITS } from "./emptyCollections";
-import { PINCH_PREEMPTS, type CardSwipe, type GestureOf } from "./gestureTypes";
+import { PINCH_PREEMPTS, type CardSwipe, type Gesture, type GestureOf } from "./gestureTypes";
 import { FLING_STALE_MS } from "./pointerThresholds";
 import type { GestureRuntime } from "./gestureRuntime";
 import { withinTapSlop } from "./gestureTouch";
+
+const canPreempt = (current: Gesture | null): boolean =>
+  !current || PINCH_PREEMPTS.has(current.kind) || (current.kind === "move" && !current.moved);
 
 export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): boolean {
   const {
@@ -23,18 +26,17 @@ export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDiv
     cameraRef,
   } = run;
   const current = gestureRef.current;
-  const touches = [...touchesRef.current];
-  const [first, second] = touches;
-  const canPreempt =
-    !current || PINCH_PREEMPTS.has(current.kind) || (current.kind === "move" && !current.moved);
-  if (touches.length !== 2 || !first || !second || !canPreempt) return false;
+  const [first, second, third] = touchesRef.current;
+  if (!first || !second || third || !canPreempt(current)) return false;
   capturePointer(event.pointerId);
   event.preventDefault();
   panFrame.cancel();
   if (current?.kind === "pan") current.swipe?.end(null);
   activeInkRef.current?.setDraft(null);
-  selectionOverlayRef.current?.setMarquee(null);
-  selectionOverlayRef.current?.setLasso(null);
+  if (selectionOverlayRef.current) {
+    selectionOverlayRef.current.setMarquee(null);
+    selectionOverlayRef.current.setLasso(null);
+  }
   showSnap(NO_HITS);
   beginGesture({
     kind: "pinch",

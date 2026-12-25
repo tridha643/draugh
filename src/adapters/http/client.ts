@@ -27,12 +27,11 @@ const failure = async (res: Response): Promise<Error> => {
   return new Error(failureMessage(res.status, payload));
 };
 
-const PRESERVE = { onExcessProperty: "preserve" } as const;
-
 const decoded = async <A>(schema: Schema.Decoder<A>, res: Response): Promise<A> => {
   if (!res.ok) throw await failure(res);
   const payload: unknown = await res.json();
-  return Schema.decodeUnknownSync(schema)(payload, PRESERVE);
+  Schema.asserts(schema, payload);
+  return payload;
 };
 
 const unlessNotFound = async <A>(schema: Schema.Decoder<A>, res: Response): Promise<A | null> =>

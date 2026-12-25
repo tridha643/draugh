@@ -607,7 +607,9 @@ describe("adapters/mcp/events events/subscribe", () => {
       ).toBeDefined();
     }
     expect(code(await subscribe(h, { name: "draugh.nope" }))).toBe(-32023);
-    expect((await subscribe(h, { delivery: {} }))?.error?.message).toContain("Invalid events/subscribe params: ");
+    expect(await subscribe(h, { delivery: {} })).toMatchObject({
+      error: { message: expect.stringContaining("Invalid events/subscribe params: ") },
+    });
     expect((await subscribe(h, delivery({ url: "https://example.com/hook" })))?.error).toMatchObject({
       code: -32602,
       message: expect.stringContaining("DESK_WEBHOOK_ALLOWED_HOSTS"),

@@ -114,7 +114,7 @@ const buildTool = <A, R>(spec: ToolSpec<A, R>, route: (decoded: A) => RoutedArgs
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    inputSchema: Schema.toJsonSchemaDocument(spec.input).schema,
+    inputSchema: Schema.toJsonSchemaDocument(spec.input, { onExcessProperty: "error" }).schema,
     annotations: { title: spec.title, ...spec.hints },
     appOnly: spec.appOnly ?? false,
     call: async (rawArgs, workspace, caller, callCtx) => {

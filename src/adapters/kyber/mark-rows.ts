@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import type { InstanceId, MarkId } from "../../domain/board-ids.ts";
 import type { MarkRecord, MarkTargetRef } from "../../domain/mark-record.ts";
 import { markTargetRef } from "../../domain/mark-targets.ts";
@@ -19,7 +19,7 @@ export const markRowOf = (key: string, mark: MarkRecord) => {
   };
 };
 
-export const readMarkChecked = async (db: Sql, key: string, id: MarkId): Promise<MarkRecord | null> => {
+export const readMarkChecked = async (db: ISql, key: string, id: MarkId): Promise<MarkRecord | null> => {
   const [row] = await db<{ board: string; data: string | null }[]>`
     select b.board, m.data
     from draugh_boards b
@@ -29,13 +29,13 @@ export const readMarkChecked = async (db: Sql, key: string, id: MarkId): Promise
   return row.data === null ? null : decodeMarkRecord(row.data);
 };
 
-export const readMarkRow = async (tx: Sql, key: string, id: MarkId): Promise<MarkRecord | null> => {
+export const readMarkRow = async (tx: ISql, key: string, id: MarkId): Promise<MarkRecord | null> => {
   const [row] = await tx<{ data: string }[]>`select data from draugh_marks where board=${key} and id=${id}`;
   return row ? decodeMarkRecord(row.data) : null;
 };
 
 export const findMarkRetry = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   author: InstanceId,
   idempotencyKey: string | undefined,
@@ -48,7 +48,7 @@ export const findMarkRetry = async (
   return row ? decodeMarkRecord(row.data) : null;
 };
 
-export const upsertMarkRow = async (tx: Sql, key: string, mark: MarkRecord) => {
+export const upsertMarkRow = async (tx: ISql, key: string, mark: MarkRecord) => {
   const row = markRowOf(key, mark);
   await tx`
     insert into draugh_marks(board, id, author, idempotency_key, target_kind, target_id, submitted_at, data)
@@ -63,15 +63,15 @@ export const upsertMarkRow = async (tx: Sql, key: string, mark: MarkRecord) => {
       data = excluded.data`;
 };
 
-export const readPickedMarks = async (tx: Sql, key: string, ids: ReadonlyArray<MarkId>) => {
+export const readPickedMarks = async (tx: ISql, key: string, ids: ReadonlyArray<MarkId>) => {
   if (ids.length === 0) return [];
   const rows = await tx<{ data: string }[]>`
-    select data from draugh_marks where board=${key} and id = any(${tx.array([...ids])}::text[])`;
+    select data from draugh_marks where board=${key} and id = any(${ids}::text[])`;
   return rows.map((row) => decodeMarkRecord(row.data));
 };
 
 export const stampSubmittedMarks = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   marks: ReadonlyArray<MarkRecord>,
   submittedAt: string,
@@ -85,7 +85,7 @@ export const stampSubmittedMarks = async (
 };
 
 export const detachMarkTargets = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   seq: number,
   targets: ReadonlyArray<MarkTargetRef>,
@@ -97,7 +97,7 @@ export const detachMarkTargets = async (
     select data from draugh_marks
     where board=${key}
       and (target_kind, target_id) in (
-        select * from unnest(${tx.array(kinds)}::text[], ${tx.array(ids)}::text[])
+        select * from unnest(${kinds}::text[], ${ids}::text[])
       )
     order by ord`;
   const freed: Array<MarkRecord> = [];

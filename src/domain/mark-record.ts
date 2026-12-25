@@ -78,7 +78,7 @@ export type MarkTargetKind = typeof MarkTargetKind.Type;
 
 export const MarkTargetRef = Schema.Struct({
   kind: MarkTargetKind,
-  id: Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 140))),
+  id: Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 140))),
 });
 export type MarkTargetRef = typeof MarkTargetRef.Type;
 

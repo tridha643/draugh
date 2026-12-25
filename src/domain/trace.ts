@@ -12,7 +12,7 @@ const MAX_TIMESTAMP_CHARS = 40;
 const capped = (max: number) => Schema.String.pipe(Schema.check(Schema.isMaxLength(max)));
 
 const TraceTitle = capped(MAX_TRACE_TITLE_CHARS);
-export const TraceSource = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, MAX_TRACE_SOURCE_CHARS)));
+export const TraceSource = Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, MAX_TRACE_SOURCE_CHARS)));
 
 export const TraceStep = Schema.Struct({
   kind: Schema.Literals(TRACE_STEP_KINDS),

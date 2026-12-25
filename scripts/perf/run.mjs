@@ -18,7 +18,7 @@ const API_PORT = Number(process.env.PERF_API_PORT ?? "4342");
 const SANDBOX_PORT = Number(process.env.PERF_SANDBOX_PORT ?? "4343");
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const SANDBOX_URL = `http://127.0.0.1:${SANDBOX_PORT}`;
-const KYBER_IMAGE = "ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5";
+const KYBER_IMAGE = "ghcr.io/reylosql/kyber:18@sha256:a771b0020b21067a1d95fc559fe723d8d30274ca7458ed25ad5f00b404139bd3";
 
 const readProcCpuMs = (pid) => {
   try {

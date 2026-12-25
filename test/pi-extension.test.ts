@@ -161,6 +161,7 @@ const loadExtension = (env: Record<string, string | undefined>) => {
   };
   return {
     tools,
+    getTool: tool,
     commands,
     startSession: (ctx: PiContext) => handlers.get("session_start")?.({}, ctx),
     run: (name: string, params: Record<string, unknown>, ctx: PiContext): Promise<PiToolResult> =>
@@ -255,7 +256,7 @@ describe("extensions/draugh helpers", () => {
 
 describe("extensions/draugh registration", () => {
   it("registers native draugh_* tools with prompt snippets, guidelines, and board scoping", () => {
-    const { tools } = loadExtension({});
+    const { tools, getTool } = loadExtension({});
     expect([...tools.keys()]).toEqual([
       "draugh_get_design_guide",
       "draugh_board_snapshot",
@@ -277,22 +278,20 @@ describe("extensions/draugh registration", () => {
       "draugh_rename_board",
       "draugh_settle_board",
     ]);
-    for (const tool of tools.values()) {
+    const workspaceTools = ["get_design_guide", "upload_asset", "list_projects", "create_board"];
+    for (const [name, tool] of tools) {
       expect(tool.label).toMatch(/^Draugh /);
       expect(tool.description.length).toBeGreaterThan(40);
       expect(tool.promptSnippet.length).toBeGreaterThan(20);
       expect(tool.parameters.type).toBe("object");
       for (const guideline of tool.promptGuidelines ?? []) expect(guideline).toContain("draugh_");
-    }
-    const workspaceTools = ["get_design_guide", "upload_asset", "list_projects", "create_board"];
-    for (const [name, tool] of tools) {
       const scoped = !workspaceTools.includes(name.replace("draugh_", ""));
       expect("boardId" in tool.parameters.properties, name).toBe(scoped);
     }
-    expect(tools.get("draugh_write_card")?.parameters.required).toEqual(["id", "kind"]);
-    expect(tools.get("draugh_board_snapshot")?.parameters.required).toEqual([]);
-    expect(tools.get("draugh_write_card")?.promptGuidelines?.join(" ")).toContain("userFeedback[]");
-    expect(tools.get("draugh_get_design_guide")?.promptGuidelines?.[0]).toContain("before the first");
+    expect(getTool("draugh_write_card").parameters.required).toEqual(["id", "kind"]);
+    expect(getTool("draugh_board_snapshot").parameters.required).toEqual([]);
+    expect(getTool("draugh_write_card").promptGuidelines?.join(" ")).toContain("userFeedback[]");
+    expect(getTool("draugh_get_design_guide").promptGuidelines?.[0]).toContain("before the first");
   });
 
   it("keeps every tool's prompt text and parameter schema stable", async () => {

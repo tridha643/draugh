@@ -7,7 +7,7 @@ import type { CardKind } from "./card-meta.ts";
 import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "./identifiers.ts";
 import { decodeFeedCursor, encodeFeedCursor, type FeedCursor } from "./projection.ts";
 
-const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const MAX_NAME_CHARS = 80;
 
 export const ProjectId = Schema.String.pipe(Schema.check(Schema.isPattern(SLUG_RE)), Schema.brand("ProjectId"));
@@ -24,7 +24,7 @@ export const parseProjectId = (raw: string): ProjectId | null =>
 
 export const parseBoardId = (raw: string): BoardId | null => Option.getOrNull(Schema.decodeUnknownOption(BoardId)(raw));
 
-const Name = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isLengthBetween(1, MAX_NAME_CHARS)));
+const Name = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isBetweenLength(1, MAX_NAME_CHARS)));
 
 const ProjectRecord = Schema.Struct({ id: ProjectId, name: Schema.String, createdAt: Schema.String });
 export type ProjectRecord = typeof ProjectRecord.Type;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Effect, Layer, Result, Schema } from "effect";
-import type { Sql } from "postgres";
+import type { ISql, Sql } from "postgres";
 import type { CardRevision } from "../../domain/api.ts";
 import { markTargetRef, sceneHasTarget } from "../../domain/mark-targets.ts";
 import { MarkRecord, type MarkTarget } from "../../domain/mark-record.ts";
@@ -30,7 +30,7 @@ import { makeSnapshotReader } from "./snapshot-reader.ts";
 const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
 const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
 
-const missingTarget = async (tx: Sql, key: string, target: MarkTarget) => {
+const missingTarget = async (tx: ISql, key: string, target: MarkTarget) => {
   const ref = markTargetRef(target);
   if (!ref) return;
   const present =
@@ -46,7 +46,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
   const mutate = makeMutate(sql, key, requireOpen);
   const { snapshot, snapshotMeta, getCard, getCards } = makeSnapshotReader(sql, key);
   let cachedTrace: { readonly hash: string; readonly steps: ReadonlyArray<TraceStep> } | undefined;
-  const readTraceRow = async (db: Sql) => {
+  const readTraceRow = async (db: ISql) => {
     if (db !== sql) {
       const [row] = await db<{ trace: string }[]>`select trace from draugh_boards where board=${key} for update`;
       if (!row) throw new Error("Board deleted");
@@ -172,7 +172,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         if (!ids.length && !request.message?.trim())
           return { seq: currentSeq, submittedAt, markIds: ids, replayed: true };
         if (token !== undefined)
-          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
+          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${ids}::text[])`;
         await stampSubmittedMarks(tx, key, marks, submittedAt);
         await commit({ submitMarks: { ids, submittedAt } }, `submit review (${ids.length})`, author);
         return { seq, submittedAt, markIds: ids, marks, replayed: false };

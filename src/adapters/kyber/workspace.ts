@@ -26,8 +26,6 @@ interface WorkspaceStoreOptions {
   readonly lookupIp?: HostLookup;
 }
 
-const PG_TEXT_ARRAY = 1009;
-
 export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreShape => {
   const { sql } = opts;
   const key = boardKey(opts.boardDir);
@@ -114,7 +112,7 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
           }
           const rows = await sql<
             { board: string; seq: string; head: string | null }[]
-          >`select board,seq,head from draugh_boards where board = any(${sql.array(keys, PG_TEXT_ARRAY)})`;
+          >`select board,seq,head from draugh_boards where board = any(${keys}::text[])`;
           const out = new Map<BoardId, BoardVersion>();
           for (const row of rows) {
             const id = idByKey.get(row.board);

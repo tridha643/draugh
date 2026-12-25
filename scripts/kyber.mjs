@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const image = "ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5";
+const image = "ghcr.io/reylosql/kyber:18@sha256:a771b0020b21067a1d95fc559fe723d8d30274ca7458ed25ad5f00b404139bd3";
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 const data = new URL("../data/", import.meta.url);
 const configFor = (directory) => new URL("kyber.url", directory);

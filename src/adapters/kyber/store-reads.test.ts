@@ -73,11 +73,7 @@ const instrumentSql = (base: Sql, hooks: QueryHooks = {}) => {
       }
       if (text.includes("from draugh_bodies")) {
         const index = (stats.bodyQueries += 1);
-        const arrayParam = params.find(
-          (param): param is { readonly value: ReadonlyArray<unknown> } =>
-            typeof param === "object" && param !== null && "value" in param && Array.isArray(param.value),
-        );
-        if (arrayParam !== undefined) stats.bodyVersionsRequested += arrayParam.value.length;
+        stats.bodyVersionsRequested += params.find(Array.isArray)?.length ?? 0;
         return hooks.onBodyQuery ? hooks.onBodyQuery(index, invoke) : invoke();
       }
       return invoke();

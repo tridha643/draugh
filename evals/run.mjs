@@ -82,6 +82,8 @@ const save = (name, contents) => {
   writeFileSync(join(flags.out, name), contents);
 };
 
+const passed = (run, checks) => !run.isTimeout && Object.values(checks).every((check) => check.ok);
+
 async function trial(testCase, n, { repo, databaseUrl, browser }) {
   const dir = mkdtempSync(join(work, `${testCase.id}-`));
   const cwd = join(dir, "project");
@@ -92,7 +94,7 @@ async function trial(testCase, n, { repo, databaseUrl, browser }) {
     const run = await converse(testCase, world);
     await draugh?.shoot(join(flags.out, `${testCase.id}.${n}`));
     const checks = await testCase.check({ ...world, run });
-    const isPass = !run.isTimeout && Object.values(checks).every((check) => check.ok);
+    const isPass = passed(run, checks);
     const { turns, transcript: _, ...summary } = run;
     save(`${testCase.id}.${n}.jsonl`, turns.map((turn) => turn.transcript).join("\n"));
     return { id: testCase.id, n, isPass, checks, ...summary };

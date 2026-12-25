@@ -135,10 +135,11 @@ const isAuthorizedCardRequest = (deps: SandboxServerDeps, url: URL, scope: Rende
   return token !== null && deps.verifyRenderToken !== undefined && deps.verifyRenderToken(token, scope);
 };
 
+const sandboxCardId = (pathname: string) => parseCardId(SANDBOX_PATH_RE.exec(pathname)?.groups?.["id"] ?? "");
+
 const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   const { deps, caches, req, res } = request;
-  const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
-  const id = rawId === undefined ? null : parseCardId(rawId);
+  const id = sandboxCardId(url.pathname);
   const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
   if (id === null || board === null) return sendPlain(res, 404, "not found");
   const rev = url.searchParams.get("rev");

@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 
 // why: Postgres accepts at most 65,535 bound parameters per statement.
 export function* rowBatches<T>(rows: readonly T[]) {
@@ -10,7 +10,7 @@ export function* rowBatches<T>(rows: readonly T[]) {
 export const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
 
 export const insertBatched = async (
-  tx: Sql,
+  tx: ISql,
   table: string,
   rows: ReadonlyArray<Record<string, string | number | null>>,
 ) => {

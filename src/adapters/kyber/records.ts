@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import { AgentPrimitive, CanvasFrame, CanvasShape } from "../../domain/canvas-shapes.ts";
 import { BaseVersion, CardId, InstanceId, MarkId, Seq } from "../../domain/board-ids.ts";
 import { CardKind, CardMeta, HtmlKits } from "../../domain/card-meta.ts";
@@ -188,12 +188,12 @@ export const applyHistoryDelta = (board: BoardFile, delta: HistoryDelta): BoardF
     : { agentPrimitives: applyCollectionDelta(board.agentPrimitives ?? [], delta.agentPrimitives) }),
 });
 
-export const saveBody = async (tx: Sql, key: string, version: BaseVersion, content: string) => {
+export const saveBody = async (tx: ISql, key: string, version: BaseVersion, content: string) => {
   await tx`insert into draugh_bodies(board,version,body) values (${key},${version},${Buffer.from(content)}) on conflict do nothing`;
 };
 
 const loadBodies = async (
-  sql: Sql,
+  sql: ISql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
   bodies = new Map<BaseVersion, string>(),
@@ -203,7 +203,7 @@ const loadBodies = async (
   if (missing.size) {
     const rows = await sql<
       { version: BaseVersion; body: Buffer }[]
-    >`select version,body from draugh_bodies where board=${key} and version = any(${sql.array([...missing])}::text[])`;
+    >`select version,body from draugh_bodies where board=${key} and version = any(${[...missing]}::text[])`;
     for (const row of rows) bodies.set(row.version, row.body.toString("utf8"));
   }
   return bodies;
@@ -216,14 +216,14 @@ const withBody = (card: StoredCard, bodies: ReadonlyMap<BaseVersion, string>): C
 };
 
 export const loadCard = async (
-  sql: Sql,
+  sql: ISql,
   key: string,
   card: StoredCard,
   cache?: Map<BaseVersion, string>,
 ): Promise<CardRecord> => withBody(card, await loadBodies(sql, key, [card], cache));
 
 export const loadCards = async (
-  sql: Sql,
+  sql: ISql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
   cache?: Map<BaseVersion, string>,

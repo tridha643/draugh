@@ -106,7 +106,7 @@ def kernelRecheck (env : Environment) (inModules : Name → Bool) : IO Nat := do
       imports := imports ++ data.imports.filter (!inModules ·.module)
   let base ← importModules imports {}
   let mut constants : Std.HashMap Name ConstantInfo := {}
-  for (n, ci) in env.constants.map₁.toList do
+  for (n, ci) in env.constants.map₁.toArray do
     if (moduleOf env n).any inModules then constants := constants.insert n ci
   discard <| base.toKernelEnv.replay constants
   return constants.size
@@ -118,11 +118,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   let env ← importModules (roots.map ({ module := · })).toArray {} (loadExts := true)
   let inModules (m : Name) := roots.any (·.isPrefixOf m)
   let inProject (n : Name) := (moduleOf env n).any inModules
-  let names := env.constants.map₁.toList.filter (inProject ·.1)
+  let names := env.constants.map₁.toArray.filter (inProject ·.1)
   let (decls, _) ← (names.filterMapM fun (n, ci) => do
       if ← isHumanWritten n then return some (← describe inProject n ci) else return none
     ).run'.toIO { fileName := "lean-extract", fileMap := default } { env }
-  for decl in decls.toArray.qsort (fun a b => a.module < b.module || (a.module == b.module && a.line < b.line)) do
+  for decl in decls.qsort (fun a b => a.module < b.module || (a.module == b.module && a.line < b.line)) do
     IO.println (toJson decl).compress
   try
     IO.println (Json.mkObj [("kernelChecked", ← kernelRecheck env inModules)]).compress

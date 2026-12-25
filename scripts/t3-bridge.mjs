@@ -42,6 +42,8 @@ function reply(id, data, isError = false) {
   });
 }
 
+const validReviewSeq = (seq) => Number.isSafeInteger(seq) && seq >= 1;
+
 function checkNewBoard(args, board) {
   const id = args.id ?? args.name?.trim();
   if (id !== board && /^t3[^a-z0-9]+[a-f0-9]{24}$/i.test(id)) throw new Error("Reserved T3 board id");
@@ -77,7 +79,7 @@ export function createBridge({ thread, url, token, routes }) {
   async function readReview({ boardId, seq }) {
     const route = routes.get(boardId);
     if (route?.thread !== thread) throw new Error("Board not connected to this thread");
-    if (!Number.isSafeInteger(seq) || seq < 1) throw new Error("Invalid review seq");
+    if (!validReviewSeq(seq)) throw new Error("Invalid review seq");
     const page = await poll(url, boardId, seq - 1, token);
     if (!sameBoard(route, page) || routes.get(boardId)?.binding !== route.binding)
       throw new Error("Board connection changed");

@@ -9,7 +9,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
-import type { Sql } from "postgres";
+import type { ISql, Sql } from "postgres";
 import { baseVersionOf, parseInstanceId } from "../../domain/board-ids.ts";
 import { cardExtensionForKind } from "../../domain/card-meta.ts";
 import type { Palette } from "../../domain/board.ts";
@@ -78,7 +78,7 @@ export const readContainedText = async (boardDir: string, path: string): Promise
   return readFile(realTarget, "utf8");
 };
 
-const importBodies = async (tx: Sql, key: string, cards: readonly StoredCard[], contents: readonly string[]) => {
+const importBodies = async (tx: ISql, key: string, cards: readonly StoredCard[], contents: readonly string[]) => {
   for (const [index, card] of cards.entries()) {
     const body = contents[index];
     if (body === undefined || baseVersionOf(body) !== card.baseVersion)
@@ -93,7 +93,7 @@ const parseEntry = (line: string) => {
   return { sha, name, at, message, id, rev };
 };
 
-const importHistory = async (tx: Sql, key: string, dir: string) => {
+const importHistory = async (tx: ISql, key: string, dir: string) => {
   const git = async (...args: string[]) =>
     (await execFileAsync("git", ["-C", dir, ...GIT_ARGS_PREFIX, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
   if ((await lstat(join(dir, ".git"))).isSymbolicLink()) throw new Error("Invalid legacy Git directory");

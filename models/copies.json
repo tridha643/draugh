@@ -16,8 +16,8 @@
     "src/adapters/mcp/board-calls.ts#withMcpBoard": "1083b314694c"
   },
   "board-restore": {
-    "src/adapters/kyber/history.ts#restoredCards": "d64939a023cd",
-    "src/adapters/kyber/card-rows.ts#readRevisionNumbers": "fbd0a2bc61ca"
+    "src/adapters/kyber/history.ts#restoredCards": "2c2f3937bf3f",
+    "src/adapters/kyber/card-rows.ts#readRevisionNumbers": "e33b2ec159c1"
   },
   "canvas-edits": {
     "src/control/annotate.ts#annotate": "87ba4054bb08",
@@ -90,10 +90,10 @@
     "src/adapters/kyber/cards.ts#setEdge": "f2dcfeb3f2cf",
     "src/domain/card-edges.ts#checkTreeEdge": "c0efeea07fda",
     "src/domain/card-edges.ts#hasAncestor": "858b4d174140",
-    "src/adapters/kyber/edge-rows.ts#deleteTouchingEdgeRows": "511c43b39499"
+    "src/adapters/kyber/edge-rows.ts#deleteTouchingEdgeRows": "ebb1267a9efe"
   },
   "local-install": {
-    "scripts/install.sh": "2463a3ad6724",
+    "scripts/install.sh": "b9ef1f6d195e",
     "scripts/kyber.mjs#volumePassword": "e7ae57d357d4",
     "scripts/kyber.mjs#credentials": "f8a856c49903",
     "scripts/kyber.mjs#launch": "1116ef61717e",
@@ -126,7 +126,7 @@
   },
   "review-receipts": {
     "src/control/submit-feedback.ts#submitFeedback": "dc2964c6f576",
-    "src/adapters/kyber/store.ts#submitMarks": "093a4b29ca5d",
+    "src/adapters/kyber/store.ts#submitMarks": "036c53d622d7",
     "src/ports/review.ts#isPendingReviewMark": "e3572ec125d8",
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90"
   },
@@ -157,7 +157,7 @@
   "snapshot-cache": {
     "src/adapters/kyber/snapshot-reader.ts#coalesceReads": "db82d191463f",
     "src/adapters/kyber/snapshot-reader.ts#readEntry": "be67401ad341",
-    "src/adapters/kyber/tables.ts#readBoardAtomic": "f96ab5097539"
+    "src/adapters/kyber/tables.ts#readBoardAtomic": "ce7d69593562"
   },
   "stream-cursor": {
     "src/adapters/http/live-events.ts#formatSseFrame": "a458b3eda8f2",
@@ -202,7 +202,7 @@
     "web/src/hooks/usePageCatchUp.ts#onHide": "8b4dc3bd315c"
   },
   "web-card-scroll": {
-    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "11d14692d01f",
+    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "74d482d8f2fa",
     "web/src/primitives/liveCardFrames.ts#scrollCard": "8e0aa6f9961e"
   },
   "web-card-undo": {

@@ -65,7 +65,13 @@ const connectableCard = (kind: RoughKind | undefined, hit: SnapHit | null): stri
   kind === "arrow" && hit?.target.kind === "card" ? hit.target.id : null;
 
 const strokeWidth = (tool: Tool): number => (tool === "highlighter" ? 18 : PEN_PX);
-const snapsEnds = (kind: RoughKind | undefined): boolean => kind === "line" || kind === "arrow";
+
+function startSnap(ctx: GestureContext, kind: RoughKind | undefined, world: Point) {
+  if (kind !== "line" && kind !== "arrow") return { targetIndex: null, startHit: null };
+  const targetIndex = createSnapTargetIndex(snapTargets(ctx.state.present()));
+  const startHit = findSnapIndexed(world, targetIndex, SNAP_RADIUS_PX / ctx.camera.z);
+  return { targetIndex, startHit };
+}
 
 export function startDrawGesture(
   ctx: GestureContext,
@@ -73,12 +79,7 @@ export function startDrawGesture(
   world: Point,
 ): void {
   const roughKind = SHAPE_TOOLS[ctx.tool];
-  const targetIndex = snapsEnds(roughKind)
-    ? createSnapTargetIndex(snapTargets(ctx.state.present()))
-    : null;
-  const startHit = targetIndex
-    ? findSnapIndexed(world, targetIndex, SNAP_RADIUS_PX / ctx.camera.z)
-    : null;
+  const { targetIndex, startHit } = startSnap(ctx, roughKind, world);
   const start = startHit?.point ?? world;
   const pressure = event.pointerType === "pen" ? event.pressure : 0.5;
   const drawGesture: Extract<Gesture, { kind: "draw" }> = {
