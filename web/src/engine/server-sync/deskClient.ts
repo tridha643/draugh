@@ -17,6 +17,7 @@ import { normalizeBoard } from "./boardDecode";
 import { type Revision, revisionHistory } from "./cardRevisions";
 import { boardPath, cardApiPath, cardMarkdownUrl, cardPermalink } from "./cardUrls";
 import { createIdempotencyKey, DeniedError, requestJson, uploadBoardAsset } from "./deskRequest";
+import { LayoutJournal } from "./layoutJournal";
 import { WriteOutbox } from "./writeOutbox";
 import { FrameWriteQueue } from "./frameWriteQueue";
 import { openLiveFeed } from "./liveFeed";
@@ -35,8 +36,8 @@ function savedId(output: unknown): string | null {
 }
 
 export class DeskClient {
+  readonly layout = new LayoutJournal();
   online = false;
-  readonly #base: string;
   #denied = false;
   readonly = false;
   onPending: ((count: number) => void) | null = null;
@@ -51,11 +52,9 @@ export class DeskClient {
   readonly #reviews = new ReviewSubmitter(this.#outbox);
 
   constructor(
-    base = apiBase(),
+    readonly base = apiBase(),
     readonly board = DEFAULT_BOARD_SLUG,
-  ) {
-    this.#base = base;
-  }
+  ) {}
 
   async loadBoard(signal?: AbortSignal): Promise<{
     board: Board;
@@ -64,12 +63,19 @@ export class DeskClient {
     readonly: boolean;
   }> {
     try {
-      const raw = await this.#json("/v1/board", { signal });
+      let owner: string | null = null;
+      const raw = await this.#json("/v1/board", { signal }, (response) => {
+        owner = response.headers?.get("X-Draugh-Layout-Owner") ?? null;
+      });
       signal?.throwIfAborted();
       const { board, palette } = normalizeBoard(raw);
+      this.readonly ||= isObj(raw) && raw.readonly === true;
+      this.layout.open(this.base, this.board, this.readonly ? null : owner, board.seq);
+      this.readonly ||= this.layout.retired;
+      await this.layout.observe(board, raw, signal);
+      signal?.throwIfAborted();
       this.online = true;
       this.#denied = false;
-      this.readonly ||= isObj(raw) && raw.readonly === true;
       return { board, palette, live: true, readonly: this.readonly };
     } catch (error) {
       this.#denied = error instanceof DeniedError;
@@ -82,9 +88,7 @@ export class DeskClient {
   }
 
   patchFrame(card: Card, zIndex: number, geomChanged = true): Promise<unknown> {
-    const { x, y, w, h, heightMode } = card.frame;
-    const body = geomChanged ? { x, y, w, h, zIndex, ...(heightMode ? { heightMode } : {}) } : { zIndex };
-    return this.#frames.sendFrame(card.id, body, true);
+    return this.#frames.sendLayout(card, zIndex, geomChanged, this.layout, this.#mayRequest("PATCH"));
   }
 
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {
@@ -97,7 +101,8 @@ export class DeskClient {
   }
 
   async saveCanvas(body: string, keepalive = false): Promise<boolean> {
-    return (await this.#outbox.sendRaw("/v1/board/canvas", "PUT", body, keepalive)) !== null;
+    const reply = await this.#outbox.sendRaw("/v1/board/canvas", "PUT", body, keepalive);
+    return this.layout.guard ? this.layout.acknowledge(reply) : reply !== null;
   }
 
   async postRegionMark(mark: RegionMark): Promise<string | null> {
@@ -144,7 +149,7 @@ export class DeskClient {
   }
 
   uploadAsset(file: Blob, mimeType = file.type): Promise<string | null> {
-    return this.#mayRequest("POST") ? uploadBoardAsset(this.#base, file, mimeType) : Promise.resolve(null);
+    return this.#mayRequest("POST") ? uploadBoardAsset(this.base, file, mimeType) : Promise.resolve(null);
   }
 
   postNote(mark: Mark, frame: Bounds | null, keepalive = false, view?: PropView): Promise<Mark | null> {
@@ -214,7 +219,7 @@ export class DeskClient {
   }
 
   cardPermalink(card: Pick<Card, "id" | "url">): string {
-    return cardPermalink(this.#base, this.board, card);
+    return cardPermalink(this.base, this.board, card);
   }
 
   async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
@@ -245,7 +250,7 @@ export class DeskClient {
     transport: LiveTransport = "sse",
   ): () => void {
     return openLiveFeed(transport, { since, onEvent, onStatus, onReconnect }, {
-      base: this.#base,
+      base: this.base,
       board: this.board,
       isOnline: () => this.online,
       isDenied: () => this.#denied,
@@ -272,7 +277,7 @@ export class DeskClient {
     return this.online && (!this.readonly || method === "GET");
   }
 
-  #json(path: string, init?: RequestInit): Promise<unknown> {
-    return requestJson(`${this.#base}${boardPath(path, this.board)}`, path, init);
+  #json(path: string, init?: RequestInit, onResponse?: (response: Response) => void): Promise<unknown> {
+    return requestJson(`${this.base}${boardPath(path, this.board)}`, path, init, onResponse);
   }
 }

@@ -300,6 +300,18 @@ describe("which failures keep a write", () => {
     expect(steps(sent.slice(2))).toEqual(["DELETE /v1/cards/b", "PUT /v1/board/canvas a"]);
   });
 
+  it("stops replaying queued writes when the Board becomes read-only", async () => {
+    const sent = heldServer();
+    const { client, pending } = liveClient();
+    const save = client.saveCanvas(canvas("a"));
+    await sent[0]!.answer("lost");
+    client.readonly = true;
+    await client.replay();
+    expect(await save).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(pending).toEqual([1, 0]);
+  });
+
   it("sends and holds nothing while offline or read-only", async () => {
     const sent = heldServer();
     const { client, pending } = liveClient();

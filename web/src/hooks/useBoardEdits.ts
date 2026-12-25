@@ -24,12 +24,13 @@ export function useBoardEdits(session: BoardSession) {
   }, [client, scheduleCanvas, syncChangedNotes, syncNote]);
 
   const commitBoard = useCallback((next: Board) => {
+    if (client.readonly) return;
     const h = historyRef.current;
     const n = commitVersioned(h, resolveBindingsFrom(h.present, detachOrphanNotes(h.present, next)));
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
-  }, [setHistory, syncFrames]);
+  }, [client, setHistory, syncFrames]);
 
   const patchShapeAnchor = useCallback(
     (shapeId: string, cardId: string, sectionAnchor: SectionAnchor) => {
@@ -58,6 +59,7 @@ export function useBoardEdits(session: BoardSession) {
   );
 
   const step = useCallback((dir: "undo" | "redo") => {
+    if (client.readonly) return;
     const h = historyRef.current;
     const n = stepVersioned(h, dir, reconcileBoard);
     if (n === h) return;

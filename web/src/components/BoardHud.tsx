@@ -13,7 +13,7 @@ import { BoardDialog } from "./BoardDialog";
 import { BoardDrawers } from "./BoardDrawers";
 import { AccountDialog } from "./LoginGate";
 import { SendReviewButton } from "./SendReviewButton";
-import { StatusBadge } from "./StatusBadge";
+import { ConnectionPill, StatusBadge } from "./StatusBadge";
 import type { BoardHudProps } from "./boardHudProps";
 import { useIsPhone } from "./useIsPhone";
 import type { PdfSelection } from "./PdfDialog";
@@ -174,12 +174,7 @@ export function BoardHud({
 
       <BoardDialog state={state} selection={sel} insertions={insertions} chrome={chrome} dialog={dialog} />
 
-      {chrome.notice && (
-        <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
-          <span className="conn-pill__dot" aria-hidden="true" />
-          {chrome.notice.text}
-        </div>
-      )}
+      <ConnectionPill state={state} chrome={chrome} onNotify={onNotify} />
 
       {!loaded && <div className="board-loading" role="status" aria-label="Loading board" />}
 

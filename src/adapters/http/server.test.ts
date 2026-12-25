@@ -1331,6 +1331,33 @@ describe("adapters/http/server cards", () => {
     expect(capture.renders).toHaveLength(8);
   });
 
+  it("binds layout retries to the writable human and the Board version", async () => {
+    const { base } = await harness({ cards: [makeCard("hero")] });
+    const snapshot = await call(base, "/v1/board");
+    const instance = snapshot.headers.get("X-Draugh-Layout-Owner");
+    expect(instance).toBeTruthy();
+    const { seq } = await bodyAs<{ seq: number }>(snapshot);
+    const patch = (layoutGuard: object) =>
+      call(base, "/v1/cards/hero/frame", { method: "PATCH", json: { x: 92, layoutGuard } });
+    const draw = (layoutGuard: object) =>
+      call(base, "/v1/board/canvas", {
+        method: "PUT",
+        json: { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [], layoutGuard },
+      });
+    for (const send of [patch, draw]) {
+      const conflict = await send({ instance: "someone@else" });
+      expect(conflict.status).toBe(409);
+      expect((await bodyAs<ErrorBody>(conflict)).error.message).toBe("Layout changed");
+      expect((await send({ instance, seq: seq + 1 })).status).toBe(409);
+    }
+    const placed = await bodyAs<{ frame: object; seq: number }>(await patch({ instance, seq }));
+    expect(placed.frame).toMatchObject({ x: 92 });
+    expect(placed.frame).not.toHaveProperty("layoutGuard");
+    expect((await draw({ instance, seq })).status).toBe(409);
+    expect((await draw({ instance, seq: placed.seq })).status).toBe(200);
+    expect((await patch({ instance })).status).toBe(200);
+  });
+
   it("patches frames from the web canvas payload and reverts by sha", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const moved = await call(base, "/v1/cards/hero/frame", {
@@ -3165,6 +3192,18 @@ describe("adapters/http/server ?key= cookie sessions", () => {
 
 describe("adapters/http/server authenticate hook", () => {
   const edgeUser = { kind: "human", instance: iid("edge@cloud"), scopes: new Set<Scope>(["read", "write"]) } as const;
+
+  it("omits the layout owner for read-only humans and agents with write access", async () => {
+    const { base } = await harness({
+      authenticate: async (req) => (req.headers["x-reader"] ? { ...edgeUser, scopes: new Set<Scope>(["read"]) } : null),
+    });
+    const token = await enrollAgent(base, ["read", "write"]);
+    for (const request of [{ headers: { "x-reader": "yes" } }, { token }]) {
+      const response = await call(base, "/v1/board", request);
+      expect(response.status).toBe(200);
+      expect(response.headers.has("X-Draugh-Layout-Owner")).toBe(false);
+    }
+  });
 
   it("lets the hook's caller win and falls through to built-in auth on null", async () => {
     const { base } = await harness({

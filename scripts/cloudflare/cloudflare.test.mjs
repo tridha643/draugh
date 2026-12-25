@@ -732,6 +732,46 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("keeps the layout owner private on read-only and agent Board responses", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const verify = vi.spyOn(h.store, "verifyGrantToken");
+    for (const [kind, scopes] of [["human", ["read"]], ["agent", ["read", "write"]]]) {
+      verify.mockResolvedValueOnce({ kind, instance: "viewer@cloudflare", scopes: new Set(scopes) });
+      const response = await h.req("/v1/board", { headers: { authorization: "Bearer viewer" } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.has("X-Draugh-Layout-Owner"), false);
+      assert.equal((await response.json()).readonly, !scopes.includes("write"));
+    }
+  });
+
+  it("checks the owner and version before a recovered layout can change the Board", async () => {
+    const h = makeHarness();
+    try {
+      await h.req("/v1/cards/hero", { method: "PUT", body: JSON.stringify({ kind: "html", content: "one", idempotencyKey: "one" }) });
+      const snapshot = await h.req("/v1/board");
+      const instance = snapshot.headers.get("X-Draugh-Layout-Owner");
+      assert.equal(instance, "owner@cloudflare");
+      const { seq } = await snapshot.json();
+      const draw = (layoutGuard) => h.req("/v1/board/canvas", { method: "PUT", body: JSON.stringify({
+        layoutGuard, upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [],
+      }) });
+      const move = (layoutGuard) => h.req("/v1/cards/hero/frame", { method: "PATCH", body: JSON.stringify({ layoutGuard, x: 24 }) });
+      for (const send of [draw, move]) {
+        await failure(send({ instance: "other@user" }), 409, "conflict", "Layout changed");
+        await failure(send({ instance, seq: seq + 1 }), 409, "conflict", "Layout changed");
+      }
+      assert.equal((await move({ instance, seq })).status, 200);
+      await failure(draw({ instance, seq }), 409, "conflict", "Layout changed");
+      assert.equal((await draw({ instance, seq: seq + 1 })).status, 200);
+      const emptyPatch = await h.req("/v1/cards/hero/frame", { method: "PATCH", body: "null" });
+      assert.equal(emptyPatch.status, 200);
+      assert.equal((await emptyPatch.json()).frame.x, 24);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("applies a browser's canvas changes and still replaces the canvas for older tabs", async () => {
     const h = makeHarness();
     try {

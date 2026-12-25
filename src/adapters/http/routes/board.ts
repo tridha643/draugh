@@ -97,6 +97,7 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
   const headers = {
     ETag: snapshot.etag,
+    ...(!readonly && caller.kind === "human" && { "X-Draugh-Layout-Owner": caller.instance }),
     "Cache-Control": BOARD_CACHE_CONTROL,
     "X-Desk-Cache": status,
     Vary: "Accept-Encoding",

@@ -22,7 +22,8 @@ import type { Bounds } from "../domain/geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import { annotationsView } from "../domain/annotation-views.ts";
 import type { CanvasMutationView, CanvasView, EdgesView, FocusView } from "../domain/views.ts";
-import { BadRequestError, NotFoundError } from "../ports/errors.ts";
+import { BadRequestError, type ConflictError, NotFoundError } from "../ports/errors.ts";
+import { layoutConflict } from "../ports/layout.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type CanvasEdit } from "../ports/board-store.ts";
 import { changeItems, editFrames, editShapes } from "./canvas-edit.ts";
@@ -55,7 +56,7 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
 });
 
 export const commitCanvas = Effect.fn(function* <A extends CanvasEdit>(
-  change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
+  change: (latest: Scene, seq: number) => Effect.Effect<A, BadRequestError | NotFoundError | ConflictError>,
   message: string,
   caller: Caller,
 ) {
@@ -130,7 +131,14 @@ const applyChanges = Effect.fn(function* (latest: Scene, req: CanvasChanges) {
 export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "edit the human canvas");
   if ("upsertShapes" in req) {
-    const { seq } = yield* commitCanvas((latest) => applyChanges(latest, req), "canvas", caller);
+    const { seq } = yield* commitCanvas(
+      (latest, currentSeq) => {
+        const conflict = layoutConflict(req.layoutGuard, caller.instance, currentSeq);
+        return conflict ? Effect.fail(conflict) : applyChanges(latest, req);
+      },
+      "canvas",
+      caller,
+    );
     return { seq };
   }
   const store = yield* BoardStore;

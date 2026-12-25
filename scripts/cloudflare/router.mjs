@@ -223,7 +223,9 @@ const EXACT_ROUTES = {
   },
   "GET /v1/board": (c) => {
     requireScope(c.caller, "read");
-    return json(200, c.store.boardView(c.boardId, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken, readonly: !c.caller.scopes.has("write") }), NO_STORE);
+    const readonly = !c.caller.scopes.has("write");
+    const headers = !readonly && c.caller.kind === "human" ? { ...NO_STORE, "X-Draugh-Layout-Owner": c.caller.instance } : NO_STORE;
+    return json(200, c.store.boardView(c.boardId, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken, readonly }), headers);
   },
   "PUT /v1/palette": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setPalette(c.boardId, (await readJson(c.request)).palette, c.caller)).value)),
   "PUT /v1/board/palette": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setPalette(c.boardId, (await readJson(c.request)).palette, c.caller)).value)),
