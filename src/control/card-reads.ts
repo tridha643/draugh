@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { BatchCardsView, BoardSnapshotQuery, Caller, CardHistoryQuery, ReadCardOpts } from "../domain/api.ts";
 import { isCommitSha } from "../domain/identifiers.ts";
 import { CardId } from "../domain/board-ids.ts";
+import type { LayoutOptions } from "../domain/card-layout.ts";
 import type { SnapshotView } from "../domain/snapshot-scale.ts";
 import { boardListView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -83,4 +84,13 @@ export const getCardPng = Effect.fn(function* (id: CardId, view: SnapshotView = 
   const job = yield* cardPngJob(id, view);
   if (job === null) return null;
   return yield* (yield* CaptureService).renderCard(...job);
+});
+
+export const inspectCardLayout = Effect.fn(function* (id: CardId, options: LayoutOptions, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const job = yield* cardPngJob(id, {});
+  if (job === null) return null;
+  const [card, palette] = job;
+  const layout = yield* (yield* CaptureService).inspectLayout(card, palette, options);
+  return { id, rev: card.rev, ...layout };
 });

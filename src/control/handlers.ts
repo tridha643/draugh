@@ -24,6 +24,7 @@ import {
   getCardContentAt,
   getCardHistory,
   getCardPng,
+  inspectCardLayout,
   getCardPngInputs,
   readCard,
   readCards,
@@ -109,6 +110,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
+      inspectCardLayout: (id, options, caller) => run(inspectCardLayout(id, options, caller)),
       getCardPng: (id, view) => run(getCardPng(id, view)),
       getCardPngInputs: (id, view) => run(getCardPngInputs(id, view)),
       putCard: async (id, req, caller, diagnose) => {

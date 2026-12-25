@@ -1,6 +1,8 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Caller, DeskApiHandlers } from "../../domain/api.ts";
+import type { Palette } from "../../domain/board.ts";
 import type { PublicReadMode } from "../../domain/env.ts";
+import type { CardDetailView } from "../../domain/views.ts";
 import type { BoardId, WorkspaceHandlers } from "../../domain/workspace.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import type { OAuthConfig } from "../auth/oauth-client.ts";
@@ -10,6 +12,7 @@ import type { ParsedUrl } from "./request-url.ts";
 import type { ServerCaches } from "./server-caches.ts";
 
 export interface DeskHttpServerOptions {
+  readonly renderPdf?: (cards: ReadonlyArray<CardDetailView>, palette: Palette) => Promise<Uint8Array>;
   readonly relayDir?: string | undefined;
   readonly workspace: WorkspaceHandlers;
   readonly auth: AuthHandlers;

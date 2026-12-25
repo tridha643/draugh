@@ -237,7 +237,7 @@
     "models/web-card-heights.tla.ts": "aca698f20985"
   },
   "web-card-scroll": {
-    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "74d482d8f2fa",
+    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "d79bf20f7531",
     "web/src/primitives/liveCardFrames.ts#scrollCard": "8e0aa6f9961e",
     "models/web-card-scroll.tla.ts": "b9f840a3a8d2"
   },
@@ -253,6 +253,13 @@
     "web/src/hooks/useBoardEdits.ts#syncFrames": "eb52b2a52326",
     "web/src/engine/server-sync/deskClient.ts#patchFrame": "09a4b4813bc1",
     "models/web-drag.tla.ts": "5048d1b11b9e"
+  },
+  "web-inspector": {
+    "web/src/hooks/useInspector.ts#useInspector": "2eb5bba5b72b",
+    "web/src/hooks/useInspector.ts#isOutOfDate": "5bdf99d13b6e",
+    "web/src/engine/staleInspection.ts#staleReason": "3a4ed470421b",
+    "web/src/primitives/ArtifactCard.tsx#onInspectCancel": "25b9928cbffe",
+    "models/web-inspector.tla.ts": "c85bdb0dccba"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",

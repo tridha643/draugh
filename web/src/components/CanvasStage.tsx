@@ -48,6 +48,7 @@ export function CanvasStage({
   selection: sel,
   anchors,
   notes,
+  inspector,
   insertions,
   gestures,
   tool,
@@ -130,6 +131,7 @@ export function CanvasStage({
         takesWheel={isSelected && selection.size === 1 && !isTouchScreen()}
         engaged={engaged === card.id}
         inspecting={inspectId === card.id}
+        inspected={inspector.inspectedId === card.id}
         propsRoom={activeCardId === card.id && !readonlyBoard
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
@@ -139,8 +141,8 @@ export function CanvasStage({
         snapshots={snapshots}
         client={client}
         onExpand={onExpandCard}
-        onInspect={sel.setInspectId}
-        onPicked={notes.onPicked}
+        onInspect={inspector.onInspect}
+        onPicked={inspector.onPicked}
         onApplied={state.refresh}
         onFork={insertions.onFork}
         onEscape={sel.onCardEscape}

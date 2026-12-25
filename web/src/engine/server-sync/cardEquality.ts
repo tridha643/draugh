@@ -23,6 +23,7 @@ export function sameCardMeta(left: Card, right: Card): boolean {
     left.kind === right.kind &&
     left.title === right.title &&
     left.rev === right.rev &&
+    left.baseVersion === right.baseVersion &&
     left.url === right.url &&
     left.pngUrl === right.pngUrl &&
     left.srcdoc === right.srcdoc &&

@@ -39,6 +39,7 @@ import {
   isEphemeralEvent,
   openApiDocument,
 } from "./api.ts";
+import { LayoutReport } from "./card-layout.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import { isCommitSha } from "./identifiers.ts";
 import { baseVersionOf } from "./board-ids.ts";
@@ -53,6 +54,7 @@ const HANDLER_NAMES = [
   "snapshot",
   "getCards",
   "getCard",
+  "inspectCardLayout",
   "getCardPng",
   "getCardPngInputs",
   "putCard",
@@ -92,6 +94,27 @@ const HANDLER_NAMES = [
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
+
+it("bounds the styles, overflow and asset lists received from Chromium", () => {
+  const decode = Schema.decodeUnknownSync(LayoutReport);
+  const rect = { x: 0, y: 0, w: 160, h: 80 };
+  const issue = { element: "#wide", x: "overflow", y: null, excessWidth: 40, excessHeight: 0 };
+  const report = {
+    element: "body",
+    rect,
+    visibleRect: rect,
+    styles: Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`style${i}`, "auto"])),
+    overflow: Array(20).fill(issue),
+    blockedAssets: Array(20).fill("#external"),
+    brokenAssets: Array(20).fill("#missing"),
+    truncated: true,
+  };
+  expect(decode(report)).toEqual(report);
+  expect(() => decode({ ...report, styles: { ...report.styles, extra: "auto" } })).toThrow();
+  for (const key of ["overflow", "blockedAssets", "brokenAssets"] as const) {
+    expect(() => decode({ ...report, [key]: [...report[key], report[key][0]] })).toThrow();
+  }
+});
 
 describe("domain/api agent notes and annotations", () => {
   const decodes = (schema: Schema.Decoder<unknown>, value: unknown) =>
@@ -182,7 +205,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(42);
+    expect(new Set(HANDLER_NAMES).size).toBe(43);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -473,6 +496,7 @@ describe("domain/api", () => {
       "PATCH /v1/cards/{id}/frame edit",
       "GET /v1/cards/{id}/history read",
       "GET /v1/cards/{id}/markdown read",
+      "POST /v1/cards/pdf read",
       "POST /v1/cards/revert edit",
       "POST /v1/cards/{id}/fork write",
       "POST /v1/cards/{id}/instances write",

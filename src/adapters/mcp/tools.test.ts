@@ -82,7 +82,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
+  it("defines the canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -98,6 +98,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "connect_thread",
       "get_mark_crop",
       "get_canvas_shot",
+      "inspect_card_layout",
       "ack_mark",
       "create_note",
       "update_note",
@@ -342,6 +343,54 @@ describe("adapters/mcp/tools TOOLS", () => {
     const revert = call("revert_card", { cardId: "hero", targetSha: "abcdef1", idempotencyKey: "r1" });
     await expect(revert).rejects.toThrow(/^not_found: .*Call card_history first/);
     await expect(call("card_history", { id: "ghost" })).rejects.toThrow("Card ghost not found");
+  });
+
+  it("inspects only the requested Board and revision without changing the Card", async () => {
+    const reader: Caller = { ...agentCaller, scopes: new Set(["read"]) };
+    const call = harness({ cards: [makeCard("hero", { rev: 6 })], palette: "peach" });
+    const before = await call("board_snapshot", {});
+    const args = { id: "hero", width: 160, selector: "#title", crop: true };
+    const result = await call("inspect_card_layout", args, reader);
+    expect(result.structured).toMatchObject({
+      id: "hero",
+      rev: 6,
+      boardId: "main",
+      viewport: { width: 160 },
+      report: { element: "#title" },
+    });
+    expect(result.image?.data).toBe(Buffer.from(fakePng("layout:hero:peach")).toString("base64"));
+    expect(await call("board_snapshot", {})).toEqual(before);
+    await call("create_board", { projectId: "default", name: "Side" }, writer);
+    const side = { boardId: "side", id: "hero" };
+    await expect(call("inspect_card_layout", side, reader)).rejects.toThrow("Card hero not found");
+    await call(
+      "write_card",
+      { ...side, kind: "html", content: "other", baseVersion: null, idempotencyKey: "add" },
+      writer,
+    );
+    const other = await call("inspect_card_layout", { ...side, width: 4096 }, reader);
+    expect(other.structured).toMatchObject({ boardId: "side", rev: 1, viewport: { width: 4096 } });
+    expect(other.image).toBeUndefined();
+    await expect(call("inspect_card_layout", args, { ...reader, scopes: new Set() })).rejects.toThrow(
+      "needs the 'read' scope",
+    );
+  });
+
+  it("rejects unsupported or unbounded layout requests and handles an offline browser", async () => {
+    const call = harness({ cards: [makeCard("hero")] }, "offline");
+    for (const options of [
+      { width: 159 },
+      { width: 4097 },
+      { width: 320.5 },
+      { selector: "" },
+      { selector: "x".repeat(241) },
+      { crop: "yes" },
+      { html: "injected" },
+      { url: "https://example.com" },
+    ]) {
+      await expect(call("inspect_card_layout", { id: "hero", ...options })).rejects.toThrow("Invalid arguments");
+    }
+    await expect(call("inspect_card_layout", { id: "hero" })).rejects.toThrow("Draugh is busy");
   });
 
   it("get_canvas_shot is a scoped, read-only PNG with world coordinates", async () => {

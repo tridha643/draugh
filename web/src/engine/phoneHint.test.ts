@@ -4,6 +4,7 @@ import { phoneHint } from "./phoneHint";
 
 it("teaches holding the button for shapes and lines", () => {
   expect(phoneHint("oval", null)).toBe("Drag to draw · hold the button for more shapes");
+  expect(phoneHint("cloud", null)).toBe("Drag to draw · hold the button for more shapes");
   expect(phoneHint("line", TOOL_HINTS.line ?? null)).toBe("Drag to draw · hold the button for arrow or line");
 });
 

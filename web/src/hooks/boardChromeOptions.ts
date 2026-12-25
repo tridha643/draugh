@@ -17,6 +17,7 @@ export interface UseBoardChromeOptions {
   readonly selection: SelectionController;
   readonly insertions: CardInsertionsController;
   readonly orderedCards: readonly OrderedCard[];
+  readonly fitSelection: () => boolean;
   readonly focusCard: (cardId: string) => void;
   readonly focusFrame: (frameId: string) => void;
   readonly toasts: ToastStore;

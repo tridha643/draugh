@@ -1,7 +1,8 @@
 import type { Tool } from "../types";
 import type { PinId, PinSpec } from "./dockPins";
+import { MORE_SHAPES } from "./moreShapes";
 
-const SHAPES: readonly Tool[] = ["rect", "diamond", "oval"];
+export const SHAPES: readonly Tool[] = ["rect", "diamond", "oval", ...MORE_SHAPES];
 const LINES: readonly Tool[] = ["arrow", "line"];
 export const GROUPED_TOOLS: ReadonlySet<PinId | Tool> = new Set([...SHAPES, ...LINES]);
 
