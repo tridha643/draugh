@@ -296,6 +296,16 @@
     "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52",
     "models/web-section-anchors.tla.ts": "fa9138d5665a"
   },
+  "web-text-edit": {
+    "web/src/primitives/useTextEdit.tsx#useTextEdit": "38015468a9ee",
+    "web/src/primitives/TextEditor.tsx#readTarget": "d29e46fa59f1",
+    "web/src/primitives/TextEditor.tsx#TextEditor": "1100bb14d30f",
+    "web/src/primitives/TextEditor.tsx#EditorBody": "f1a821e66959",
+    "web/src/primitives/TextEditor.tsx#TextDraft": "75a59b5a0458",
+    "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
+    "src/control/cards.ts#editCard": "5e3fd2d7f4a0",
+    "models/web-text-edit.tla.ts": "6641dcd84bc2"
+  },
   "web-workspace-delete": {
     "web/src/useWorkspaceEdits.ts#deleteLater": "8f48a723ac05",
     "web/src/Desk.tsx#refresh": "8cc731576ea5",

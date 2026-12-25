@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DRAWER_MAX_PX, SIDEBAR_KEY, sidebarOpenDefault } from "./engine/workspace";
 import { readStoredValue, writeStoredValue } from "./deskStorage";
-import { isTypingTarget } from "./typingTarget";
+import { blocksWorkspaceShortcut } from "./hooks/workspaceShortcuts";
 
 const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
 
@@ -24,7 +24,7 @@ export function useSidebarOpen() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || isTypingTarget(e.target)) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || blocksWorkspaceShortcut(e.target)) return;
       e.preventDefault();
       toggleSidebar();
     };

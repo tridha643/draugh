@@ -237,6 +237,14 @@ describe("WorkspaceSidebar", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves Alt+N alone while a modal is open", () => {
+    const { el } = mount();
+    el.appendChild(document.createElement("dialog")).showModal();
+    const event = press(window, { key: "n", code: "KeyN", altKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(el.querySelector(".ws-input")).toBeNull();
+  });
+
   it("starts a new board in the active board's project on Alt+N, even from a collapsed project", () => {
     const { el, callbacks } = mount();
     const toggle = el.querySelector<HTMLButtonElement>('[data-project-id="composio"] .ws-project__toggle');

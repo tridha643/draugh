@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "parse5": "8.1.1",
     "pele": "1.13.0",
     "perfect-freehand": "1.2.3",
     "react": "19.3.1",

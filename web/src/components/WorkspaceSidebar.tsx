@@ -1,7 +1,7 @@
 import { AccountButton } from "./LoginGate";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
-import { isEditableTarget } from "../hooks/editableTarget";
+import { blocksWorkspaceShortcut } from "../hooks/workspaceShortcuts";
 import { isNewBoardKey, settledBoards, type ProjectGroup } from "../engine/workspace";
 import { Icon } from "../primitives/icons";
 import { usePresence, useSwipeDismiss } from "./motion";
@@ -74,7 +74,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
   const activeProjectId = groups.find((g) => [...g.active, ...g.settled].some((b) => b.id === activeBoardId))?.project.id ?? DEFAULT_PROJECT_SLUG;
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (!isNewBoardKey(e) || isEditableTarget(e.target)) return;
+      if (!isNewBoardKey(e) || blocksWorkspaceShortcut(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (!open) onToggle();

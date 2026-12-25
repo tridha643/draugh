@@ -14,6 +14,7 @@ import { IconButton } from "./icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
 import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
+import { useTextEdit } from "./useTextEdit";
 import { useShownProps } from "./useShownProps";
 
 const CardPropsPanel = lazy(() => import("./CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
@@ -33,6 +34,7 @@ interface ArtifactCardProps {
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
+  readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
   readonly onEscape: (id: string) => void;
   readonly onPrompt: (id: string, text: string) => void;
@@ -60,6 +62,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onExpand,
   onInspect,
   onPicked,
+  onMark,
   onFork,
   onEscape,
   onPrompt,
@@ -78,6 +81,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
   const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
+  const edit = useTextEdit(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onMark, onApplied, onNotify });
   const { x, y, w, h } = card.frame;
   const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {
@@ -109,9 +113,9 @@ export const ArtifactCard = memo(function ArtifactCard({
     },
     onPicked: (picked, switching) => {
       const rev = past ? past.rev : card.rev;
-      if (switching || !rev) return onPicked(card.id, picked);
+      if (switching || !rev) return edit.pick(picked, switching);
       const view = shownView(rev, props?.spec, propsDrafts.get(card.id));
-      onPicked(card.id, { ...picked, element: { ...picked.element, view } });
+      edit.pick({ ...picked, element: { ...picked.element, view } }, switching);
     },
     onInspectCancel: () => {
       if (inspecting) onInspect(null);
@@ -157,6 +161,7 @@ export const ArtifactCard = memo(function ArtifactCard({
         </Suspense>,
         panelHost,
       )}
+      {edit.editor}
       <div className="card-chrome">
         <span className="card-ident">
           <span className="card-label">
@@ -175,6 +180,7 @@ export const ArtifactCard = memo(function ArtifactCard({
               onClick={png.toggle}
             />
           )}
+          {edit.button}
           {canInspect && (
             <IconButton
               icon="inspect"
