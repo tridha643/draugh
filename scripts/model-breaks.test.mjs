@@ -1,6 +1,15 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +81,7 @@ describe("breaksOf", () => {
       "[1].map(() => (m = x))",
     ])
       expect(namesOf(body(change)), change).toEqual(["act without `if (x) return;`"]);
-    for (const change of ["other = x", "m + 1", "!m", "m === 1", "read(m)", "const own = m"])
+    for (const change of ["other = x", "m + 1", "!m", "m === 1", "m in x", "read(m)", "const own = m"])
       expect(namesOf(body(change)), change).toEqual([]);
   });
 
@@ -113,33 +122,29 @@ it("reads the actions that never wrote from the coverage report", () => {
   expect(idleActions(report.join("\n"))).toEqual(["reset", "late"]);
 });
 
-it("finds idle actions and unnoticed breaks with the real checker", () => {
-  const model = `let left = 2;
-let open = true;
+it("finds idle actions and unnoticed breaks with the real checker", async () => {
+  const model = `let left = 1;
 export const take = () => {
-  if (!open) return;
   if (left === 0) return;
   left = Math.max(left - 1, -1);
 };
-export const close = () => {
-  open = false;
-};
 export const reset = () => {
   if (left < 9) return;
-  left = 2;
+  left = 1;
 };
 export const neverOversold = () => left >= 0;
 `;
-  writeFileSync("models/tickets.tla.ts", model);
-  const script = join(home, "scripts/model-breaks.mjs");
-  const run = spawnSync(process.execPath, [script, "models/tickets.tla.ts"], { cwd: folder, encoding: "utf8" });
-  expect(run.stderr.split("\n").slice(0, 3)).toEqual([
-    "tickets: reset never writes to the state",
-    "tickets: no rule notices take without `if (!open) return;`",
-    "tickets: no rule notices reset without `if (left < 9) return;`",
+  expect(await modelProblems(model)).toEqual([
+    "reset never writes to the state",
+    "no rule notices reset without `if (left < 9) return;`",
   ]);
-  expect(run.status).toBe(1);
 }, 60_000);
+
+it("runs as a script", () => {
+  const run = spawnSync(process.execPath, [join(home, "scripts/model-breaks.mjs")], { encoding: "utf8" });
+  expect(run.stderr).toContain("Pass --changed-since <commit> or model files.");
+  expect(run.status).toBe(1);
+});
 
 /**
  * Stands in for the checker, which takes a second per run. `// red without: <code>` in a model is a rule that fails
@@ -195,6 +200,22 @@ it("runs the checker once for the model and once for each break", async () => {
     [pathOf("model"), ["-noTE", "-coverage", "60"], { ...options, timeout: undefined }],
     ...[0, 1, 2].map((index) => [pathOf(`break-${index}`), ["-noTE"], { ...options, timeout: 60_000 }]),
   ]);
+});
+
+it("counts an earlier version's writes only when an action never writes now", async () => {
+  fakeChecker();
+  expect(await modelProblems(GATE, GATE)).toEqual([]);
+  const paths = vi.mocked(spawn).mock.calls.map(([, [, path]]) => path);
+  expect(paths.filter((path) => path.endsWith("/model.tla.ts"))).toHaveLength(1);
+});
+
+it("checks the listed models with the tla package", async () => {
+  fakeChecker();
+  writeFileSync("models/gate.tla.ts", `${GATE}// red without: if (b)\n// red without: if (c)\n`);
+  await runModelBreaks(["models/gate.tla.ts"]);
+  expect(errors[0]).toBe("gate: no rule notices act without `if (a) return;`");
+  const cli = realpathSync(join(home, "node_modules/tla/dist/cli.js"));
+  for (const [node, [script]] of vi.mocked(spawn).mock.calls) expect([node, script]).toEqual([process.execPath, cli]);
 });
 
 it("stops at a model that already fails", async () => {

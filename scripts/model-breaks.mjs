@@ -59,7 +59,7 @@ function omissions(node) {
 
 /** Lists the breaks of a model as `{ name, source }`. */
 export function breaksOf(source) {
-  const file = ts.createSourceFile("model.ts", source, ts.ScriptTarget.Latest, true);
+  const file = ts.createSourceFile("", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declarations = file.statements.flatMap((statement) => statement.declarationList?.declarations ?? [statement]);
   const state = new Set(
     declarations.filter((node) => node.parent.flags & ts.NodeFlags.Let).map(({ name }) => name.text),
