@@ -75,7 +75,7 @@ it(
     const fetchContent = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ content: JSON.stringify(content) }))
-      .mockResolvedValueOnce(new Response("", { status: 500 }));
+      .mockResolvedValueOnce(new Response("", { status: 404 }));
     vi.stubGlobal("fetch", fetchContent);
     const render = (rev: number) => {
       const card: Card = {
@@ -98,3 +98,25 @@ it(
     expect(host.textContent).not.toContain("previous");
   },
 );
+
+it("shows a trace and its linked steps once a busy server answers again", async () => {
+  vi.useFakeTimers();
+  const busy = () => new Response("", { status: 503 });
+  const trace = { title: "run", steps: [], assetUrl: "/a/steps.json" };
+  const steps = [{ kind: "tool", title: "pnpm check" }];
+  const fetchContent = vi
+    .fn()
+    .mockResolvedValueOnce(busy())
+    .mockResolvedValueOnce(Response.json({ content: JSON.stringify(trace) }))
+    .mockResolvedValueOnce(busy())
+    .mockResolvedValueOnce(Response.json(steps));
+  vi.stubGlobal("fetch", fetchContent);
+  const card: Card = { kind: "trace", rev: 1, title: "card", id: "p", frame: { x: 0, y: 0, w: 300, h: 200, heightMode: "fixed" }, order: 1 };
+  flushSync(() => root.render(createElement(TraceCard, { card, rank: 1, selected: false, onExpand: vi.fn(), onContentHeight: vi.fn() })));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.textContent).toContain("Loading trace…");
+  await vi.advanceTimersByTimeAsync(60_000);
+  vi.useRealTimers();
+  await vi.waitFor(() => expect(host.textContent).toContain("pnpm check"));
+  expect(fetchContent).toHaveBeenCalledTimes(4);
+});

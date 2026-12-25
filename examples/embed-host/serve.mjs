@@ -6,13 +6,16 @@
 //   ORIGIN=http://127.0.0.1:4242 PORT=5180 node examples/embed-host/serve.mjs
 import { readFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import { dirname, extname, join, normalize } from "node:path";
+import { connect as tlsConnect } from "node:tls";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ENGINE_DIR = join(here, "..", "..", "web", "dist-embed");
 const ORIGIN = new URL(process.env.ORIGIN ?? "http://127.0.0.1:4242");
+const SECURE = ORIGIN.protocol === "https:";
 const PORT = Number(process.env.PORT ?? 5180);
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
@@ -24,9 +27,13 @@ const serveFile = async (res, path) => {
   return true;
 };
 
+// An https server picks its site and certificate by host name, and accepts writes only from its own origin.
+const upstreamHeaders = ({ headers }) =>
+  SECURE ? { ...headers, host: ORIGIN.host, ...(headers.origin && { origin: ORIGIN.origin }) } : headers;
+
 const proxy = (req, res) => {
-  const upstream = httpRequest(
-    { hostname: ORIGIN.hostname, port: ORIGIN.port, path: req.url, method: req.method, headers: req.headers },
+  const upstream = (SECURE ? httpsRequest : httpRequest)(
+    { hostname: ORIGIN.hostname, port: ORIGIN.port, path: req.url, method: req.method, headers: upstreamHeaders(req) },
     (up) => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
@@ -53,8 +60,10 @@ const server = createServer(async (req, res) => {
 
 // `/v1/ws` upgrades: replay the request line and headers upstream, then splice the two sockets.
 server.on("upgrade", (req, socket, head) => {
-  const upstream = connect(Number(ORIGIN.port) || 80, ORIGIN.hostname, () => {
-    const headers = Object.entries(req.headers).map(([name, value]) => `${name}: ${value}\r\n`).join("");
+  const host = ORIGIN.hostname;
+  const port = Number(ORIGIN.port) || (SECURE ? 443 : 80);
+  const upstream = (SECURE ? tlsConnect : connect)({ host, port, ...(SECURE && { servername: host }) }, () => {
+    const headers = Object.entries(upstreamHeaders(req)).map(([name, value]) => `${name}: ${value}\r\n`).join("");
     upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n`);
     upstream.write(head);
     upstream.pipe(socket).pipe(upstream);

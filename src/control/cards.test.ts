@@ -236,6 +236,15 @@ describe("control/cards writeCard", () => {
     expect(fork.frame).toMatchObject({ x: 760, y: 880 });
   });
 
+  it("places a grandchild past a full column, never back under its grandparent", async () => {
+    const at = (x: number, h: number) => ({ frame: { x, y: 0, w: 640, h, zIndex: 1 } });
+    const cards = [makeCard("root", at(0, 400)), makeCard("mid", at(760, 400)), makeCard("wall", at(1520, 1900))];
+    const { run } = harness({ cards, edges: [{ from: cid("root"), to: cid("mid") }] });
+    const edges = [{ from: cid("mid"), to: cid("leaf") }];
+    const leaf = await run(writeCard(cid("leaf"), put("Leaf", { edges }), agentCaller));
+    expect(leaf.frame.x).toBeGreaterThan(1520 + 640);
+  });
+
   it("rejects non-tree edges on writeCard and placeCard while allowing reparenting", async () => {
     const { run, fail, git } = harness({ cards: [makeCard("a"), makeCard("b"), makeCard("c")] });
     await run(placeCard(cid("b"), { edges: [{ from: cid("a"), to: cid("b") }] }, agentCaller));

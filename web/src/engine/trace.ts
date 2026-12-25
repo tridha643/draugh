@@ -55,7 +55,7 @@ export function parseTraceFile(content: string): TraceContent {
 }
 
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   // why: toFixed(1) rounds 59.95 s and up to "60.0s".
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
   const seconds = Math.round(ms / 1000);

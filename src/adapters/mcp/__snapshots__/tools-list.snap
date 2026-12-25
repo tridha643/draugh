@@ -1273,7 +1273,7 @@
             "zIndex"
           ],
           "additionalProperties": false,
-          "description": "Position and size; omit to keep the source's size and fan out in a column 120px right of the source, below earlier variants."
+          "description": "Position and size; omit to keep the source's size and place the variant beside the source, below earlier ones."
         },
         "commitMessage": {
           "type": "string",
@@ -1488,7 +1488,7 @@
             "y"
           ],
           "additionalProperties": false,
-          "description": "First cell's position and size. Omit to place the grid right of the source at the source's size."
+          "description": "First cell's position and size. Omit to place the grid beside the source at the source's size."
         },
         "idempotencyKey": {
           "type": "string",

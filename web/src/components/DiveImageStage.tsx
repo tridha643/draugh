@@ -2,8 +2,24 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type RefOb
 import { containBox } from "../engine/diveInk";
 import type { Card, ImageContent } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
-import { cardImageWorldBox, isOpenableImage } from "../primitives/ImageCard";
+import { cardImageWorldBox, isOpenableImage, usePicture } from "../primitives/ImageCard";
 import { Icon } from "../primitives/icons";
+
+function DiveImageFoot({ caption, url }: { readonly caption: string | undefined; readonly url: string | undefined }): ReactElement | null {
+  const openable = url !== undefined && isOpenableImage(url);
+  if (!caption && !openable) return null;
+  return (
+    <figcaption className="dive-image__foot">
+      <span className="dive-image__caption">{caption}</span>
+      {openable && (
+        <button type="button" className="dive-image__open" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
+          <Icon name="external" size={14} />
+          Open full image
+        </button>
+      )}
+    </figcaption>
+  );
+}
 
 export function DiveImageStage({
   card,
@@ -16,45 +32,26 @@ export function DiveImageStage({
   readonly imgRef: RefObject<HTMLImageElement | null>;
   readonly onLayout: () => void;
 }): ReactElement {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (image === undefined) return <p className="image-pending">Loading {card.title}…</p>;
-  if (image === null)
-    return (
-      <div className="dive-image__frame">
-        <p className="image-card__missing">Couldn’t load this image.</p>
-      </div>
-    );
-  const broken = failedUrl === image.url;
-  const openable = !broken && isOpenableImage(image.url);
+  const { loading, failure, shown, onError } = usePicture(image);
   return (
     <figure className="dive-image">
       <div className="dive-image__frame">
-        {broken ? (
-          <p className="image-card__missing">Image unavailable — the asset may have been removed.</p>
-        ) : (
+        {loading && <p className="image-pending">Loading {card.title}…</p>}
+        {failure && <p className="image-card__missing">{failure}</p>}
+        {shown && (
           <img
             ref={imgRef}
             className="dive-image__img"
-            src={image.url}
-            alt={image.alt || image.caption || card.title}
+            src={shown.url}
+            alt={shown.alt || shown.caption || card.title}
             draggable={false}
             referrerPolicy="no-referrer"
             onLoad={onLayout}
-            onError={() => setFailedUrl(image.url)}
+            onError={onError}
           />
         )}
       </div>
-      {(image.caption || openable) && (
-        <figcaption className="dive-image__foot">
-          <span className="dive-image__caption">{image.caption}</span>
-          {openable && (
-            <button type="button" className="dive-image__open" onClick={() => window.open(image.url, "_blank", "noopener,noreferrer")}>
-              <Icon name="external" size={14} />
-              Open full image
-            </button>
-          )}
-        </figcaption>
-      )}
+      <DiveImageFoot caption={image?.caption} url={shown?.url} />
     </figure>
   );
 }

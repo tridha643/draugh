@@ -136,7 +136,7 @@ const rotatedShapeBounds = (shape: CanvasShape): Bounds => {
   return { x: cx - w / 2, y: cy - h / 2, w, h };
 };
 
-export const cardObstacles = (board: Scene): ReadonlyArray<Bounds> => [
+const cardObstacles = (board: Scene): ReadonlyArray<Bounds> => [
   ...board.cards.map((card) => card.frame),
   ...board.canvasFrames.map(normalizedBounds),
   ...board.canvasShapes.map(rotatedShapeBounds),
@@ -158,7 +158,12 @@ const openSlot = (frames: ReadonlyArray<Bounds>, x: number, top: number, size: S
   return y;
 };
 
-export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | null, size: Size) => {
+export const autoCardOrigin = (
+  frames: ReadonlyArray<Bounds>,
+  parent: Bounds | null,
+  size: Size,
+  grandparent: Bounds | null = null,
+) => {
   if (frames.length === 0) return { x: 0, y: 0 };
   if (parent === null) {
     return {
@@ -169,9 +174,20 @@ export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | n
   const isFull = (y: number) => y !== parent.y && y + size.h > parent.y + MAX_COLUMN_H;
   const right = parent.x + parent.w + CARD_GUTTER;
   const step = size.w + CARD_GUTTER;
-  for (const x of [right, parent.x - step, ...frames.map((_, i) => right + step * i)]) {
+  const left = parent.x - step;
+  // why: a branch grows away from its grandparent, or a child would land under it with a link that runs backwards.
+  const leftward = grandparent !== null && grandparent.x > parent.x;
+  const outward = frames.map((_, i) => (leftward ? left - step * i : right + step * i));
+  for (const x of grandparent === null ? [right, left, ...outward] : outward) {
     const y = openSlot(frames, x, parent.y, size);
     if (!isFull(y)) return { x, y };
   }
-  return { x: right, y: openSlot(frames, right, parent.y, size) };
+  const x = leftward ? left : right;
+  return { x, y: openSlot(frames, x, parent.y, size) };
+};
+
+export const childOrigin = (board: Scene, parentId: string | undefined, size: Size) => {
+  const frameOf = (id: string | undefined) => board.cards.find((card) => card.id === id)?.frame ?? null;
+  const grandparent = frameOf(board.edges.find((edge) => edge.to === parentId)?.from);
+  return autoCardOrigin(cardObstacles(board), frameOf(parentId), size, grandparent);
 };

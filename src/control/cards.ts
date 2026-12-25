@@ -13,7 +13,7 @@ import { CardId } from "../domain/board-ids.ts";
 import { forkCardId } from "../domain/card-meta.ts";
 import type { CardRecord, Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
-import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.ts";
+import { childOrigin, type Scene } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
@@ -50,10 +50,10 @@ const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Calle
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-const autoPlacement = (board: Scene, parentId: CardId | undefined, size: Frame): Frame => {
-  const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
-  return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
-};
+const autoPlacement = (board: Scene, parentId: CardId | undefined, size: Frame): Frame => ({
+  ...size,
+  ...childOrigin(board, parentId, size),
+});
 
 const writeInput = (
   id: CardId,
