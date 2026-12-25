@@ -1366,15 +1366,21 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.deepEqual(await listen("b", null), { isReceiver: false, seq: 0 });
       later(1);
       assert.deepEqual(await listen("b", 0), { isReceiver: true, seq: 0 });
-      later(60);
+      later(90);
       assert.deepEqual(await listen("c", null), { isReceiver: true, seq: 1 });
+      await save();
+      later(90);
+      assert.deepEqual(await listen("d", 9), { isReceiver: true, seq: 9 });
+      assert.deepEqual(await listen("e", 9), { isReceiver: false, seq: 1 });
     });
 
     it("saving that a session still listens, but not on every poll", async () => {
-      const { listen, hand, later, heardAt } = open();
+      const { h, listen, hand, later, heardAt } = open();
       await listen("a", 0);
       later(14);
+      const queries = vi.spyOn(h.sqlStorage.sql, "exec");
       await listen("a", 0);
+      assert.deepEqual(queries.mock.calls.filter(([query]) => query.startsWith("INSERT")), []);
       assert.equal(heardAt(), 0);
       later(1);
       await listen("b", 0);
@@ -1384,6 +1390,9 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       later(1);
       await hand("a", 0);
       assert.equal(heardAt(), 16);
+      later(20);
+      await listen("a", 0);
+      assert.equal(heardAt(), 36);
     });
 
     it("forgetting it when the board is deleted", async () => {
