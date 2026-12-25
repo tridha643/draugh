@@ -8,6 +8,7 @@ import { createR2AssetStore } from "./r2-assets.mjs";
 import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
+import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 
 import { DraughWorkspaceDO } from "./worker.mjs";
 
@@ -482,6 +483,16 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal(render("</body></html>"), `${open}</body></html>`);
   });
 
+  it("puts the theme in its own sheet for every kind of Card", () => {
+    const contents = { html: "<main>Plan</main>", md: "# Plan", diff: "+a", json: "{}", shader: "void main() {}", trace: "" };
+    for (const [kind, content] of Object.entries(contents)) {
+      const html = renderSandboxHtml({ id: "plan", kind, title: "Plan", content }, "peach", "https://draugh.example.workers.dev");
+      assert.ok(html.includes(`<style id="desk-palette">${paletteCss("peach")}</style>`), kind);
+    }
+    const card = (content) => renderSandboxHtml({ id: "plan", kind: "html", content }, "peach", "https://draugh.example.workers.dev");
+    assert.equal(card(undefined), card(""));
+  });
+
   it("connects a Card's scrolling and input to the Board only inside an app frame", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -493,10 +504,11 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const html = await (await h.req(path)).text();
       const listeners = { message: [], wheel: [], keydown: [], click: [] };
       const posts = [];
+      const paletteSheet = { textContent: /<style id="desk-palette">([^<]*)/.exec(html)?.[1] };
       const parent = { postMessage: (message, target) => posts.push({ ...message, target }) };
       const addEventListener = (type, run) => listeners[type]?.push(run);
       const page = {
-        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener },
+        document: { readyState: "loading", body: null, documentElement: { scrollHeight: 900, dataset: {} }, addEventListener, getElementById: (id) => (id === "desk-palette" ? paletteSheet : null) },
         addEventListener,
         name,
         setTimeout: (run) => run(),
@@ -513,7 +525,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
         for (const run of listeners[type]) run({ preventDefault: () => (prevented = true), cancelable: true, timeStamp: 1000, ...event });
         return prevented;
       };
-      return { page, posts, listeners, send, parent, types: () => posts.map((post) => post.type) };
+      return { page, posts, listeners, send, parent, paletteSheet, types: () => posts.map((post) => post.type) };
     };
 
     const board = await open("/s/plan?palette=night&rev=1");
@@ -533,7 +545,9 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     board.send("message", { source: board.parent, origin, data: { type: "desk:board-input", on: true } });
     assert.deepEqual([board.send("wheel", wheel), board.send("keydown", space)], [true, true]);
     assert.deepEqual(board.types().slice(posted), ["desk:wheel", "desk:key"]);
+    assert.equal(board.paletteSheet.textContent, paletteCss("night"));
     board.send("message", { source: board.parent, origin, data: { type: "desk:palette", palette: "peach" } });
+    assert.equal(board.paletteSheet.textContent, paletteCss("peach"));
     assert.equal(board.page.document.documentElement.dataset.palette, "peach");
 
     const [, src, name] = /<iframe src="([^"]+)".* name="([^"]+)"/.exec(await (await h.req("/p/plan")).text());
