@@ -7,18 +7,19 @@ import { containBox } from "../engine/diveInk";
 import type { Card, ImageContent } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 
-export function useImageContent(card: Card): ImageContent | undefined {
-  const [loaded, setLoaded] = useState<{ readonly key: string; readonly image: ImageContent | undefined } | null>(null);
+export function useImageContent(card: Card): ImageContent | null | undefined {
+  const [loaded, setLoaded] = useState<{ readonly key: string; readonly image: ImageContent | null } | null>(null);
   const key = `${card.id}:${card.rev}`;
   useEffect(() => {
     if (card.kind !== "image" || card.image) return;
     let alive = true;
     fetch(cardRawUrl(card))
       .then((res) => (res.ok ? res.json() : null))
-      .then((detail: { readonly content?: string } | null) => {
-        if (alive && detail?.content) setLoaded({ key, image: parseImageContent(detail.content) });
-      })
-      .catch(() => undefined);
+      .then((detail: { readonly content?: string } | null) => (detail?.content ? (parseImageContent(detail.content) ?? null) : null))
+      .catch(() => null)
+      .then((image) => {
+        if (alive) setLoaded({ key, image });
+      });
     return () => {
       alive = false;
     };
@@ -49,7 +50,7 @@ interface ImageCardProps {
 export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed }: ImageCardProps): ReactElement {
   const image = useImageContent(card);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const broken = image !== undefined && failedUrl === image.url;
+  const broken = image != null && failedUrl === image.url;
   const { x, y, w, h } = card.frame;
   return (
     <div
@@ -73,7 +74,8 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
       </div>
       <div className="card-body card-body--image">
         <div className="image-card__frame">
-          {!image && <span className="image-pending">Loading image…</span>}
+          {image === undefined && <span className="image-pending">Loading image…</span>}
+          {image === null && <span className="image-card__missing">Couldn’t load this image.</span>}
           {image && broken && <span className="image-card__missing">Image unavailable — the asset may have been removed.</span>}
           {image && !broken && isOpenableImage(image.url) && (
             <img className="image-card__img" src={image.url} alt={image.alt || image.caption || card.title} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(image.url)} />

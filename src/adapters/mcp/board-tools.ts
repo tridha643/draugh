@@ -36,7 +36,7 @@ export const listProjectsTool = defineTool({
   name: "list_projects",
   title: "List projects",
   description:
-    "Find project and board IDs across the workspace, including settled boards, card counts and open mark counts. Pass boardId on a board tool to target that board for one call.",
+    "Find project and board IDs across the workspace, including settled boards, card counts, open mark counts and the url to give the human. Pass boardId on a board tool to target that board for one call.",
   hints: READ_ONLY,
   scope: "read",
   input: NoArgs,
@@ -61,7 +61,7 @@ export const createBoardTool = defineTool({
   name: "create_board",
   title: "Create board",
   description:
-    "Create an empty board under a projectId from list_projects. Returns the new board summary. Pass its id as boardId on subsequent calls. The session default stays unchanged.",
+    "Create an empty board under a projectId from list_projects. Returns the new board summary with the url to give the human. Pass its id as boardId on subsequent calls. The session default stays unchanged.",
   hints: LOCAL_CREATE,
   scope: "write",
   input: Schema.Struct({
@@ -71,6 +71,20 @@ export const createBoardTool = defineTool({
   }),
   recover: { conflict: "A board with that id exists. Call list_projects, then pick another id or omit id." },
   run: async (a, _h, caller, workspace) => jsonResult(await workspace.createBoard(a, caller)),
+});
+
+export const renameBoardTool = defineBoardTool({
+  name: "rename_board",
+  title: "Rename board",
+  description: "Change a board's name. Its id, link and contents stay the same.",
+  hints: LOCAL_UPDATE,
+  scope: "edit",
+  input: Schema.Struct({
+    boardId: BoardIdArg,
+    name: CreateBoardRequest.fields.name.annotate({ description: "New board name, 1-80 characters." }),
+  }),
+  run: async ({ name }, _h, caller, workspace, boardId) =>
+    jsonResult(await workspace.updateBoard(boardId, { name }, caller)),
 });
 
 export const settleBoardTool = defineBoardTool({

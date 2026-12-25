@@ -151,7 +151,7 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 41 tools share one handler contract with the HTTP API.
+The 42 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
@@ -160,7 +160,7 @@ The 41 tools share one handler contract with the HTTP API.
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |
 | Assets | `upload_asset` |
-| Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `settle_board` |
+| Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `rename_board`, `settle_board` |
 | History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |
 | Webhooks | `register_webhook`, `delete_webhook` |
 

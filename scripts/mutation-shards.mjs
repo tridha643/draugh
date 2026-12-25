@@ -22,6 +22,7 @@ import { changedLines } from "./changed-lines.mjs";
 import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
 
 const RESULTS = ".fallow/mutation/results.json";
+const REPORT = ".fallow/mutation/last-report.json";
 
 function runFallow(args, options) {
   const fallow = dirname(createRequire(import.meta.url).resolve("fallow/package.json"));
@@ -45,16 +46,21 @@ function plan(scope, diff) {
   return planShards(JSON.parse(raw), { durations });
 }
 
-function runShard(shard, concurrency) {
+function runShard(shard, concurrency, timeBudget) {
   const dir = mkdtempSync(join(tmpdir(), "fallow-shard-"));
   const diffFile = join(dir, "shard.diff");
   try {
     writeFileSync(diffFile, shardDiff(shard));
     const verdicts = ["--verdicts", "mutation-verdicts.json"];
-    runFallow(
-      ["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, "--concurrency", concurrency],
-      { stdio: "inherit" },
-    );
+    const limits = ["--concurrency", concurrency, "--time-budget", timeBudget];
+    runFallow(["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, ...limits], {
+      stdio: "inherit",
+    });
+    // Fallow exits 0 when time runs out, even with mutants left to test.
+    const { completion, summary } = JSON.parse(readFileSync(REPORT, "utf8"));
+    if (completion.reasons.includes("time-budget")) {
+      throw new Error(`${summary.counts.pending} mutants not tested in ${timeBudget}. Re-run this job to continue.`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -68,11 +74,12 @@ const { values } = parseArgs({
     "run-shard": { type: "boolean", default: false },
     merge: { type: "string" },
     concurrency: { type: "string", default: "4" },
+    "time-budget": { type: "string", default: "15m" },
   },
 });
 
 if (values["run-shard"]) {
-  runShard(JSON.parse(process.env.SHARD_JSON), values.concurrency);
+  runShard(JSON.parse(process.env.SHARD_JSON), values.concurrency, values["time-budget"]);
 } else if (values.merge) {
   const caches = globSync(join(values.merge, "**/results.json")).map(readResults);
   mkdirSync(dirname(RESULTS), { recursive: true });

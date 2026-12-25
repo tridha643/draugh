@@ -251,7 +251,7 @@
             "y"
           ],
           "additionalProperties": false,
-          "description": "Position and size in world units. Omit on create to let the server place the card, and on updates to keep its position. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h."
+          "description": "Position and size in world units. Omit on create: the server spreads children around their parent, clear of each other. A height is only known once the card renders, so cards you place by hand tend to overlap. Omit on updates to keep the position. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h."
         },
         "edges": {
           "type": "array",
@@ -3843,7 +3843,7 @@
   {
     "name": "list_projects",
     "title": "List projects",
-    "description": "Find project and board IDs across the workspace, including settled boards, card counts and open mark counts. Pass boardId on a board tool to target that board for one call.",
+    "description": "Find project and board IDs across the workspace, including settled boards, card counts, open mark counts and the url to give the human. Pass boardId on a board tool to target that board for one call.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -3902,7 +3902,7 @@
   {
     "name": "create_board",
     "title": "Create board",
-    "description": "Create an empty board under a projectId from list_projects. Returns the new board summary. Pass its id as boardId on subsequent calls. The session default stays unchanged.",
+    "description": "Create an empty board under a projectId from list_projects. Returns the new board summary with the url to give the human. Pass its id as boardId on subsequent calls. The session default stays unchanged.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3945,6 +3945,53 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "rename_board",
+    "title": "Rename board",
+    "description": "Change a board's name. Its id, link and contents stay the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Target board ID from list_projects.",
+          "examples": [
+            "main"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 80
+                }
+              ],
+              "description": "New board name, 1-80 characters."
+            }
+          ]
+        }
+      },
+      "required": [
+        "boardId",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Rename board",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": false
     }
   },
