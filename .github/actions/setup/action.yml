@@ -65,10 +65,6 @@ runs:
         tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
         echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/pnpm/pnpm" --dir "${{ inputs.dir }}" install --frozen-lockfile
-    - name: Install Chromium for the PDF tests
-      if: inputs.postgres != ''
-      shell: bash
-      run: pnpm exec playwright install --only-shell chromium
     - name: Wait for Postgres
       if: inputs.postgres != ''
       shell: bash
