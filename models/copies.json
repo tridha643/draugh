@@ -50,7 +50,8 @@
     "models/card-writes.tla.ts": "e7883f53fc3d"
   },
   "cloudflare-assets": {
-    "scripts/cloudflare/r2-assets.mjs#evictLruForSize": "b4d0a9974ce8",
+    "scripts/cloudflare/r2-assets.mjs#evictLruForSize": "6d16d5482a6c",
+    "src/adapters/cloudflare/evictions.ts#workerEvictions": "d06d70fdfd46",
     "scripts/cloudflare/r2-assets.mjs#store": "781620374ff7",
     "scripts/cloudflare/r2-assets.mjs#upload": "ce6a87c7b262",
     "models/cloudflare-assets.tla.ts": "ab542f843019"

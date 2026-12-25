@@ -1,4 +1,4 @@
-// why: R2 calls leave the Durable Object, so each takes effect in one step and returns in another. Not checked: reads, hashing, failed R2 calls and a Durable Object restart.
+// why: R2 calls leave the Durable Object, so each takes effect in one step and returns in another. Not checked: which files Cards use, reads, hashing, failed R2 calls and a Durable Object restart.
 type Uploader = "a" | "b";
 type Asset = "x" | "y" | "z";
 interface Job {
