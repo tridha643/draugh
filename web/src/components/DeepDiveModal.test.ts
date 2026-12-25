@@ -155,6 +155,7 @@ describe("DeepDiveModal", () => {
           onExpand: () => undefined,
           onInspect: () => undefined,
           onPicked: () => undefined,
+          onMark: () => undefined,
           onFork: () => undefined,
           onEscape: () => undefined,
           onPrompt: () => undefined,

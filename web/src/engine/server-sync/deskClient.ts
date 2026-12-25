@@ -21,6 +21,7 @@ import { LayoutJournal } from "./layoutJournal";
 import { WriteOutbox } from "./writeOutbox";
 import { FrameWriteQueue } from "./frameWriteQueue";
 import { openLiveFeed } from "./liveFeed";
+import type { CardTextChange } from "./cardText";
 import { CardPropsWriter } from "./cardPropsWriter";
 import { NoteWriteQueue } from "./noteWriteQueue";
 import { ReviewSubmitter } from "./reviewSubmitter";
@@ -125,6 +126,15 @@ export class DeskClient {
       "Idempotency-Key": idempotencyKey,
     });
     return result !== null;
+  }
+
+  async readCardText(card: Card) {
+    if (!this.#mayRequest("PUT") || card.kind !== "html" || card.component || card.srcdoc) return null;
+    return (await import("./cardText")).readCardText(this.#outbox, card);
+  }
+
+  async writeCardText(change: CardTextChange) {
+    return (await import("./cardText")).writeCardText(this.#outbox, change);
   }
 
   applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {

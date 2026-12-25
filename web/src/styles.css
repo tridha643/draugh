@@ -1,4 +1,5 @@
 @import "./components/frameShortcut.css";
+@import "./primitives/textEditor.css";
 @import "./components/inspector.css";
 
 /* Excalifont: OFL-1.1, see assets/fonts/Excalifont-OFL.txt */

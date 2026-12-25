@@ -147,6 +147,7 @@ export function CanvasStage({
         onFork={insertions.onFork}
         onEscape={sel.onCardEscape}
         onPrompt={notes.onCardPrompt}
+        onMark={notes.onPicked}
         onNotify={onNotify}
         onContentHeight={onContentHeight}
         onAnchorLayout={anchors.onAnchorLayout}

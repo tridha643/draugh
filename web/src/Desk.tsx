@@ -9,14 +9,12 @@ import { DEFAULT_BOARD_SLUG } from "../../src/domain/identifiers";
 import { findTrustedSourceFrame } from "./engine/frameTrust";
 import { parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
-import { activeHost, createDefaultRouter, portalTarget } from "./host";
+import { activeHost, createDefaultRouter, hasOpenDialog, portalTarget } from "./host";
 import {
   ACTIVE_BOARD_KEY,
   DRAWER_MAX_PX,
   SEED_WORKSPACE,
   adjacentBoardId,
-  boardJumpIndex,
-  boardOrder,
   boardSwitchStep,
   markSeen,
   nextUnread,
@@ -27,7 +25,7 @@ import {
 } from "./engine/workspace";
 import { WorkspaceClient } from "./engine/workspaceClient";
 import { readStoredValue, writeStoredValue } from "./deskStorage";
-import { isTypingTarget } from "./typingTarget";
+import { blocksWorkspaceShortcut, boardJumpTarget } from "./hooks/workspaceShortcuts";
 import { useSidebarOpen } from "./useSidebarOpen";
 import { useWorkspaceEdits } from "./useWorkspaceEdits";
 import { useWorkspacePalette } from "./useWorkspacePalette";
@@ -142,10 +140,9 @@ export function Desk(): ReactElement {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      const jump = boardJumpIndex(e);
-      const target = jump === null ? null : (boardOrder(groupsRef.current)[jump] ?? null);
+      const target = boardJumpTarget(e, groupsRef.current);
       const step = boardSwitchStep(e);
-      if ((target === null && step === 0) || isTypingTarget(e.target)) return;
+      if ((target === null && step === 0) || blocksWorkspaceShortcut(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (target !== null) setChosenBoard(target);
@@ -157,7 +154,7 @@ export function Desk(): ReactElement {
       const frame = findTrustedSourceFrame(e, portalTarget().querySelectorAll("iframe"), sandboxOrigin());
       if (frame === null) return;
       if (msg.kind === "asset") void sendCardAsset(frame.contentWindow, msg.path);
-      else switchBoard(msg.step);
+      else if (!hasOpenDialog()) switchBoard(msg.step);
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("message", onMessage);

@@ -2,7 +2,7 @@ import type { RigHandle } from "../engine/rigHandles";
 import type { Tool } from "../types";
 
 export const ENGAGED_HINT = "Interacting with the card · Esc to exit";
-export const INSPECT_HINT = "Click an element to measure · Esc to cancel";
+export const INSPECT_HINT = "Pick an element · Esc to cancel";
 export const RESIZE_HINT = "Shift ratio · Alt center";
 export const RIG_HINTS: Partial<Record<RigHandle, string>> = {
   rotate: "Shift snaps 15°",
