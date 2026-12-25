@@ -33,6 +33,7 @@ interface ArtifactCardProps {
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
+  readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
   readonly onEscape: (id: string) => void;
   readonly onPrompt: (id: string, text: string) => void;
@@ -59,6 +60,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onExpand,
   onInspect,
   onPicked,
+  onMark,
   onFork,
   onEscape,
   onPrompt,
@@ -77,7 +79,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
   const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
-  const edit = useTextEdit(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onApplied, onNotify });
+  const edit = useTextEdit(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onMark, onApplied, onNotify });
   const { x, y, w, h } = card.frame;
   const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {

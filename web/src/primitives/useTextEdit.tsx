@@ -18,12 +18,13 @@ interface TextEditOptions {
   readonly previewing: boolean;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
+  readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onApplied: () => void;
   readonly onNotify: (text: string) => void;
 }
 
 export function useTextEdit(card: Card, options: TextEditOptions) {
-  const { client, inspecting, previewing, onInspect, onPicked, onApplied, onNotify } = options;
+  const { client, inspecting, previewing, onInspect, onPicked, onMark, onApplied, onNotify } = options;
   const [armed, setArmed] = useState<Card | null>(null);
   const [target, setTarget] = useState<TextPick | null>(null);
   useEffect(() => {
@@ -54,7 +55,7 @@ export function useTextEdit(card: Card, options: TextEditOptions) {
           onApplied={onApplied}
           onMark={() => {
             close();
-            onPicked(card.id, target.picked);
+            if (!client.readonly) onMark(card.id, target.picked);
           }}
         />
       </Suspense>

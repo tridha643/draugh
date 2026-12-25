@@ -39,6 +39,7 @@ function renderCard(client: DeskClient, id: string, rev: number, inspecting = fa
     onExpand: noop,
     onInspect: noop,
     onPicked,
+    onMark: noop,
     onFork: noop,
     onEscape: noop,
     onPrompt: noop,
@@ -173,6 +174,7 @@ it("hands each bridge message from its own frame to the matching card callback",
     onExpand: noop,
     onInspect: record("inspect"),
     onPicked: record("picked"),
+    onMark: noop,
     onFork: noop,
     onEscape: record("escape"),
     onPrompt: record("prompt"),
@@ -640,6 +642,7 @@ describe("editing static text", () => {
     const client = new DeskClient("", "demo");
     client.online = true;
     const mark = vi.fn();
+    const inspect = vi.fn();
     const refresh = vi.fn();
     const request = vi.fn().mockResolvedValueOnce(Response.json(raw));
     vi.stubGlobal("fetch", request);
@@ -649,12 +652,13 @@ describe("editing static text", () => {
         ...renderCard(client, "plan", rev, inspecting).props,
         card: { ...PLAN, srcdoc: undefined, url: "https://desk.test/s/plan", rev },
         onInspect: (id) => root.render(view(id !== null, rev)),
-        onPicked: mark,
+        onPicked: inspect,
+        onMark: mark,
         onApplied: refresh,
       });
     }
     show();
-    return { client, request, mark, refresh, show };
+    return { client, request, mark, inspect, refresh, show };
   };
   const preview = async () => {
     click("Edit text");
@@ -700,19 +704,20 @@ describe("editing static text", () => {
 
   it.each([{ ...source, rev: 2 }, { ...source, content: source.content.repeat(2) }, { ...source, truncated: true }])(
     "offers a Mark only on request when the source cannot be verified", async (raw) => {
-      const { request, mark } = setup(raw);
+      const { request, mark, inspect } = setup(raw);
       click("Edit text");
       bridge(pick);
       await vi.waitFor(() => expect(button("Leave a Mark")).toBeDefined());
       expect(mark).not.toHaveBeenCalled();
       click("Leave a Mark");
+      expect(inspect).not.toHaveBeenCalled();
       expect(mark).toHaveBeenCalledWith("plan", expect.objectContaining({ element: expect.objectContaining({ selector: "body > p" }) }));
       expect(request).toHaveBeenCalledTimes(1);
     },
   );
 
   it("keeps focus and wheel input off the canvas, and clears a natively closed edit", async () => {
-    const { mark } = setup();
+    const { inspect, mark } = setup();
     const wheel = vi.fn();
     host.addEventListener("wheel", wheel);
     await preview();
@@ -723,7 +728,8 @@ describe("editing static text", () => {
     expect(dialog()).toBeNull();
     click("Inspect element");
     bridge(pick);
-    expect(mark).toHaveBeenCalledOnce();
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(mark).not.toHaveBeenCalled();
   });
 
   it("restores a forced native close during a write and keeps Undo reachable", async () => {
@@ -774,11 +780,13 @@ describe("editing static text", () => {
   });
 
   it("rechecks write access at confirmation and hides editing on a read-only Board", async () => {
-    const { client, request, show } = setup();
+    const { client, request, show, mark } = setup();
     await preview();
     client.readonly = true;
     click("Save change");
-    await vi.waitFor(() => expect(button("Leave a Mark")).toBeDefined());
+    await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')).not.toBeNull());
+    expect(button("Leave a Mark")).toBeUndefined();
+    expect(mark).not.toHaveBeenCalled();
     click("Cancel");
     show();
     expect(button("Edit text")).toBeUndefined();

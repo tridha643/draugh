@@ -99,7 +99,7 @@ export default function TextEditor(props: EditorProps) {
         <span>Edit text · {card.title} · v{rev}</span>
         <button className="gen-dialog__close" disabled={busy} onClick={onClose}>{stage.step === "saved" ? "Done" : "Cancel"}</button>
       </header>
-      <EditorBody stage={shown} draft={draft} onDraft={setDraft} onStage={setStage} onWrite={write} onMark={onMark} />
+      <EditorBody stage={shown} draft={draft} onDraft={setDraft} onStage={setStage} onWrite={write} onMark={client.readonly ? undefined : onMark} />
     </dialog>,
     portalTarget(),
   );
@@ -111,17 +111,18 @@ interface BodyProps {
   onDraft: (text: string) => void;
   onStage: (stage: Stage) => void;
   onWrite: () => void;
-  onMark: () => void;
+  onMark: (() => void) | undefined;
 }
 
 function EditorBody({ stage, draft, onDraft, onStage, onWrite, onMark }: BodyProps) {
   switch (stage.step) {
     case "reading":
+      return <span role="status">Checking source…</span>;
     case "saving":
     case "undoing":
-      return <span role="status">{stage.step === "reading" ? "Checking source…" : "Saving…"}</span>;
+      return <span role="status">Saving…</span>;
     case "blocked":
-      return <><span role="alert">{stage.reason}</span><button className="gen-btn" onClick={onMark}>Leave a Mark</button></>;
+      return <><span role="alert">{stage.reason}</span>{onMark && <button className="gen-btn" onClick={onMark}>Leave a Mark</button>}</>;
     case "editing":
       return <TextDraft stage={stage} draft={draft} onDraft={onDraft} onStage={onStage} />;
     case "preview":

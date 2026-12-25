@@ -290,10 +290,10 @@
     "models/web-section-anchors.tla.ts": "fa9138d5665a"
   },
   "web-text-edit": {
-    "web/src/primitives/useTextEdit.tsx#useTextEdit": "7a0b31db9ae1",
+    "web/src/primitives/useTextEdit.tsx#useTextEdit": "38015468a9ee",
     "web/src/primitives/TextEditor.tsx#readTarget": "d29e46fa59f1",
-    "web/src/primitives/TextEditor.tsx#TextEditor": "1a5200ead298",
-    "web/src/primitives/TextEditor.tsx#EditorBody": "641ef60f087b",
+    "web/src/primitives/TextEditor.tsx#TextEditor": "1100bb14d30f",
+    "web/src/primitives/TextEditor.tsx#EditorBody": "f1a821e66959",
     "web/src/primitives/TextEditor.tsx#TextDraft": "75a59b5a0458",
     "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
     "src/control/cards.ts#editCard": "5e3fd2d7f4a0",
