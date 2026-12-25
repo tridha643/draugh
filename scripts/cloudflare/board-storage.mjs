@@ -7,7 +7,7 @@ import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
-import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
+import { workerMarkPage, workerReviewMarks } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
@@ -116,7 +116,7 @@ function slugId(raw, fallback) {
   const cleaned = String(raw ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
   return cleaned || `${fallback}-${Math.random().toString(36).slice(2, 8)}`;
@@ -230,7 +230,7 @@ function markSummary(mark) {
     author: mark.author || "owner@cloudflare",
     authorKind: mark.authorKind === "agent" ? "agent" : "human",
     ...workerMarkText(text),
-    target: mark.target || { cardId: null, x: 0, y: 0, w: 0, h: 0 },
+    target: { ...mark.target, cardId: markCardId(mark.target) },
     anchor: mark.anchor || { x: 0, y: 0 },
     strokeCount: listLen(mark.strokes),
     shapeCount: listLen(mark.shapes),
@@ -811,7 +811,7 @@ export function createWorkspaceStorage(storage) {
     return mark;
   }
 
-  return {
+  const workspace = {
     getBoardState,
     getCard,
     putCard,
@@ -1270,7 +1270,11 @@ export function createWorkspaceStorage(storage) {
           author: caller.instance,
           message: "submit feedback",
           recordSnapshot: false,
-          eventOf: (res, _s, now) => makeEvent("review.submitted", res.seq, now, caller, boardId, { markIds: res.markIds, message: typeof body?.message === "string" ? body.message : undefined }),
+          eventOf: ({ seq, markIds }, state, now) => {
+            const sent = state.marks.filter((mark) => markIds.includes(mark.id)).map(markSummary);
+            const message = typeof body?.message === "string" ? body.message.trim() : "";
+            return makeEvent("review.submitted", seq, now, caller, boardId, { markId: markIds[0] ?? null, markIds, ...workerReviewMarks(sent), ...(message ? { message } : {}) });
+          },
         },
       );
     },
@@ -1279,6 +1283,21 @@ export function createWorkspaceStorage(storage) {
       const rows = [...sql.exec("SELECT seq, event FROM board_events WHERE board_id = ? AND seq > ? ORDER BY seq ASC", boardId, Number(since) || 0)];
       const events = rows.map((r) => readStoredEvent(r.event)).filter((ev) => ev.instance !== excludeInstance);
       return { seq: getBoardState(boardId).seq, events };
+    },
+
+    /** What `pollBoardEvents` reads of a board on the main server. Any number of sessions can follow a board here. */
+    eventSource: {
+      board: async (boardId) => ({
+        boardGeneration: readRegistry().boards.find((board) => board.id === boardId)?.createdAt,
+        replayEvents: async (since, caller) => {
+          const { seq: head, events } = workspace.replayEvents(boardId, since, caller.kind === "human" ? null : caller.instance);
+          return { events, head, ...queryOne("SELECT MIN(seq) - 1 AS floor FROM board_events WHERE board_id = ?", boardId) };
+        },
+        listMarks: async (query) => workspace.listMarks(boardId, query, true),
+        snapshot: async () => getBoardState(boardId),
+      }),
+      listenForReviews: async (_boardId, { seq }) => ({ isReceiver: true, seq }),
+      handOverReviews: async () => true,
     },
 
     recentFeed(limit = 50) {
@@ -1440,4 +1459,5 @@ export function createWorkspaceStorage(storage) {
       ),
     removeAssetIndex: (name) => sql.exec("DELETE FROM asset_index WHERE name = ?", name),
   };
+  return workspace;
 }

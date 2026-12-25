@@ -1,7 +1,6 @@
 import { Duration, Effect, Stream } from "effect";
 import type { Caller, SubmitFeedbackRequest } from "../domain/api.ts";
-import type { MarkRecord } from "../domain/mark-record.ts";
-import { markDigest } from "../domain/events.ts";
+import { reviewMarks } from "../domain/events.ts";
 import type { SubmitFeedbackView } from "../domain/mark-views.ts";
 import { isPendingReviewMark } from "../ports/review.ts";
 import { EventBus } from "../ports/events.ts";
@@ -34,11 +33,6 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
-const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
-  const cards = new Set(marks.map((mark) => mark.target.cardId));
-  return cards.size === 1 ? (marks[0]?.target.cardId ?? null) : null;
-};
-
 export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;
@@ -56,15 +50,9 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
       const { seq, markIds, marks: sent } = submission;
       return {
         seq,
-        cardId: commonCardId(sent),
         markId: markIds[0] ?? null,
         markIds,
-        marks: sent.map((mark) => ({
-          ...markDigest(mark),
-          id: mark.id,
-          cardId: mark.target.cardId,
-          author: mark.author,
-        })),
+        ...reviewMarks(sent),
         ...(message === undefined ? {} : { message }),
       };
     },

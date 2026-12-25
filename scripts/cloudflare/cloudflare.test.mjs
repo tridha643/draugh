@@ -3,8 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { describe, it, onTestFinished, vi } from "vitest";
+import { followReviews } from "../../src/adapters/mcp/follow-reviews.ts";
 import { sandboxCsp } from "../../src/adapters/http/sandbox-csp.ts";
 import { createWorkspaceStorage } from "./board-storage.mjs";
+import { handleMcpPayload } from "./mcp.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
 import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
@@ -1068,6 +1070,103 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
     assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "review.submitted", "mark.resolved"]);
     assert.equal(h.broadcasts[1].event.message, review.message);
+  });
+
+  it("names the submitted Marks, their Card and the first Mark in a review event", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    for (const id of ["one", "two"]) await h.req(`/v1/cards/${id}`, { method: "PUT", body: "{}" });
+    const mark = async (text, target) => (await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ text, target }) })).json();
+    const submit = async (body) => {
+      await h.req("/v1/feedback/submit", { method: "POST", body: JSON.stringify(body) });
+      return h.broadcasts.at(-1).event;
+    };
+    const card = (id) => ({ ref: { kind: "card", id } });
+    const element = { selector: "h1", textSnippet: "Plan" };
+    const first = await mark("Bigger", { ...card("one"), element });
+    const second = await mark("Bolder", card("one"));
+    const review = await submit({ message: " Please fix " });
+    const digest = { status: "open", author: "owner@cloudflare", selector: null, snippet: null };
+    assert.deepEqual([review.cardId, review.markId, review.markIds, review.message], ["one", first.id, [first.id, second.id], "Please fix"]);
+    assert.deepEqual(review.marks, [
+      { ...digest, id: first.id, cardId: "one", text: "Bigger", selector: "h1", snippet: "Plan", ...card("one") },
+      { ...digest, id: second.id, cardId: "one", text: "Bolder", ...card("one") },
+    ]);
+
+    await mark("Here", card("two"));
+    const shape = { ref: { kind: "shape", id: "box" } };
+    const onShape = await mark("And here", shape);
+    const mixed = await submit({ message: " " });
+    assert.deepEqual([mixed.cardId, mixed.marks.map((item) => item.cardId), "message" in mixed], [null, ["two", null], false]);
+    assert.deepEqual(mixed.marks[1], { ...digest, id: onShape.id, cardId: null, text: "And here", ...shape });
+    const empty = await submit({});
+    assert.deepEqual([empty.cardId, empty.markId, empty.marks, "message" in empty], [null, null, [], false]);
+  });
+
+  it("feeds `draugh watch --marks` each review once, on every board", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const side = h.store.createBoard({ name: "Side,  v1.2" }).id;
+    const send = (path, body) => h.req(path, { method: "POST", body: JSON.stringify(body) });
+    const review = async (board, text) => {
+      await send(`/v1/marks?board=${board}`, { text });
+      await send(`/v1/feedback/submit?board=${board}`, {});
+    };
+    await review("main", "Before it watched");
+    const stop = new AbortController();
+    const notices = [];
+    const polled = vi.fn((url, init) => h.router(new Request(url, init)));
+    const watching = followReviews(
+      { baseUrl: "https://draugh.example.workers.dev", token: h.ownerToken, boardId: null, since: null, fetchImpl: polled, signal: stop.signal, reconnectMs: 5, boardRefreshMs: 5 },
+      (notice) => notices.push(notice),
+    );
+    onTestFinished(async () => { stop.abort(); await watching; });
+    await vi.waitFor(() => assert.ok(polled.mock.calls.filter(([url]) => url.endsWith("/mcp")).length > 4));
+    await review("main", "Bigger title");
+    await review(side, "Wrong colour");
+    await vi.waitFor(() => assert.equal(notices.length, 2));
+    const calls = polled.mock.calls.length;
+    await vi.waitFor(() => assert.ok(polled.mock.calls.length > calls + 8));
+    assert.equal(notices.length, 2);
+    const all = notices.join("\n");
+    assert.match(all, /on board main[\s\S]*Bigger title/);
+    assert.match(all, /on board side-v1-2[\s\S]*Wrong colour/);
+    assert.doesNotMatch(all, /Before it watched/);
+  });
+
+  it("polls events with the main server's cursors, names and permissions", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { token } = await h.store.issueGrant({ instance: "helper@test", write: true }, "owner@cloudflare");
+    const poll = async (params, authorization = `Bearer ${h.ownerToken}`) => {
+      const reply = await h.req("/mcp", { method: "POST", headers: { authorization }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params }) });
+      return reply.json();
+    };
+    const name = "draugh.card.written";
+    const { result: start } = await poll({ name });
+    assert.deepEqual([start.events, start.cursor, start.truncated], [[], "0", false]);
+    await h.req("/v1/cards/one", { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ kind: "md", title: "One" }) });
+    const { result } = await poll({ name, cursor: start.cursor });
+    assert.deepEqual([result.events.map((event) => [event.name, event.data.cardId, event.data.card]), result.cursor], [[[name, "one", { title: "One", kind: "md" }]], "1"]);
+    assert.equal(result.boardGeneration, start.boardGeneration);
+    assert.ok(result.boardGeneration);
+    assert.deepEqual((await poll({ name, cursor: "0" }, `Bearer ${token}`)).result.events, []);
+    const unknown = await poll({ name: "draugh.nothing" });
+    assert.deepEqual([unknown.jsonrpc, unknown.id, unknown.error.code], ["2.0", 1, -32023]);
+    await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ text: "Look" }) });
+    const { result: marked } = await poll({ name: "draugh.mark.created", cursor: "0" });
+    assert.deepEqual(marked.events.map((event) => event.data.mark.text), ["Look"]);
+
+    const side = h.store.createBoard({ name: "Side" }).id;
+    h.sqlStorage.sql.exec("UPDATE workspace_meta SET registry = json_set(registry, '$.boards[1].createdAt', 'later')");
+    assert.equal((await poll({ name, arguments: { boardId: side } })).result.boardGeneration, "later");
+    assert.equal((await poll({ name, arguments: { boardId: "gone" } })).error.message, "board gone not found");
+    const noRead = { store: h.store, caller: { kind: "agent", instance: "helper@test", scopes: new Set(["write"]) } };
+    await assert.rejects(handleMcpPayload({ jsonrpc: "2.0", id: 1, method: "events/poll", params: { name } }, noRead), { status: 403 });
+    h.sqlStorage.sql.exec("DELETE FROM board_events WHERE seq = 2");
+    h.sqlStorage.sql.exec("UPDATE board_events SET seq = 9");
+    assert.equal((await poll({ name, cursor: "7" })).result.truncated, true);
+    assert.equal((await poll({ name, cursor: "8" })).result.truncated, false);
   });
 
   it("replays reviews saved under their old event name as review.submitted", async () => {
