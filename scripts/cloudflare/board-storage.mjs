@@ -11,7 +11,7 @@ import { canvasLockProblem, canvasProblem, layoutProblem, withoutOrphans } from 
 import {
   newFrames, newPrimitives, newShapes, readableCanvas, settledShapes, strayPatchProblem, workerCanvasEdit, workerCanvasSave, workerDrawing,
 } from "../../src/adapters/cloudflare/canvas-edits.ts";
-import { isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
+import { isBoardId, isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { boardNotFound, listenForReviews } from "../../src/adapters/cloudflare/review-receivers.ts";
 import { isWorkerRepin, workerMarkState } from "../../src/adapters/cloudflare/mark-state.ts";
@@ -899,12 +899,14 @@ export function createWorkspaceStorage(storage) {
       });
     },
 
-    createBoard({ projectId = DEFAULT_PROJECT_ID, name }) {
+    createBoard({ projectId = DEFAULT_PROJECT_ID, name, id: requestedId }) {
       const cleanName = boardName(name);
+      if (requestedId !== undefined && !isBoardId(requestedId)) throw new StorageError(400, "bad_request", "invalid board id");
       return storage.transactionSync(() => {
         const registry = readRegistry();
         if (!registry.projects.some((p) => p.id === projectId)) throw new StorageError(404, "not_found", `project ${projectId} not found`);
-        const id = workerBoardId(cleanName, registry.boards);
+        const id = requestedId ?? workerBoardId(cleanName, registry.boards);
+        if (registry.boards.some((b) => b.id === id)) throw new StorageError(409, "conflict", `Board ${id} already exists`);
         const board = { id, projectId, name: cleanName, settled: false, createdAt: new Date().toISOString() };
         registry.boards.push(board);
         writeRegistry(registry);
@@ -1489,6 +1491,7 @@ export function createWorkspaceStorage(storage) {
       return Boolean(queryOne("DELETE FROM auth_grants WHERE instance = ? RETURNING instance", instance)) || cancelled;
     },
 
+    cardContents: () => [...sql.exec("SELECT state FROM boards")].flatMap(({ state }) => readStoredBoard(state).cards.map((card) => card.content)),
     listAssetIndex: () => [...sql.exec("SELECT name, mime, size, created_at, accessed_at FROM asset_index ORDER BY accessed_at ASC")],
     getAssetIndex: (name) => queryOne("SELECT name, mime, size, created_at, accessed_at FROM asset_index WHERE name = ?", name),
     touchAssetIndex: (name, nowMs = Date.now()) => sql.exec("UPDATE asset_index SET accessed_at = ? WHERE name = ?", nowMs, name),

@@ -1457,6 +1457,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(projects, [stem, `${stem}-2`, "project"]);
   });
 
+  it("creates a Board under the id it was asked for, as the main server does", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const create = (body) => h.req("/v1/boards", { method: "POST", body: JSON.stringify(body) });
+    const made = await create({ name: "Launch plan", id: "launch_1" });
+    assert.deepEqual([made.status, (await made.json()).id], [201, "launch_1"]);
+    await failure(create({ name: "Other", id: "launch_1" }), 409, "conflict", "Board launch_1 already exists");
+    await failure(create({ name: "Other", id: "Bad Id" }), 400, "bad_request", "invalid board id");
+    const call = async (method, params) =>
+      (await (await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()).result;
+    const { content } = await call("tools/call", { name: "create_board", arguments: { name: "From an agent", id: "agent-board" } });
+    assert.equal(JSON.parse(content[0].text).id, "agent-board");
+    const { description, inputSchema } = (await call("tools/list", {})).tools.find((tool) => tool.name === "create_board");
+    const text = { type: "string" };
+    assert.deepEqual([description, inputSchema.properties, inputSchema.required], ["Create a new board inside a project.", { name: text, projectId: text, id: text }, ["name"]]);
+  });
+
   it("polls events with the main server's cursors, names and permissions", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());
@@ -1689,6 +1706,29 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("keeps files that Cards on any Board still use when space runs out", async () => {
+    const h = makeHarness({ budgetBytes: 12 });
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = (byte) => h.assets.upload(new Uint8Array(6).fill(byte), "image/png");
+    const side = h.store.createBoard({ name: "Side" }).id;
+    const show = (board, id, url) =>
+      h.req(`/v1/cards/${id}?board=${board}`, { method: "PUT", body: JSON.stringify({ kind: "html", title: id, content: `<img src="${url}">`, baseVersion: null, idempotencyKey: id }) });
+    const readCards = vi.spyOn(h.store, "cardContents");
+    const used = await upload(1);
+    const unused = await upload(2);
+    assert.equal(readCards.mock.calls.length, 0);
+    assert.equal((await show(side, "photo", used.url)).status, 200);
+    h.store.touchAssetIndex(used.name, 1);
+    const next = await upload(3);
+    assert.deepEqual([...h.bucket.map.keys()].toSorted(), [used.name, next.name].toSorted());
+    assert.equal((await h.req(unused.url)).status, 404);
+    assert.equal((await show("main", "photo2", next.url)).status, 200);
+    await assert.rejects(upload(4), {
+      status: 413, code: "payload_too_large", message: "the workspace asset budget of 12 bytes is held by assets cards still reference",
+    });
+    assert.deepEqual([...h.bucket.map.keys()].toSorted(), [used.name, next.name].toSorted());
   });
 
   it("takes the main server's upload types and still opens files it used to take", async () => {
