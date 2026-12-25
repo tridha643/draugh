@@ -43,6 +43,7 @@ import {
   NotFoundError,
   UnavailableError,
 } from "../src/ports/errors.ts";
+import { layoutConflict, placedFrame } from "../src/ports/layout.ts";
 import { resolveSubmittedMarks } from "../src/ports/review.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import {
@@ -398,18 +399,17 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       ),
     ),
   placeCard: (id, patch, author) =>
-    Effect.suspend(() =>
+    Effect.suspend<CardRecord | null, BadRequestError | ConflictError, never>(() =>
       detaching(state, () => {
         const current = state.cards.get(id);
         if (current === undefined) return Effect.succeed(null);
-        const { edges, ...framePatch } = patch;
-        const broken = incomingError(state, id, edges);
+        const conflict = layoutConflict(patch.layoutGuard, author, state.seq);
+        if (conflict) return Effect.fail(conflict);
+        const broken = incomingError(state, id, patch.edges);
         if (broken) return Effect.fail(broken);
-        replaceEdgesInto(state, id, edges);
+        replaceEdgesInto(state, id, patch.edges);
         state.seq += 1;
-        const lock =
-          framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
-        const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
+        const card = { ...current, frame: placedFrame(current.frame, patch), seq: state.seq, author };
         return Effect.succeed(commitRevision(state, card, `place ${id}`));
       }),
     ),
@@ -565,7 +565,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       }),
     ),
   updateCanvas: (change) =>
-    Effect.map(change(snapshot()), (edit) =>
+    Effect.map(change(snapshot(), state.seq), (edit) =>
       detaching(state, () => {
         state.seq += 1;
         const { canvasShapes, canvasFrames, agentPrimitives } = { ...state, ...edit };

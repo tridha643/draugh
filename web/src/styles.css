@@ -5345,6 +5345,24 @@ button.trace-step__row:hover {
     translate: -50% -8px;
   }
 }
+.layout-recovery {
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: auto;
+  white-space: normal;
+  line-height: 1.4;
+  border-radius: 14px;
+  text-align: center;
+}
+.layout-recovery > span { width: 100%; }
+.layout-recovery button {
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.layout-recovery button:hover { background: var(--rule); }
 .conn-pill__dot {
   flex: none;
   width: 6px;

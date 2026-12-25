@@ -4,7 +4,6 @@ import { toggledEdges } from "../../domain/card-edges.ts";
 import type { CardRecord } from "../../domain/board.ts";
 import { edgeTargetId } from "../../domain/mark-targets.ts";
 import { resolveFrame } from "../../domain/sizing.ts";
-import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../../domain/card-sizing.ts";
 import type { BoardStoreShape, CommitCardInput, EdgeUpdate, MutationEvent } from "../../ports/board-store.ts";
 import { BadRequestError, ConflictError, NotFoundError, type PayloadTooLargeError } from "../../ports/errors.ts";
 import {
@@ -104,17 +103,7 @@ const writeCards = async (
 
 export const cardWrites = (
   mutate: Mutate,
-): Pick<
-  BoardStoreShape,
-  | "commitCard"
-  | "deriveCard"
-  | "deriveCards"
-  | "revertCard"
-  | "placeCard"
-  | "syncAutoFitHeight"
-  | "deleteCard"
-  | "setEdge"
-> => ({
+): Pick<BoardStoreShape, "commitCard" | "deriveCard" | "deriveCards" | "revertCard" | "deleteCard" | "setEdge"> => ({
   commitCard: (input, eventOf) =>
     mutate<CardRecord, BadRequestError | ConflictError>((m) => {
       const { author, idempotencyKey, placement: _placement, request, ...payload } = input;
@@ -170,34 +159,6 @@ export const cardWrites = (
         }),
       eventOf,
     ),
-  placeCard: (id, patch, author, eventOf) =>
-    mutate(async (m) => {
-      const current = await readCardRow(m.tx, m.key, id);
-      if (!current) return null;
-      const { edges, ...framePatch } = patch;
-      const applyEdges = await prepareIncomingEdges(m, id, edges);
-      if (isRefusal(applyEdges)) return applyEdges;
-      const lock =
-        framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
-      const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: m.seq, author };
-      await upsertCardRow(m.tx, m.key, card);
-      await m.commit({ upsertCards: [card], ...(await applyEdges()) }, `place ${id}`, author);
-      return cardSummary(card);
-    }, eventOf),
-  syncAutoFitHeight: (id, height, eventOf) =>
-    mutate(async ({ seq, tx, key }) => {
-      const current = await readCardRow(tx, key, id);
-      if (!current) return null;
-      const h = height === undefined ? current.frame.h : clampAutoHeight(current.kind, height);
-      const changed = current.frame.heightMode === "auto" && Math.abs(h - current.frame.h) >= AUTOFIT_HYSTERESIS_PX;
-      const next = changed ? { ...current, frame: { ...current.frame, h }, seq } : current;
-      if (changed) {
-        await upsertCardRow(tx, key, next);
-        await tx`update draugh_boards set seq=${seq},
-            uncommitted_cards=array_append(array_remove(uncommitted_cards, ${id}), ${id}) where board=${key}`;
-      }
-      return { card: cardSummary(next), changed };
-    }, eventOf),
   deleteCard: (id, author, eventOf) =>
     mutate(async ({ currentSeq, seq, tx, key, commit }) => {
       const current = await readCardRow(tx, key, id);

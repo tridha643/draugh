@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, useSyncExternalStore, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
@@ -22,6 +22,7 @@ const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
 
+const LayoutRecovery = lazy(() => import("./LayoutRecovery").then((mod) => ({ default: mod.LayoutRecovery })));
 const Minimap = lazy(() => import("./Minimap").then((mod) => ({ default: mod.Minimap })));
 const BoardCommandPalette = lazy(loadCommandPalette);
 const BoardWelcome = lazy(() =>
@@ -35,6 +36,22 @@ const PhoneMap = lazy(() => import("./PhoneMap").then((mod) => ({ default: mod.P
 const ShortcutsModal = lazy(() =>
   import("./ShortcutsModal").then((mod) => ({ default: mod.ShortcutsModal })),
 );
+
+function ConnectionPill({ state, chrome, onNotify }: Pick<BoardHudProps, "state" | "chrome" | "onNotify">) {
+  const layout = state.client.layout;
+  const recovery = useSyncExternalStore(layout.subscribe, layout.snapshot);
+  if (recovery && !state.readonly && state.status !== "denied") return (
+    <Suspense fallback={null}>
+      <LayoutRecovery client={state.client} record={recovery} seq={state.board.seq} refresh={state.refresh} notify={onNotify} />
+    </Suspense>
+  );
+  return chrome.notice && (
+    <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
+      <span className="conn-pill__dot" aria-hidden="true" />
+      {chrome.notice.text}
+    </div>
+  );
+}
 
 export function BoardHud({
   boardId,
@@ -153,12 +170,7 @@ export function BoardHud({
 
       <BoardDialog state={state} selection={sel} insertions={insertions} chrome={chrome} dialog={dialog} />
 
-      {chrome.notice && (
-        <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
-          <span className="conn-pill__dot" aria-hidden="true" />
-          {chrome.notice.text}
-        </div>
-      )}
+      <ConnectionPill state={state} chrome={chrome} onNotify={onNotify} />
 
       {!loaded && <div className="board-loading" role="status" aria-label="Loading board" />}
 

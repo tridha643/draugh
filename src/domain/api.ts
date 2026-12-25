@@ -104,7 +104,10 @@ export type EditCardRequest = Omit<PutCardRequest, "content"> & { readonly conte
 
 const FRAME_PATCH_REASONS = ["manual", "autofit"] as const;
 
+const LayoutGuard = Schema.optionalKey(Schema.Struct({ instance: InstanceId, seq: Schema.optionalKey(Seq) }));
+
 export const PatchFrameRequest = Schema.Struct({
+  layoutGuard: LayoutGuard,
   x: Schema.optionalKey(Schema.Finite),
   y: Schema.optionalKey(Schema.Finite),
   w: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)))),
@@ -270,6 +273,7 @@ const CanvasItemIds = Schema.Array(ShapeId).pipe(
 );
 
 const CanvasChanges = Schema.Struct({
+  layoutGuard: LayoutGuard,
   upsertShapes: CanvasShapes,
   upsertFrames: CanvasFrames,
   deleteShapeIds: CanvasItemIds,

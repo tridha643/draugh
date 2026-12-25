@@ -28,7 +28,7 @@
     "src/control/annotate.ts#annotate": "87ba4054bb08",
     "src/control/canvas.ts#addPrimitives": "e7b2ab2fe247",
     "src/control/canvas.ts#clearPrimitives": "24146792b294",
-    "src/adapters/kyber/store.ts#updateCanvas": "dc772cc21503",
+    "src/adapters/kyber/store.ts#updateCanvas": "dab6258986f6",
     "models/canvas-edits.tla.ts": "52c2f4eabdfb"
   },
   "capture-renderer": {
@@ -217,7 +217,7 @@
     "models/web-board-reads.tla.ts": "449d5920a2fe"
   },
   "web-canvas-saves": {
-    "web/src/hooks/useCanvasSaves.ts#flushCanvas": "6635615df5a5",
+    "web/src/hooks/useCanvasSaves.ts#flushCanvas": "56ddc19e4062",
     "web/src/hooks/useCanvasSaves.ts#isBusy": "f752b969eff1",
     "web/src/hooks/useCanvasSaves.ts#rereadMissedCanvas": "b5e0440db960",
     "web/src/hooks/useCanvasSaves.ts#keepLocalCanvas": "3e17fc5a6771",
@@ -251,8 +251,15 @@
   "web-drag": {
     "web/src/hooks/gestureMove.ts#commitMoveGesture": "b868feffae32",
     "web/src/hooks/useBoardEdits.ts#syncFrames": "eb52b2a52326",
-    "web/src/engine/server-sync/deskClient.ts#patchFrame": "09a4b4813bc1",
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "e42e67d1e9c4",
     "models/web-drag.tla.ts": "5048d1b11b9e"
+  },
+  "web-layout-recovery": {
+    "web/src/engine/server-sync/layoutJournal.ts#frame": "1ffbcfc5b4f0",
+    "web/src/engine/server-sync/layoutJournal.ts#acknowledge": "3dc41a2ca449",
+    "web/src/engine/server-sync/layoutRecovery.ts#retryLayoutWrite": "900a7b531840",
+    "web/src/engine/server-sync/layoutRecovery.ts#resolveLayout": "be119fe13d94",
+    "models/web-layout-recovery.tla.ts": "1ed3f0c1d300"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",
@@ -266,7 +273,7 @@
   "web-outbox": {
     "web/src/engine/server-sync/frameWriteQueue.ts#sendFrame": "4bcda0b0e177",
     "web/src/engine/server-sync/frameWriteQueue.ts#flushFrames": "eefb40eb7bfd",
-    "web/src/engine/server-sync/deskClient.ts#loadBoard": "98a60b293a94",
+    "web/src/engine/server-sync/deskClient.ts#loadBoard": "4565a6dfc68d",
     "web/src/engine/server-sync/writeOutbox.ts#sendOrQueue": "5538e68c7349",
     "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "8d88913b62e1",
     "models/web-outbox.tla.ts": "eebee5b0f1ab"

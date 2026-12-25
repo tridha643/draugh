@@ -7,7 +7,7 @@ import { Result } from "effect";
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
-import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
+import { canvasLockProblem, canvasProblem, layoutProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
 import {
   newFrames, newPrimitives, newShapes, readableCanvas, settledShapes, strayPatchProblem, workerCanvasEdit, workerCanvasSave, workerDrawing,
 } from "../../src/adapters/cloudflare/canvas-edits.ts";
@@ -678,6 +678,11 @@ export function createWorkspaceStorage(storage) {
     sql.exec("DELETE FROM board_events WHERE board_id = ? AND seq <= ?", boardId, Math.max(0, event.seq - EVENT_RETENTION_LIMIT));
   }
 
+  function checkLayout(guard, caller, state) {
+    const problem = layoutProblem(guard, caller, state);
+    if (problem) throw new StorageError(409, "conflict", problem);
+  }
+
   function commitBoard(boardId, mutate, { author, message, eventOf, recordSnapshot = true }) {
     return storage.transactionSync(() => {
       const state = getBoardState(boardId);
@@ -976,6 +981,7 @@ export function createWorkspaceStorage(storage) {
         (state, nextSeq, now) => {
           const card = state.cards.find((c) => c.id === cardId);
           if (!card) throw new StorageError(404, "not_found", `card ${cardId} not found`);
+          checkLayout(patch?.layoutGuard, caller, state);
           const frame = applyFramePatch(card.frame, patch);
           if (applyAutoFit(frame, patch?.autoFitHeight) === "noop") return { __noop: true, value: card };
           card.frame = frame;
@@ -1110,6 +1116,7 @@ export function createWorkspaceStorage(storage) {
     setHumanCanvas(boardId, body, caller) {
       requireHuman(caller);
       return commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
+        checkLayout(body?.layoutGuard, caller, state);
         const { shapes, frames, changes } = checkedCanvas(workerCanvasSave(state, body));
         const next = changes
           ? {

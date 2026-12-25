@@ -184,6 +184,7 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 it("does not signal readiness to a new viewer when the old board finishes loading", async () => {
@@ -319,6 +320,55 @@ describe("saving the canvas while others draw", () => {
     const present = state.present();
     flushSync(() => state.commitBoard({ ...present, ink: [...present.ink.filter((s) => !ink.some((next) => next.id === s.id)), ...ink] }));
   };
+
+  it("backs up the diff before debounce, keeps a later undo through the response and offers recovery on reload", async () => {
+    const saves: ((response: Response) => void)[] = [];
+    const existing = box("keep");
+    const headers = { "X-Draugh-Layout-Owner": "tri@mac" };
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      return Response.json({ seq: 1, ink: [existing] }, { headers });
+    });
+    const { now } = await mountBoard();
+    const stored = () => JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!);
+    draw(now(), SHAPE);
+    expect(saves).toHaveLength(0);
+    expect(stored().canvas.upsertShapes).toEqual([SHAPE]);
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    flushSync(() => now().undo());
+    expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
+    saves[0]!(Response.json({ seq: 2 }));
+    await vi.waitFor(() => expect(stored().seq).toBe(2));
+    expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
+    flushSync(() => root?.unmount());
+    saves[1]!(new Response(null, { status: 403 }));
+    const reloaded = await mountBoard();
+    expect(reloaded.now().client.layout.snapshot()).toMatchObject({ raw: JSON.stringify(stored()) });
+    expect(saves).toHaveLength(2);
+    expect(reloaded.now().present().ink).toEqual([existing]);
+  });
+
+  it("retains the undo of a pagehide copy until the final ordered save answers", async () => {
+    const saves: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      return Response.json({ seq: 1 }, { headers: { "X-Draugh-Layout-Owner": "tri@mac" } });
+    });
+    const { now } = await mountBoard();
+    draw(now(), box("first"));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    draw(now(), box("extra"));
+    window.dispatchEvent(new Event("pagehide"));
+    flushSync(() => now().undo());
+    saves[0]!(Response.json({ seq: 2 }));
+    await settle();
+    const raw = sessionStorage.getItem(sessionStorage.key(0)!)!;
+    expect(JSON.parse(raw).canvas.deleteShapeIds).toContain("extra");
+    saves[1]!(Response.json({ seq: 3 }));
+    await vi.waitFor(() => expect(saves).toHaveLength(3));
+    saves[2]!(Response.json({ seq: 4 }));
+    await vi.waitFor(() => expect(sessionStorage.length).toBe(0));
+  });
 
   it.each(["create", "erase", "redo"])("preserves local %s history across an unrelated agent draw", async (action) => {
     const server = liveServer("a");

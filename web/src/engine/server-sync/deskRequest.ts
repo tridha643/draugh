@@ -7,7 +7,7 @@ const JSON_HEADERS = { "content-type": "application/json" };
 export class UnreachableError extends Error {}
 export class DeniedError extends Error {}
 
-export async function requestJson(url: string, path: string, init?: RequestInit): Promise<unknown> {
+export async function requestJson(url: string, path: string, init?: RequestInit, onResponse?: (response: Response) => void): Promise<unknown> {
   const method = init?.method ?? "GET";
   const response = await fetch(url, {
     ...init,
@@ -22,7 +22,9 @@ export async function requestJson(url: string, path: string, init?: RequestInit)
   if (DENIED_STATUSES.has(response.status)) throw new DeniedError(failure);
   if (!response.ok) throw new Error(failure);
   const text = await response.text();
-  return text ? (JSON.parse(text) as unknown) : null;
+  const result: unknown = text ? JSON.parse(text) : null;
+  onResponse?.(response);
+  return result;
 }
 
 export async function uploadBoardAsset(base: string, file: Blob, mimeType: string): Promise<string | null> {

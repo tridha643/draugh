@@ -98,7 +98,7 @@ export interface BoardStoreShape {
     patch: PatchFrameRequest,
     author: InstanceId,
     eventOf?: MutationEvent<CardSummary | null>,
-  ) => Effect.Effect<CardSummary | null, BadRequestError | InternalError>;
+  ) => Effect.Effect<CardSummary | null, BadRequestError | ConflictError | InternalError>;
   readonly syncAutoFitHeight: (
     id: CardId,
     height: number | undefined,
@@ -156,11 +156,11 @@ export interface BoardStoreShape {
     eventOf?: MutationEvent<EdgeUpdate>,
   ) => Effect.Effect<EdgeUpdate, BadRequestError | NotFoundError | InternalError>;
   readonly updateCanvas: <A extends CanvasEdit>(
-    change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
+    change: (latest: Scene, seq: number) => Effect.Effect<A, BadRequestError | NotFoundError | ConflictError>,
     message: string,
     author: InstanceId,
     eventOf?: MutationEvent<A & { readonly seq: number }>,
-  ) => Effect.Effect<A & { readonly seq: number }, BadRequestError | NotFoundError | InternalError>;
+  ) => Effect.Effect<A & { readonly seq: number }, BadRequestError | NotFoundError | ConflictError | InternalError>;
   readonly setHumanCanvas: (
     ink: ReadonlyArray<CanvasShape>,
     frames: ReadonlyArray<CanvasFrame>,

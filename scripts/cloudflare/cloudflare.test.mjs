@@ -742,6 +742,30 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("checks the owner and version before a recovered layout can change the Board", async () => {
+    const h = makeHarness();
+    try {
+      await h.req("/v1/cards/hero", { method: "PUT", body: JSON.stringify({ kind: "html", content: "one", idempotencyKey: "one" }) });
+      const snapshot = await h.req("/v1/board");
+      const instance = snapshot.headers.get("X-Draugh-Layout-Owner");
+      assert.equal(instance, "owner@cloudflare");
+      const { seq } = await snapshot.json();
+      const draw = (layoutGuard) => h.req("/v1/board/canvas", { method: "PUT", body: JSON.stringify({
+        layoutGuard, upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [],
+      }) });
+      const move = (layoutGuard) => h.req("/v1/cards/hero/frame", { method: "PATCH", body: JSON.stringify({ layoutGuard, x: 24 }) });
+      for (const send of [draw, move]) {
+        await failure(send({ instance: "other@user" }), 409, "conflict", "Layout changed");
+        await failure(send({ instance, seq: seq + 1 }), 409, "conflict", "Layout changed");
+      }
+      assert.equal((await move({ instance, seq })).status, 200);
+      await failure(draw({ instance, seq }), 409, "conflict", "Layout changed");
+      assert.equal((await draw({ instance, seq: seq + 1 })).status, 200);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("applies a browser's canvas changes and still replaces the canvas for older tabs", async () => {
     const h = makeHarness();
     try {
