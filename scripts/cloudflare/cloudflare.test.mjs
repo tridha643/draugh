@@ -847,8 +847,23 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.equal((await submit({ ...review, message: "Second pass" })).status, 409);
     assert.equal((await submit({ ...review, markIds: ["m99"] })).status, 409);
     assert.deepEqual(h.store.replayEvents("main", resolved.seq), { seq: resolved.seq, events: [] });
-    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "feedback.submitted", "mark.resolved"]);
+    assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "review.submitted", "mark.resolved"]);
     assert.equal(h.broadcasts[1].event.message, review.message);
+  });
+
+  it("replays reviews saved under their old event name as review.submitted", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const { id } = await (await h.req("/v1/marks", { method: "POST", body: "{}" })).json();
+    await h.req("/v1/feedback/submit", { method: "POST", body: "{}" });
+    h.sqlStorage.sql.exec("UPDATE board_events SET event = replace(event, 'review.submitted', 'feedback.submitted')");
+    const [created, review] = h.store.replayEvents("main").events;
+    assert.deepEqual([created.type, review.type, review.markIds], ["mark.created", "review.submitted", [id]]);
+    const [latest] = h.store.recentFeed().items;
+    assert.deepEqual([latest.type, latest.boardId, latest.boardName], ["review.submitted", "main", h.store.workspaceView().boards[0].name]);
+    assert.deepEqual(h.store.replayEvents("main", 0, review.instance).events, []);
+    assert.equal(h.store.replayEvents("main", 0, "someone@else").events.length, 2);
+    assert.match(await (await h.req("/v1/stream")).text(), /^event: review\.submitted$/m);
   });
 
   it("keeps a retried batch intact and lets a fresh key explicitly resend an open mark", async () => {

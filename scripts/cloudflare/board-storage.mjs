@@ -17,6 +17,11 @@ function readStoredBoard(json) {
   for (const card of board.cards) card.kind = storedKind(card.kind);
   return board;
 }
+/** Workers deployed before reviews had their own event name saved them as `feedback.submitted`. */
+function readStoredEvent(json) {
+  const event = JSON.parse(json);
+  return event.type === "feedback.submitted" ? { ...event, type: "review.submitted" } : event;
+}
 const EVENT_RETENTION_LIMIT = 2000;
 const SNAPSHOT_RETENTION_LIMIT = 250;
 const WELCOME_HTML =
@@ -1136,14 +1141,14 @@ export function createWorkspaceStorage(storage) {
           author: caller.instance,
           message: "submit feedback",
           recordSnapshot: false,
-          eventOf: (res, _s, now) => makeEvent("feedback.submitted", res.seq, now, caller, boardId, { markIds: res.markIds, message: typeof body?.message === "string" ? body.message : undefined }),
+          eventOf: (res, _s, now) => makeEvent("review.submitted", res.seq, now, caller, boardId, { markIds: res.markIds, message: typeof body?.message === "string" ? body.message : undefined }),
         },
       );
     },
 
     replayEvents(boardId, since = 0, excludeInstance = null) {
       const rows = [...sql.exec("SELECT seq, event FROM board_events WHERE board_id = ? AND seq > ? ORDER BY seq ASC", boardId, Number(since) || 0)];
-      const events = rows.map((r) => JSON.parse(r.event)).filter((ev) => !excludeInstance || ev.instance !== excludeInstance);
+      const events = rows.map((r) => readStoredEvent(r.event)).filter((ev) => ev.instance !== excludeInstance);
       return { seq: getBoardState(boardId).seq, events };
     },
 
@@ -1151,7 +1156,7 @@ export function createWorkspaceStorage(storage) {
       const cap = Math.max(1, Math.min(200, Number(limit) || 50));
       const boardNames = new Map(readRegistry().boards.map((b) => [b.id, b.name]));
       const rows = [...sql.exec("SELECT board_id, event FROM board_events ORDER BY rowid DESC LIMIT ?", cap)];
-      return { items: rows.map((r) => ({ ...JSON.parse(r.event), boardId: r.board_id, boardName: boardNames.get(r.board_id) ?? r.board_id })) };
+      return { items: rows.map((r) => ({ ...readStoredEvent(r.event), boardId: r.board_id, boardName: boardNames.get(r.board_id) ?? r.board_id })) };
     },
 
     readTrace(boardId, limit = 500) {
