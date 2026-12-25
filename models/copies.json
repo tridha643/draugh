@@ -246,6 +246,12 @@
     "web/src/hooks/useBoardEdits.ts#patchShapeAnchor": "0ac5584dfb4a",
     "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52"
   },
+  "web-text-edit": {
+    "web/src/primitives/useTextEdit.tsx#useTextEdit": "7a0b31db9ae1",
+    "web/src/primitives/TextEditor.tsx#TextEditor": "d3b050952fc4",
+    "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
+    "src/control/cards.ts#editCard": "5e3fd2d7f4a0"
+  },
   "web-workspace-delete": {
     "web/src/useWorkspaceEdits.ts#deleteLater": "8f48a723ac05",
     "web/src/Desk.tsx#refresh": "8cc731576ea5"
