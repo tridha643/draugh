@@ -12,12 +12,18 @@ export function DiveImageStage({
   onLayout,
 }: {
   readonly card: Card;
-  readonly image: ImageContent | undefined;
+  readonly image: ImageContent | null | undefined;
   readonly imgRef: RefObject<HTMLImageElement | null>;
   readonly onLayout: () => void;
 }): ReactElement {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (!image) return <p className="image-pending">Loading {card.title}…</p>;
+  if (image === undefined) return <p className="image-pending">Loading {card.title}…</p>;
+  if (image === null)
+    return (
+      <div className="dive-image__frame">
+        <p className="image-card__missing">Couldn’t load this image.</p>
+      </div>
+    );
   const broken = failedUrl === image.url;
   const openable = !broken && isOpenableImage(image.url);
   return (

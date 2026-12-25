@@ -27,7 +27,7 @@ export function DiveArtifact({
   readonly kind: DiveKind;
   readonly card: Card;
   readonly palette: Palette;
-  readonly image: ImageContent | undefined;
+  readonly image: ImageContent | null | undefined;
   readonly imgRef: RefObject<HTMLImageElement | null>;
   readonly onImageLayout: () => void;
   readonly view: RevisionView;
