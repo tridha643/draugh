@@ -21,7 +21,7 @@ import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspac
 import { findIn } from "./workspace-registry.ts";
 import { makeBoardStateReader } from "./board-state-reader.ts";
 import { makeWorkspaceEdits } from "./workspace-edits.ts";
-import { makeReviewHandlers } from "./workspace-reviews.ts";
+import { dropAgent, makeReviewHandlers } from "./workspace-reviews.ts";
 import { makeWorkspaceViews } from "./workspace-views.ts";
 import { makePaletteOverride } from "./palette-override.ts";
 
@@ -200,14 +200,7 @@ export const makeWorkspaceHandlers = (
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
       ...makeReviewHandlers(storage.threads),
-      dropWebhooks: (instance) =>
-        runPromise(
-          Effect.andThen(
-            // why: webhooks live in memory, so a board that isn't open has none.
-            Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance)),
-            storage.threads.dropAll(instance),
-          ),
-        ),
+      dropWebhooks: (instance) => runPromise(dropAgent(storage, registry.boards, [...boards.values()], instance)),
       uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),
       readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
       openAsset: (name) => runPromise(openAsset(assetPolicy.store, name)),

@@ -11,6 +11,7 @@ import type { Sql } from "postgres";
 import { boardKey } from "./database.ts";
 import { eventLog } from "./events.ts";
 import { readContainedText } from "./import.ts";
+import { dropReservations } from "./reservations.ts";
 import { makeReviewThreads } from "./review-threads.ts";
 import { makeBoardStore } from "./store.ts";
 
@@ -99,6 +100,7 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
         },
         catch: (cause) => new InternalError({ message: `cannot remove board ${id}`, cause }),
       }),
+    dropReservations: (ids, instance) => dropReservations(sql, ids.map(keyOf), instance),
     boardVersions: (ids) =>
       Effect.tryPromise({
         try: async () => {

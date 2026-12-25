@@ -133,16 +133,6 @@
       "note": "exchange in oauth.ts immediately checks grant?.status !== 'approved', so catching pollEnrollment rejections to undefined or null returns the same invalid_grant error."
     },
     {
-      "review_key": "a4672b09c84eb785",
-      "verdict": "equivalent",
-      "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
-    },
-    {
-      "review_key": "04520eafdf587c11",
-      "verdict": "equivalent",
-      "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
-    },
-    {
       "review_key": "eba57fa8f0f12d2a",
       "verdict": "equivalent",
       "note": "requestAccess in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."

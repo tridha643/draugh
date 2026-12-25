@@ -69,6 +69,7 @@ describe("domain/events", () => {
       "canvas.updated": "board.updated",
       "board.restored": "board.updated",
       "trace.updated": null,
+      "reservation.updated": null,
       "viewport.focus": null,
       "workspace.updated": null,
     });

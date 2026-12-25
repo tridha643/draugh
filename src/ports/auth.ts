@@ -61,6 +61,8 @@ export interface AuthStoreShape {
   readonly revoke: (instance: InstanceId) => Effect.Effect<boolean>;
   readonly listGrants: () => Effect.Effect<ReadonlyArray<AgentGrant>>;
   readonly verifyBearer: (token: string, oauthMcp?: boolean) => Effect.Effect<Caller | null>;
+  // why: sync, so a write can check it while it holds the Board's row lock.
+  readonly isRevoked: (caller: Caller) => boolean;
   readonly whois: (ip: string, proxyLogin?: string | null, viaServeSocket?: boolean) => Effect.Effect<Caller | null>;
 }
 

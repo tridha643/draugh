@@ -43,7 +43,8 @@ describe("adapters/auth/grant", () => {
     expect(directGrant(req, owner, "t1")).toBeNull();
     expect(directGrant({ ...req, replace: "t1" }, owner, "t2")).toBeNull();
     expect(directGrant({ instance: owner }, owner, undefined)).toBeNull();
-    expect(directGrant({ instance: iid("public@web") }, owner, undefined)).toBeNull();
+    for (const name of ["public@web", "local@mcp", "local@cli", "local@loopback"])
+      expect(directGrant({ instance: iid(name) }, owner, undefined)).toBeNull();
   });
 
   it("moves the approval time forward even within one tick", () => {

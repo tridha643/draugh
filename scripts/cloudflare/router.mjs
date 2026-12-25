@@ -227,6 +227,8 @@ const EXACT_ROUTES = {
     const headers = !readonly && c.caller.kind === "human" ? { ...NO_STORE, "X-Draugh-Layout-Owner": c.caller.instance } : NO_STORE;
     return json(200, c.store.boardView(c.boardId, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken, readonly }), headers);
   },
+  // Workers have no reservations, and null tells the web app to stop asking.
+  "GET /v1/reservations": (c) => (requireScope(c.caller, "read"), json(200, { reservations: null }, NO_STORE)),
   "PUT /v1/palette": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setPalette(c.boardId, (await readJson(c.request)).palette, c.caller)).value)),
   "PUT /v1/board/palette": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setPalette(c.boardId, (await readJson(c.request)).palette, c.caller)).value)),
   "GET /v1/board/history": (c) => (requireScope(c.caller, "read"), json(200, { snapshots: c.store.boardHistory(c.boardId, c.url.searchParams.get("limit")) }, NO_STORE)),

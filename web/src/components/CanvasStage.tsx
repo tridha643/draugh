@@ -7,6 +7,7 @@ import { mainRevOf } from "../engine/cardOrder";
 import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
+import { useReleaseNotice } from "../hooks/useReservations";
 import { ZOOM_FAR } from "../hooks/screenScale";
 import type { Card } from "../types";
 import { FrameLayer } from "./FrameLayer";
@@ -79,6 +80,7 @@ export function CanvasStage({
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
   );
+  const onRelease = useReleaseNotice(state.releaseReservation, onNotify);
   const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
@@ -205,12 +207,15 @@ export function CanvasStage({
           data-large-board={largeBoard || undefined}
         >
           {board.cards.map(renderCard)}
-          {agentStates.size > 0 && (
+          {agentStates.size + state.reservations.length > 0 && (
             <Suspense fallback={null}>
               <AgentWorkingLayer
                 cards={board.cards}
                 states={agentStates}
                 ranks={ranks}
+                frames={board.frames}
+                reservations={state.reservations}
+                onRelease={readonlyBoard ? undefined : onRelease}
               />
             </Suspense>
           )}

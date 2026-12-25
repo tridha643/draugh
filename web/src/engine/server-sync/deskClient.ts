@@ -15,7 +15,7 @@ import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
 import { normalizeBoard } from "./boardDecode";
 import { type Revision, revisionHistory } from "./cardRevisions";
-import { boardPath, cardApiPath, cardMarkdownUrl, cardPermalink } from "./cardUrls";
+import { boardPath, cardApiPath, cardPermalink, fetchCardMarkdown } from "./cardUrls";
 import { createIdempotencyKey, DeniedError, requestJson, uploadBoardAsset } from "./deskRequest";
 import { LayoutJournal } from "./layoutJournal";
 import { WriteOutbox } from "./writeOutbox";
@@ -24,6 +24,7 @@ import { openLiveFeed } from "./liveFeed";
 import type { CardTextChange } from "./cardText";
 import { CardPropsWriter } from "./cardPropsWriter";
 import { NoteWriteQueue } from "./noteWriteQueue";
+import { ReservationRequests } from "./reservationRequests";
 import { ReviewSubmitter } from "./reviewSubmitter";
 
 export interface SubmitFeedbackRequest {
@@ -46,6 +47,7 @@ export class DeskClient {
     (method) => this.#mayRequest(method),
     (count) => this.onPending?.(count),
   );
+  readonly reservations = new ReservationRequests(this.#outbox);
   readonly #frames = new FrameWriteQueue(this.#outbox);
   readonly #notes = new NoteWriteQueue(this.#outbox);
   readonly #props = new CardPropsWriter(this.#outbox);
@@ -222,10 +224,8 @@ export class DeskClient {
     return cardPermalink(this.base, this.board, card);
   }
 
-  async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
-    const response = await fetch(cardMarkdownUrl(card));
-    if (!response.ok) throw new Error(`markdown export → ${response.status}`);
-    return response.text();
+  cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
+    return fetchCardMarkdown(card);
   }
 
   async revertCard(cardId: string, targetSha: string): Promise<boolean> {

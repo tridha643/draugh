@@ -39,6 +39,7 @@ import {
   focusViewportTool,
   setPaletteTool,
 } from "./canvas-tools.ts";
+import { reserveCardTool } from "./reservation-tools.ts";
 import {
   uploadAssetTool,
   getIdentityTool,
@@ -73,6 +74,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   resolveNoteTool,
   forkCardTool,
   createInstancesTool,
+  reserveCardTool,
   connectCardsTool,
   readAnnotationsTool,
   mutateCanvasTool,

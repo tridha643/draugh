@@ -25,6 +25,7 @@ import { detachRemovedTargets } from "../src/domain/mark-targets.ts";
 import type { Scene } from "../src/domain/placement.ts";
 import { resolveFrame } from "../src/domain/sizing.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../src/domain/card-sizing.ts";
+import type { Reservation } from "../src/domain/reservations.ts";
 import type { TraceStep } from "../src/domain/trace.ts";
 import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
 import {
@@ -139,6 +140,7 @@ interface GitState {
   canvasShapes: ReadonlyArray<CanvasShape>;
   canvasFrames: ReadonlyArray<CanvasFrame>;
   trace: ReadonlyArray<TraceStep>;
+  readonly reservations: Map<string, Reservation>;
   readonly cards: Map<string, CardRecord>;
   readonly revisions: Map<string, StoredRevision[]>;
   readonly marks: Map<string, MarkRecord>;
@@ -431,6 +433,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       detaching(state, () => {
         if (!state.cards.delete(id)) return { deleted: false, seq: state.seq };
         state.revisions.delete(id);
+        state.reservations.delete(`card ${id}`);
         state.edges = state.edges.filter((e) => e.from !== id && e.to !== id);
         state.seq += 1;
         return { deleted: true, seq: state.seq };
@@ -588,6 +591,19 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       state.trace = update(state.trace);
       return state.trace;
     }),
+  readReservations: (now) =>
+    Effect.sync(() => [...state.reservations.values()].filter(({ expiresAt }) => expiresAt > now)),
+  changeReservation: (target, change) =>
+    Effect.suspend(() => {
+      const key = `${target.kind} ${target.id}`;
+      const isOnBoard =
+        target.kind === "card" ? state.cards.has(target.id) : state.canvasFrames.some(({ id }) => id === target.id);
+      const next = change(state.reservations.get(key) ?? null, isOnBoard);
+      if (next instanceof Error) return Effect.fail(next);
+      if (next === null) state.reservations.delete(key);
+      else state.reservations.set(key, { target, ...next });
+      return Effect.succeed(next);
+    }),
 });
 
 export const makeFakeBoardStore = (
@@ -614,6 +630,7 @@ export const makeFakeBoardStore = (
     canvasShapes: seed.canvasShapes ?? [],
     canvasFrames: seed.canvasFrames ?? [],
     trace: seed.trace ?? [],
+    reservations: new Map(),
     cards: new Map(),
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),
@@ -850,6 +867,8 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
         return state.grants.delete(instance) || open.length > 0;
       }),
     listGrants: () => Effect.sync(() => [...state.grants.values()]),
+    isRevoked: ({ instance, grantedAt }) =>
+      grantedAt !== undefined && state.grants.get(instance)?.approvedAt !== grantedAt,
     verifyBearer: (token) =>
       Effect.sync(() => {
         const grant = state.grants.get(state.tokens.get(token) ?? "");
@@ -859,6 +878,7 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
               kind: "agent",
               instance: grant.instance,
               scopes: new Set(grant.scopes),
+              grantedAt: grant.approvedAt,
               ...(grant.apiOnly ? { apiOnly: true } : {}),
               ...(grant.remoteMcp ? { remoteMcp: true } : {}),
             };
@@ -997,6 +1017,7 @@ export interface FakeWorkspaceStore {
   readonly opened: string[];
   readonly closed: string[];
   readonly dropped: string[];
+  readonly droppedReservations: Array<readonly [instance: string, boards: ReadonlyArray<string>]>;
   readonly threads: ReadonlyArray<readonly [board: string, url: string, instance: string]>;
   readonly threadSeqs: Map<string, number>;
   readonly receivers: Map<string, { receiver: string; seq: number }>;
@@ -1008,6 +1029,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   const opened: string[] = [];
   const closed: string[] = [];
   const dropped: string[] = [];
+  const droppedReservations: FakeWorkspaceStore["droppedReservations"] = [];
   const threads: Array<readonly [board: string, url: string, instance: string]> = [];
   const threadSeqs = new Map<string, number>();
   const receivers = new Map<string, { receiver: string; seq: number }>();
@@ -1059,6 +1081,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
         boards.delete(id);
         dropped.push(id);
       }),
+    dropReservations: (ids, instance) => Effect.sync(() => void droppedReservations.push([instance, ids])),
   };
   return {
     layer: Layer.succeed(WorkspaceStore, shape),
@@ -1068,6 +1091,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     opened,
     closed,
     dropped,
+    droppedReservations,
     threads,
     threadSeqs,
     receivers,

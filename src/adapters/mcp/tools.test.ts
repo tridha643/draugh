@@ -15,6 +15,7 @@ import {
   runWorkspace,
   makeMark,
   cid,
+  pid,
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
@@ -105,6 +106,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "resolve_note",
       "fork_card",
       "create_instances",
+      "reserve_card",
       "connect_cards",
       "read_annotations",
       "mutate_canvas",
@@ -1348,6 +1350,63 @@ describe("adapters/mcp/tools HTTP parity", () => {
     expect((await call("delete_webhook", { id }, hooker)).structured).toEqual({ deleted: true });
     await expect(call("delete_webhook", { id }, hooker)).rejects.toThrow(missing);
     await expect(call("delete_webhook", { id }, writer)).rejects.toThrow("delete_webhook needs the 'webhooks' scope");
+  });
+});
+
+describe("adapters/mcp/reservation-tools reserve_card", () => {
+  const target = { kind: "card", id: "a" };
+  const rival: Caller = { ...writer, instance: iid("claude@mac") };
+
+  it("shows a reservation to other agents in board_snapshot and read_card only while it lasts", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    const bare = (await call("board_snapshot", {})).structured;
+    expect(bare).not.toHaveProperty("reservations");
+    expect((await call("read_card", { id: "a" })).structured).not.toHaveProperty("reservation");
+    const claimed = await call("reserve_card", { action: "claim", target, note: "copy" }, writer);
+    expect(claimed.structured).toMatchObject({ held: true, reservation: { instance: "codex@vps-1", note: "copy" } });
+    const { reservation } = claimed.structured as { reservation: object };
+    expect((await call("board_snapshot", {}, rival)).structured).toEqual({ ...bare, reservations: [reservation] });
+    expect((await call("read_card", { id: "a" }, rival)).structured).toMatchObject({ id: "a", reservation });
+    expect((await call("read_card", { id: "b" }, rival)).structured).not.toHaveProperty("reservation");
+    await call("reserve_card", { action: "release", target }, writer);
+    expect((await call("board_snapshot", {}, rival)).structured).toEqual(bare);
+  });
+
+  it("does not show a frame's reservation on the card with the same id", async () => {
+    const canvasFrames = [{ id: "a", name: "Flow", x: 0, y: 0, w: 10, h: 10 }];
+    const call = harness({ cards: [makeCard("a")], canvasFrames });
+    await call("reserve_card", { action: "claim", target: { kind: "frame", id: "a" } }, writer);
+    expect((await call("read_card", { id: "a" }, rival)).structured).not.toHaveProperty("reservation");
+  });
+
+  it("keeps a reservation on its own board and names that board in the snapshot", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    await call.workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
+    await call("write_card", {
+      boardId: "side",
+      id: "a",
+      kind: "md",
+      content: "x",
+      baseVersion: null,
+      idempotencyKey: "k",
+    });
+    await call("reserve_card", { boardId: "side", action: "claim", target }, writer);
+    expect((await call("board_snapshot", {}, rival)).structured).not.toHaveProperty("reservations");
+    expect((await call("board_snapshot", { boardId: "side" }, rival)).structured).toMatchObject({
+      boardId: "side",
+      reservations: [{ instance: "codex@vps-1" }],
+    });
+  });
+
+  it("tells an agent what to do when it lost, can't release or can't find a card", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const attempt = (action: string, caller: Caller, id = "a") =>
+      call("reserve_card", { action, target: { ...target, id } }, caller);
+    await expect(attempt("renew", writer)).rejects.toThrow("Stop, call read_card, and claim it again only if");
+    await attempt("claim", writer);
+    await expect(attempt("release", rival)).rejects.toThrow("Claim it to wait for it, or ask the human.");
+    await expect(attempt("claim", writer, "gone")).rejects.toThrow("Call board_snapshot for valid card and frame ids.");
+    await expect(attempt("claim", { ...writer, scopes: new Set(["read", "write"]) })).rejects.toThrow("'edit' scope");
   });
 });
 

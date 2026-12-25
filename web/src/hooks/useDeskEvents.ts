@@ -48,6 +48,7 @@ export function useDeskEvents(session: BoardSession, {
   const [loaded, setLoaded] = useState(false);
   const [pendingWrites, setPendingWrites] = useState(0);
   const [traceRev, setTraceRev] = useState(0);
+  const [reservationRev, setReservationRev] = useState(0);
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
   const focusRef = useRef(onFocus);
@@ -77,8 +78,9 @@ export function useDeskEvents(session: BoardSession, {
       workspaceRef.current?.(boardActivityOf(ev));
       return;
     }
-    if (ev.type === "trace.updated") {
-      setTraceRev((n) => n + 1);
+    const setRev = new Map([["trace.updated", setTraceRev], ["reservation.updated", setReservationRev]]).get(ev.type);
+    if (setRev) {
+      setRev((n) => n + 1);
       return;
     }
     if (ev.type === "viewport.focus") {
@@ -98,6 +100,7 @@ export function useDeskEvents(session: BoardSession, {
     for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) persistNoteRef.current(m.id);
     for (const id of failedCreatesRef.current.keys()) void persistNoteRef.current(id);
     void refreshRemote();
+    setReservationRev((n) => n + 1);
     workspaceRef.current?.(null);
   }, [refreshRemote]);
 
@@ -114,6 +117,7 @@ export function useDeskEvents(session: BoardSession, {
     void reload(controller.signal).then(({ board }) => {
       if (controller.signal.aborted) return;
       setLoaded(true);
+      setReservationRev((n) => n + 1);
       loadedRef.current(board);
       stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect, liveTransport);
     });
@@ -123,5 +127,5 @@ export function useDeskEvents(session: BoardSession, {
     };
   }, [client, onEvent, onReconnect, reload, liveTransport]);
 
-  return { status, loaded, pendingWrites, traceRev };
+  return { status, loaded, pendingWrites, traceRev, reservationRev };
 }

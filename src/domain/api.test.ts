@@ -382,9 +382,14 @@ describe("domain/api", () => {
       "viewport.focus",
       "workspace.updated",
       "trace.updated",
+      "reservation.updated",
     ]);
     expect(LIST_MARK_STATUSES).toEqual(["open", "resolved", "all"]);
-    expect(DESK_EVENT_TYPES.filter((type) => isEphemeralEvent({ type }))).toEqual(["viewport.focus", "trace.updated"]);
+    expect(DESK_EVENT_TYPES.filter((type) => isEphemeralEvent({ type }))).toEqual([
+      "viewport.focus",
+      "trace.updated",
+      "reservation.updated",
+    ]);
   });
 
   it("documents every route in the OpenAPI 3.1 contract", () => {
@@ -417,6 +422,8 @@ describe("domain/api", () => {
       "GET /v1/kits read",
       "POST /v1/test-card write",
       "GET /v1/board read",
+      "GET /v1/reservations read",
+      "POST /v1/reservations edit",
       "GET /v1/workspace read",
       "GET /v1/feed read",
       "POST /v1/projects write",

@@ -88,6 +88,12 @@ export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
   return cardApiUrl(card.id, "/markdown", cardBoard(card));
 }
 
+export async function fetchCardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
+  const response = await fetch(cardMarkdownUrl(card));
+  if (!response.ok) throw new Error(`markdown export → ${response.status}`);
+  return response.text();
+}
+
 export interface SnapshotView {
   readonly palette: Palette;
   readonly scale: SnapshotScale;
