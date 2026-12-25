@@ -731,10 +731,11 @@ export function createWorkspaceStorage(storage) {
     return existing ? existing.frame : defaultFrameFor(state, null);
   }
 
-  function nextCardRev(boardId, cardId, existing) {
+  function nextCardRev(boardId, cardId) {
     // A restored or recreated card is behind its own history, so its rev can't number the next revision.
     const { rev } = queryOne("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM card_revisions WHERE board_id = ? AND card_id = ?", boardId, cardId);
-    if (!existing && rev === 1 && !isNewCardId(cardId)) throw new StorageError(400, "bad_request", "invalid card id");
+    // Every saved card has a revision, so this only refuses new ones.
+    if (rev === 1 && !isNewCardId(cardId)) throw new StorageError(400, "bad_request", "invalid card id");
     return rev;
   }
 
@@ -747,7 +748,7 @@ export function createWorkspaceStorage(storage) {
     if (caller.kind === "agent" && !hasScope(caller.scopes, "write-or-edit", existing?.baseVersion ?? null))
       throw new StorageError(403, "forbidden", existing ? "missing edit scope" : "missing write scope");
     checkPrecondition(body.baseVersion, existing);
-    const rev = nextCardRev(boardId, cardId, existing);
+    const rev = nextCardRev(boardId, cardId);
     const record = buildCardRecord(cardId, body, existing, baseVersion, rev, resolvePutFrame(state, existing, body.frame), nextSeq, now, caller.instance);
     if (idx === -1) state.cards.push(record);
     else state.cards[idx] = record;
