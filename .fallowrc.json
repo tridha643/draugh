@@ -41,6 +41,10 @@
       {
         "name": "scripts",
         "patterns": ["scripts/**"]
+      },
+      {
+        "name": "evals",
+        "patterns": ["evals/**"]
       }
     ],
     "rules": [
@@ -57,7 +61,8 @@
       { "from": "config", "allow": [] },
       { "from": "extensions", "allow": [] },
       { "from": "plugin", "allow": [] },
-      { "from": "scripts", "allow": ["adapters", "plugin"] }
+      { "from": "scripts", "allow": ["adapters", "plugin"] },
+      { "from": "evals", "allow": ["config", "main", "scripts"] }
     ],
     "coverage": {
       "requireAllFiles": true
@@ -74,5 +79,5 @@
   },
   "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "examples/**", "models/**"],
   "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core", "claude-code"],
-  "ignoreBinaries": ["lake"]
+  "ignoreBinaries": ["claude", "lake"]
 }

@@ -26,6 +26,7 @@
     "mutate:plan": "node scripts/mutation-shards.mjs",
     "bench": "node scripts/bench.mjs",
     "perf": "node scripts/perf/run.mjs",
+    "evals": "node evals/run.mjs",
     "cloudflare:test": "vitest run scripts/cloudflare",
     "cloudflare:dev": "pnpm dlx wrangler@4.176.0 dev scripts/cloudflare/worker.mjs --local -c scripts/cloudflare/wrangler.jsonc",
     "cloudflare:deploy": "pnpm dlx wrangler@4.176.0 deploy scripts/cloudflare/worker.mjs -c scripts/cloudflare/wrangler.jsonc",
