@@ -97,6 +97,11 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
 }
 
+async function failure(reply, status, code, message) {
+  const res = await reply;
+  assert.deepEqual([res.status, await res.json()], [status, { error: { code, message } }]);
+}
+
 const deviceRequest = (name, requestedScopes = ["read"]) => ({ name, label: "mac", host: "mac.local", requestedScopes });
 
 async function enrollment(h, name, args) {
@@ -955,6 +960,67 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("takes the main server's upload types and still opens files it used to take", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = (type, body) => h.req("/v1/assets", { method: "POST", headers: { "content-type": type }, body });
+    const opened = async (url) => {
+      const { headers } = await h.req(url);
+      return [headers.get("content-type"), headers.get("content-disposition").split(";")[0]];
+    };
+    const accepted = {
+      "application/jsonl": ["application/x-ndjson; charset=utf-8", "attachment"],
+      "image/png": ["image/png", "inline"],
+      "image/jpeg": ["image/jpeg", "inline"],
+      "Text/Plain; charset=utf-8": ["text/plain; charset=utf-8", "attachment"],
+    };
+    for (const [type, served] of Object.entries(accepted)) {
+      const reply = await upload(type, "{}");
+      assert.equal(reply.status, 201, type);
+      assert.deepEqual(await opened((await reply.json()).url), served);
+    }
+    for (const type of ["audio/mpeg", "text/markdown", "text/html"]) {
+      await failure(upload(type, "x"), 400, "bad_request", `unsupported asset content-type: ${type}`);
+    }
+    for (const [name, served] of Object.entries({ "old.v1.mp3": ["audio/mpeg", "inline"], "old.wav": ["audio/wav", "inline"], "old.ogg": ["audio/ogg", "inline"], "old.md": ["text/markdown", "attachment"], "old.jpg": ["image/jpeg", "inline"] })) {
+      await h.bucket.put(name, new Uint8Array([1]));
+      assert.deepEqual(await opened(`/a/${name}`), served);
+    }
+  });
+
+  it("caps an upload at 16 MB, or 64 MB for a video", async () => {
+    const h = makeHarness({ budgetBytes: 100 * 1024 * 1024 });
+    onTestFinished(() => h.sqlStorage.close());
+    const tooBig = new Uint8Array(16 * 1024 * 1024 + 1);
+    await assert.rejects(h.assets.upload(tooBig, "image/png"), { status: 413, code: "payload_too_large", message: "asset exceeds 16777216 byte limit" });
+    assert.equal((await h.assets.upload(tooBig.subarray(1), "image/png")).bytes, tooBig.byteLength - 1);
+    await assert.rejects(h.assets.upload(tooBig), { status: 400, message: "unsupported asset content-type: (empty)" });
+    assert.equal((await h.assets.upload(tooBig, "video/mp4")).bytes, tooBig.byteLength);
+  });
+
+  it("answers 400 to an upload that isn't base64", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const upload = (dataBase64) => h.req("/v1/assets", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mimeType: "text/plain", dataBase64 }),
+    });
+    await failure(upload("not base64!"), 400, "bad_request", "dataBase64 is not valid base64");
+    const saved = await (await upload("aGk=")).json();
+    assert.equal(await (await h.req(saved.url)).text(), "hi");
+  });
+
+  it("returns Mark text whole up to the limit of 8,000 characters", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const create = async (text) => (await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ text }) })).json();
+    const short = await create("Hi");
+    assert.deepEqual([short.text, short.textTruncated], ["Hi", false]);
+    const whole = await create("x".repeat(8000));
+    assert.deepEqual([whole.text.length, whole.textTruncated], [8000, false]);
+    const longer = await create("x".repeat(8001));
+    assert.deepEqual([longer.text.length, longer.textTruncated], [8000, true]);
+  });
+
   it("closes only the revoked agent's sockets, even alongside sockets without an attachment", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     onTestFinished(() => {
@@ -1299,10 +1365,6 @@ describe("Cloudflare access rules", () => {
     return h;
   };
   const worker = (h, path, init = {}, origin = ORIGIN) => handleWorkerRequest(new Request(origin + path, init), h.workerEnv);
-  const failure = async (reply, status, code, message) => {
-    const res = await reply;
-    assert.deepEqual([res.status, await res.json()], [status, { error: { code, message } }]);
-  };
   const storeFailure = (run, status, code, message) => assert.rejects(async () => run(), { status, code, message });
 
   async function setupAgents(options) {

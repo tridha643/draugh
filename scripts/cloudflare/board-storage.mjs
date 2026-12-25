@@ -5,6 +5,7 @@
 import { revisedBaseVersion } from "../../src/adapters/kyber/card-version.ts";
 import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
 import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
+import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { workerMarkPage } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
@@ -227,8 +228,7 @@ function markSummary(mark) {
     status: mark.status || "open",
     author: mark.author || "owner@cloudflare",
     authorKind: mark.authorKind === "agent" ? "agent" : "human",
-    text: text.slice(0, 4000),
-    textTruncated: text.length > 4000,
+    ...workerMarkText(text),
     target: mark.target || { cardId: null, x: 0, y: 0, w: 0, h: 0 },
     anchor: mark.anchor || { x: 0, y: 0 },
     strokeCount: listLen(mark.strokes),

@@ -125,7 +125,7 @@ async function handleSandboxRoute(ctx, cardId, resolveCaller, renderTokens) {
 async function handleAssetUpload(ctx) {
   requireScope(ctx.caller, "write");
   const contentType = ctx.request.headers.get("content-type") ?? "";
-  if (contentType.toLowerCase().startsWith("application/json")) {
+  if (contentType.split(";")[0].trim().toLowerCase() === "application/json") {
     const body = await readJson(ctx.request);
     if (typeof body.mimeType !== "string" || typeof body.dataBase64 !== "string") {
       throw new StorageError(400, "bad_request", "JSON asset upload requires mimeType and dataBase64");

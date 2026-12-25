@@ -2,48 +2,22 @@
 // R2 free tier includes 10 GB-month of storage; this adapter enforces a hard ceiling (default 512 MiB,
 // max 8 GiB) with automatic LRU eviction so uploads never trigger paid overage charges.
 
+import { opensInline, workerUploadType } from "../../src/adapters/cloudflare/limits.ts";
+import { mimeTypeOf } from "../../src/adapters/http/mime-types.ts";
 import { StorageError, sha256Hex } from "./board-storage.mjs";
 
 const DEFAULT_CF_ASSET_BUDGET_BYTES = 512 * 1024 * 1024;
 const HARD_MAX_CF_ASSET_BUDGET_BYTES = 8 * 1024 * 1024 * 1024;
-const MAX_ASSET_BYTES = 16 * 1024 * 1024;
-const MAX_VIDEO_ASSET_BYTES = 64 * 1024 * 1024;
 
-const INLINE_MIME_TO_EXT = new Map([
-  ["image/png", "png"],
-  ["image/jpeg", "jpg"],
-  ["image/webp", "webp"],
-  ["image/gif", "gif"],
-  ["image/avif", "avif"],
-  ["video/mp4", "mp4"],
-  ["video/webm", "webm"],
-  ["video/quicktime", "mov"],
-  ["audio/mpeg", "mp3"],
-  ["audio/wav", "wav"],
-  ["audio/ogg", "ogg"],
+/** Types the Worker used to accept. Files already in the bucket keep opening as before. */
+const RETIRED_EXT_TO_MIME = new Map([
+  ["mp3", "audio/mpeg"],
+  ["wav", "audio/wav"],
+  ["ogg", "audio/ogg"],
+  ["md", "text/markdown"],
 ]);
 
-const ATTACHMENT_MIME_TO_EXT = new Map([
-  ["image/svg+xml", "svg"],
-  ["application/pdf", "pdf"],
-  ["application/json", "json"],
-  ["application/x-ndjson", "ndjson"],
-  ["text/plain", "txt"],
-  ["text/csv", "csv"],
-  ["text/markdown", "md"],
-]);
-
-const EXT_TO_MIME = new Map([...[...INLINE_MIME_TO_EXT, ...ATTACHMENT_MIME_TO_EXT].map(([mime, ext]) => [ext, mime])]);
-
-const mimeEssence = (raw) => String(raw ?? "").split(";")[0].trim().toLowerCase();
-const extensionForMime = (mime) => INLINE_MIME_TO_EXT.get(mimeEssence(mime)) ?? ATTACHMENT_MIME_TO_EXT.get(mimeEssence(mime)) ?? null;
-const isSafeInlineMime = (mime) => INLINE_MIME_TO_EXT.has(mimeEssence(mime));
 const isValidAssetName = (name) => typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,120}\.[a-z0-9]{1,8}$/i.test(name);
-
-function mimeForFilename(name) {
-  const dot = String(name ?? "").lastIndexOf(".");
-  return dot === -1 ? null : (EXT_TO_MIME.get(name.slice(dot + 1).toLowerCase()) ?? null);
-}
 
 function resolveAssetBudget(rawEnvValue) {
   const parsed = Number(rawEnvValue);
@@ -52,17 +26,22 @@ function resolveAssetBudget(rawEnvValue) {
 }
 
 export function decodeBase64(b64) {
-  const bin = atob(b64);
+  let bin;
+  try {
+    bin = atob(b64);
+  } catch {
+    throw new StorageError(400, "bad_request", "dataBase64 is not valid base64");
+  }
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
   return out;
 }
 
 function assetBaseHeaders(name) {
-  const mime = mimeForFilename(name) ?? "application/octet-stream";
+  const mime = RETIRED_EXT_TO_MIME.get(name.split(".").at(-1).toLowerCase()) ?? mimeTypeOf(name);
   return {
     "content-type": mime,
-    "content-disposition": isSafeInlineMime(mime) ? "inline" : `attachment; filename="${name}"`,
+    "content-disposition": opensInline(mime) ? "inline" : `attachment; filename="${name}"`,
     "x-content-type-options": "nosniff",
     "cache-control": "public, max-age=31536000, immutable",
     "accept-ranges": "bytes",
@@ -79,12 +58,10 @@ function parseByteRange(header, totalSize) {
 }
 
 function validateUploadBytes(bytes, rawMime, budgetBytes) {
-  const mime = mimeEssence(rawMime);
-  const ext = extensionForMime(mime);
+  const { mime, ext, maxBytes } = workerUploadType(rawMime ?? "");
   if (!ext) throw new StorageError(400, "bad_request", `unsupported asset content-type: ${mime || "(empty)"}`);
-  const limit = mime.startsWith("video/") ? MAX_VIDEO_ASSET_BYTES : MAX_ASSET_BYTES;
   if (bytes.byteLength === 0) throw new StorageError(400, "bad_request", "asset body is empty");
-  if (bytes.byteLength > limit) throw new StorageError(413, "payload_too_large", `asset exceeds ${limit} byte limit`);
+  if (bytes.byteLength > maxBytes) throw new StorageError(413, "payload_too_large", `asset exceeds ${maxBytes} byte limit`);
   if (bytes.byteLength > budgetBytes) throw new StorageError(413, "payload_too_large", `asset exceeds free-tier budget (${budgetBytes} bytes)`);
   return { mime, ext };
 }
