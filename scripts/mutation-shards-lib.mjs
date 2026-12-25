@@ -64,7 +64,7 @@ export function shardDiff(shard) {
 /** Fallow exits 0 with mutants left to test, when its time runs out or one mutant passes its own time cap. */
 export function requireAllTested({ completion, summary }) {
   const { pending } = summary.counts;
-  if (pending > 0) {
+  if (pending) {
     throw new Error(`${pending} mutants not tested (${completion.reasons.join(", ")}). Re-run this job to continue.`);
   }
 }

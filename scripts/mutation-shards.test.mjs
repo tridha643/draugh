@@ -30,7 +30,7 @@ describe("scripts/mutation-shards", () => {
     expect(() => requireAllTested(report(1, "mutant-time-cap"))).toThrow(
       "1 mutants not tested (mutant-time-cap). Re-run this job to continue.",
     );
-    expect(() => requireAllTested(report(3, "time-budget"))).toThrow("3 mutants not tested (time-budget)");
+    expect(() => requireAllTested(report(3, "time-budget", "mutant-time-cap"))).toThrow("(time-budget, mutant-time-cap)");
   });
 
   it("returns no shards when nothing is planned", () => {
