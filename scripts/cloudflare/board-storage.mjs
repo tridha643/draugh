@@ -230,7 +230,7 @@ function markSummary(mark) {
     author: mark.author || "owner@cloudflare",
     authorKind: mark.authorKind === "agent" ? "agent" : "human",
     ...workerMarkText(text),
-    target: mark.target ? { ...mark.target, cardId: markCardId(mark.target) } : { cardId: null, x: 0, y: 0, w: 0, h: 0 },
+    target: { ...mark.target, cardId: markCardId(mark.target) },
     anchor: mark.anchor || { x: 0, y: 0 },
     strokeCount: listLen(mark.strokes),
     shapeCount: listLen(mark.shapes),
