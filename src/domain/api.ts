@@ -1039,14 +1039,16 @@ ${HOUSE_STYLE_POINTER}
 
 What matters at a glance? Put that answer in the title or first line.
 
-On a decision card, lead with the verdict and when it can change. Show blockers
-and next actions without scrolling. Try a table to compare checks, with one row
-per check, its finding and who acts next. Use Mermaid to show how the checks
-determine the outcome. Skip repeated prose.
+Explain with a picture on every card: a diagram, chart or sketch with at most two sentences
+beside it. Put the facts in its labels. Draw comparisons and open decisions too. Say caveats
+and asides in chat. Write longer text only when the person asks for a document.
 
-Use progressive disclosure. Start with one readable path through what everyone needs.
-Branch when questions diverge. Link siblings from the last shared card. Attach deeper
-evidence to its branch. Keep blockers visible. Stop when the reader can act.
+On a decision card, lead with the verdict and when it can change. Draw how the checks
+lead to it. Show blockers and next actions without scrolling.
+
+Start with one readable path through what everyone needs. Branch when questions diverge.
+Link siblings from the last shared card. Attach deeper evidence to its branch. Stop when
+the reader can act.
 
 1. Check \`board_snapshot\`. If the answer belongs on an existing card, use \`read_card\` and revise it.
 2. Use one self-contained card for most questions. Keep a diagram, its explanation and its key together.
@@ -1060,7 +1062,7 @@ Honor the requested format. For editable diagrams, use \`mutate_canvas\` in a na
 The reader can rearrange shapes and annotate the map. Skip the duplicate card.
 
 Use \`md\` for prose and Mermaid flows, \`html\` for custom SVG or controls. If the artifact
-itself is the answer, show it directly in its native kind. A short excerpt can stay in prose.
+itself is the answer, show it directly in its native kind.
 
 ### A branching review
 
@@ -1088,14 +1090,14 @@ Illustrative retry policy. Call \`write_card\`.
 }
 \`\`\`
 
-Then call \`focus_viewport({ cardId: "job-retries" })\`. If the limit changes, update the same card.
+Then call \`focus_viewport({ cardId: "job-retries" })\`.
 
 ### Mermaid layout tips
 
-Use a \`mermaid\` fence in \`md\`. In a narrow card, run \`flowchart TD\` or \`TB\` from
-one question to clear outcomes. Branch at each decision, label the exits and
-merge paths with the same outcome. Keep labels short, wrap with \`<br/>\` and
-group related steps with \`subgraph\`. If text shrinks, simplify the flow.
+Use a \`mermaid\` fence in \`md\`. Run \`flowchart TD\` from one question to outcomes.
+A card cuts a flow off after about five rows. Split longer ones or run them \`LR\` in a wider
+card. Branch at each decision, label the exits and merge equal outcomes. Keep labels short,
+wrap with \`<br/>\`, group with \`subgraph\`.
 Pele follows all five Draugh palettes (light, peach, black, night, claude).
 
 ## HTML contract
