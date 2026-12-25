@@ -3,15 +3,16 @@
  * Runs TLA+ models in parallel across worker slots while batching small models
  * to amortize `tla-ts` startup cost. Equivalent to `tla 'models/*.tla.ts' -noTE`.
  *
- * With `TLA_CACHE=<file>`, models that already passed with identical inputs are skipped. `--pending` only reports
- * whether any model still needs checking, and runs without node_modules.
+ * Models that already passed with identical inputs are skipped. Every worktree shares the verdicts in
+ * `~/.cache/draugh/tla.json`, or the file `TLA_CACHE` names. An empty `TLA_CACHE` checks every model. `--pending` only
+ * reports whether any model still needs checking, and runs without node_modules.
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, globSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildBatches, lockEntries, modelKey } from "./tla-lib.mjs";
+import { buildBatches, lockEntries, modelKey, readVerdicts, saveVerdicts } from "./tla-lib.mjs";
 
 function runBatch(batch, flags) {
   const require = createRequire(import.meta.url);
@@ -43,9 +44,9 @@ if (files.length === 0) {
 }
 
 const flags = extraFlags.length > 0 ? extraFlags : ["-noTE"];
-const cacheFile = process.env.TLA_CACHE;
+const cacheFile = process.env.TLA_CACHE ?? join(homedir(), ".cache/draugh/tla.json");
 const keys = new Map();
-const verdicts = new Set(cacheFile && existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : []);
+const verdicts = readVerdicts(cacheFile);
 if (cacheFile) {
   const shared = ["tsconfig.json", "web/tsconfig.json", "scripts/tla.mjs", "scripts/tla-lib.mjs"];
   const salt = JSON.stringify([process.version, flags, shared.map((file) => readFileSync(file, "utf8"))]);
@@ -87,9 +88,8 @@ await Promise.all(Array.from({ length: workers }, worker));
 const elapsed = ((performance.now() - started) / 1000).toFixed(2);
 
 if (cacheFile) {
-  mkdirSync(dirname(cacheFile), { recursive: true });
   const current = [...keys.values()].filter((key) => key !== null && verdicts.has(key));
-  writeFileSync(cacheFile, JSON.stringify(current));
+  saveVerdicts(cacheFile, current);
 }
 
 if (failures.length > 0) {

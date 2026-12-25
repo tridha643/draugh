@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { buildBatches, lockEntries, lockedPackages, modelKey } from "./tla-lib.mjs";
+import { buildBatches, lockEntries, lockedPackages, modelKey, readVerdicts, saveVerdicts } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
   it("keeps heavy models solo and batches the remaining models", () => {
@@ -71,6 +71,22 @@ describe("scripts/tla", () => {
       expect(key()).not.toBe(before);
       rmSync(join(root, target));
     }
+  });
+
+  it("keeps other worktrees' newest verdicts when it saves", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, "new", "nested", "tla.json");
+    expect(readVerdicts(file)).toEqual(new Set());
+
+    saveVerdicts(file, ["mine", "shared"]);
+    saveVerdicts(file, ["shared", "theirs"]);
+    expect([...readVerdicts(file)]).toEqual(["mine", "shared", "theirs"]);
+
+    const many = Array.from({ length: 999 }, (_, i) => `k${i}`);
+    saveVerdicts(file, many);
+    expect([...readVerdicts(file)]).toEqual(["theirs", ...many]);
+    expect(readdirSync(join(root, "new", "nested"))).toEqual(["tla.json"]);
   });
 
   it("selects the lockfile entries of the named packages and everything they mention", () => {
