@@ -28,6 +28,7 @@ export const CliBoard = Schema.Struct({
 });
 
 export const CliCard = Schema.Struct({
+  kind: Schema.String,
   baseVersion: Schema.String,
   content: Schema.String,
   truncated: Schema.Boolean,
@@ -41,6 +42,14 @@ export const CliCardWrite = Schema.Struct({
 });
 export const CliAsset = Schema.Struct({ id: Schema.String, url: Schema.String });
 export const CliAck = Schema.Struct({ mark: CliRecord });
+
+export class RemoteError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export interface BoardClient {
   readonly snapshot: () => Promise<typeof CliBoard.Type>;

@@ -12,6 +12,7 @@ import {
   CliCard,
   CliCardWrite,
   CliMarkPage,
+  RemoteError,
   type BoardClient,
 } from "../../ports/client.ts";
 
@@ -32,7 +33,7 @@ export const failureMessage = (status: number, payload: unknown): string =>
 
 const failure = async (res: Response): Promise<Error> => {
   const payload: unknown = await res.json().catch(() => null);
-  return new Error(failureMessage(res.status, payload));
+  return new RemoteError(res.status, failureMessage(res.status, payload));
 };
 
 const decoded = async <A>(schema: Schema.Decoder<A>, res: Response): Promise<A> => {

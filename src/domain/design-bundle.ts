@@ -39,7 +39,8 @@ const localPath = (from: string, ref: string): string => {
 const unquote = (value: string): string => value.replace(/^["']|["']$/g, "").trim();
 
 const CSS_TOKEN_RE =
-  /\/\*[\s\S]*?\*\/|@import\s+(?:url\(\s*)?("[^"]*"|'[^']*'|[^\s"');]+)\s*\)?([^;]*);?|\burl\(\s*("[^"]*"|'[^']*'|[^\s"')]+)\s*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gi;
+  /\/\*[\s\S]*?\*\/|@import(?:\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'|url\([^)"']*\)|[^;"'])*;?|\burl\(\s*("[^"]*"|'[^']*'|[^\s"')]+)\s*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gi;
+const IMPORT_RE = /@import\s*(?:url\(\s*)?("[^"]*"|'[^']*'|(?<=url\(\s*)[^\s"')]+)\s*\)?([^;]*);?$/i;
 
 const ATTRS = `(?:"[^"]*"|'[^']*'|[^"'>])*`;
 const HTML_TOKEN_RE = new RegExp(
@@ -59,6 +60,9 @@ const refuseReference: Rewrite = (from, ref) => {
   throw unloadable(from, ref);
 };
 
+const overLimit = (page: string): Error =>
+  new Error(`${page} is over ${MAX_CARD_BYTES} bytes with its styles, fonts and CSS images`);
+
 const attributesOf = (tag: string): ReadonlyMap<string, string> => {
   const attributes = new Map<string, string>();
   tag.replace(ATTR_RE, (attr: string, name: string, quoted: string) => {
@@ -77,6 +81,14 @@ export const bundleDesign = (page: string, read: (path: string) => Uint8Array): 
   const uploads = new Map<string, AssetUpload>();
   const readText = (path: string): string => new TextDecoder().decode(read(path));
 
+  // why: a few small files that import each other twice can grow without end, so parts are counted as they are added.
+  let inlined = 0;
+  const countInlined = (text: string): string => {
+    inlined += text.length;
+    if (inlined > MAX_CARD_BYTES) throw overLimit(page);
+    return text;
+  };
+
   const loadMedia = (from: string, ref: string): AssetUpload => {
     const path = localPath(from, ref);
     const contentType = mediaTypeOf(path);
@@ -88,7 +100,9 @@ export const bundleDesign = (page: string, read: (path: string) => Uint8Array): 
   const embedMedia: Rewrite = (from, ref) => {
     if (EXTERNAL_RE.test(ref)) return ref;
     const { contentType, bytes } = loadMedia(from, ref);
-    return `data:${contentType};base64,${Buffer.from(bytes).toString("base64")}${ref.replace(/[^#]*/, "")}`;
+    return countInlined(
+      `data:${contentType};base64,${Buffer.from(bytes).toString("base64")}${ref.replace(/[^#]*/, "")}`,
+    );
   };
 
   // why: Card pictures can't draw an uploaded SVG.
@@ -106,19 +120,26 @@ export const bundleDesign = (page: string, read: (path: string) => Uint8Array): 
     const path = localPath(from, ref);
     if (!isStylesheet(path)) throw unloadable(from, ref);
     if (importers.includes(path)) return "";
-    return bundleCss(path, readText(path), [...importers, path]).replace(/<\/(?=style)/gi, "<\\/");
+    return bundleCss(path, countInlined(readText(path)), [...importers, path]).replace(/<\/(?=style)/gi, "<\\/");
   };
 
-  const inlineImport = (from: string, rule: string, ref: string, media: string, importers: ReadonlyArray<string>) => {
-    if (EXTERNAL_RE.test(ref)) return rule;
-    if (/layer|supports/i.test(media)) throw new Error(`"${rule}" in ${from} needs a plain @import`);
-    const css = inlineSheet(from, ref, importers);
-    return media === "" ? css : `@media ${media} {${css}}`;
+  const inlineImport = (from: string, rule: string, importers: ReadonlyArray<string>): string => {
+    const plain = rule.replace(/\/\*[\s\S]*?\*\//g, " ");
+    if (!IMPORT_RE.test(plain) || /\b(?:layer|supports)\b/i.test(plain.replace(IMPORT_RE, "$2"))) {
+      throw new Error(`"${rule}" in ${from} needs a plain @import`);
+    }
+    return plain.replace(IMPORT_RE, (_match, sheet: string, conditions: string) => {
+      const ref = unquote(sheet);
+      const media = conditions.trim();
+      if (EXTERNAL_RE.test(ref)) return rule;
+      const css = inlineSheet(from, ref, importers);
+      return media === "" ? css : `@media ${media} {${css}}`;
+    });
   };
 
   const bundleCss = (from: string, css: string, importers: ReadonlyArray<string> = []): string =>
-    css.replace(CSS_TOKEN_RE, (token: string, sheet: string | undefined, media: string, file: string | undefined) => {
-      if (sheet !== undefined) return inlineImport(from, token, unquote(sheet), media.trim(), importers);
+    css.replace(CSS_TOKEN_RE, (token: string, file: string | undefined) => {
+      if (/^@import/i.test(token)) return inlineImport(from, token, importers);
       if (file === undefined) return token;
       const ref = unquote(file);
       const url = embedMedia(from, ref);
@@ -179,8 +200,6 @@ export const bundleDesign = (page: string, read: (path: string) => Uint8Array): 
       return `${open}${rawName.toLowerCase() === "style" ? bundleCss(page, text) : text}`;
     },
   );
-  if (Buffer.byteLength(content) > MAX_CARD_BYTES) {
-    throw new Error(`${page} is over ${MAX_CARD_BYTES} bytes with its styles, fonts and CSS images`);
-  }
+  if (Buffer.byteLength(content) > MAX_CARD_BYTES) throw overLimit(page);
   return { title: titleOf(page, html), content, uploads };
 };

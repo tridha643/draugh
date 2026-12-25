@@ -75,8 +75,14 @@
     "models/cloudflare-marks.tla.ts": "0c28d6cd2ce4"
   },
   "design-sync": {
-    "src/cli/design-sync-command.ts#publishPage": "26eb85fb23b6",
-    "models/design-sync.tla.ts": "8954bee50167"
+    "src/cli/design-sync-command.ts#publishPage": "7243e6561a04",
+    "src/cli/design-sync-command.ts#checkReplay": "f4a5cd199fd0",
+    "src/cli/design-sync-command.ts#writeDesign": "173b8ed704a7",
+    "models/design-sync.tla.ts": "dc064a0db113"
+  },
+  "design-sync-lock": {
+    "src/cli/design-records.ts": "411a1cc78eb8",
+    "models/design-sync-lock.tla.ts": "6bbb476efcd2"
   },
   "event-replay": {
     "src/adapters/kyber/events.ts#replay": "c2c024ad35c0",

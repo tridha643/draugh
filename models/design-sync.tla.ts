@@ -1,69 +1,116 @@
-// why: a write can land after its reply is lost or the watcher restarts, so checking, landing and a late landing are separate steps. A new check may drop a write that was never sent. `other` is a body somebody else wrote. Not checked: uploads, a second watcher, a lost state file, and a Card deleted or reverted before its write is confirmed.
-import { decideDesignWrite } from "../src/domain/design-sync.ts";
+// why: a write can land after its reply is lost or the sync restarts, so checking, landing and a late landing are separate steps. `late` holds requests that may still reach the Board, or never do. A Board knows the writes that landed until it forgets them, and no request takes that long to arrive. `other` is a body or kind that a person chose. Not checked: uploads, a new token, a rejected write, a restored Board, a lost state file, and a second sync, which `design-sync-lock` covers.
+import { decideDesignWrite, isReplayKept, ownVersions, writeToReplay } from "../src/domain/design-sync.ts";
 
-type Body = null | "a" | "b" | "c" | "other";
-type Write = { body: Body; base: number };
+type Write = { key: number; base: null | number; body: string; seq: number };
 
-let file: "a" | "b" | "c" = "a";
-let card = { body: null as Body, version: 0 };
-let published: Body[] = [null];
-let sending: Write | null = null;
-let late: Write | null = null;
+let file = "a";
+let saves = 0;
+let card = null as null | { base: number; body: string };
+let revisions = 0;
+let versions: (null | string)[] = [null];
+let sent = null as null | Write;
+let sending = null as null | Write;
+let late: Write[] = [];
+let landed: number[] = [];
+let keys = 0;
 let repliesLost = 0;
-let othersWrote = false;
+let person = "waits";
+let seq = 0;
+let isSynced = false;
 
-export const saveFile = () => {
-  file = file === "a" ? "b" : "c";
+export const saveFile = (next: "a" | "c") => {
+  if (saves === 2) return;
+  saves += 1;
+  file = saves === 1 ? "b" : next;
+  isSynced = false;
 };
 
 /** @fair */
 export const checkCard = () => {
-  const decision = decideDesignWrite(published, card.body, file);
-  if (decision === "refuse") return;
-  if (decision === "skip") {
-    published = [file];
+  if (sending !== null) return;
+  const replay = writeToReplay(sent, card, file);
+  if (replay !== null) {
+    if (replay.base === null && !isReplayKept(replay.seq, seq)) return;
+    sending = replay;
     return;
   }
-  published = [...published.filter((body) => body !== file), file];
-  sending = { body: file, base: card.version };
+  const decision = decideDesignWrite({ versions, sent }, card, file);
+  if (decision === "refuse") return;
+  if (decision === "skip") {
+    versions = [file];
+    sent = null;
+    isSynced = true;
+    return;
+  }
+  versions = [...ownVersions({ versions, sent }, card)];
+  keys += 1;
+  sent = { key: keys, base: card === null ? null : card.base, body: file, seq };
+  sending = sent;
 };
+
+const canLand = (write: Write) => !landed.includes(write.key) && write.base === (card === null ? null : card.base);
 
 /** @fair */
 export const writeReturns = () => {
   if (sending === null) return;
-  const { body, base } = sending;
+  const write = sending;
   sending = null;
-  if (base !== card.version) return;
-  card = { body, version: card.version + 1 };
-  published = [body];
+  if (canLand(write)) {
+    revisions += 1;
+    card = { base: revisions, body: write.body };
+    landed = [...landed, write.key];
+  }
+  if (!landed.includes(write.key)) return;
+  versions = [write.body];
+  sent = null;
 };
 
 export const replyIsLost = () => {
-  if (repliesLost === 2) return;
+  if (repliesLost === 2 || sending === null) return;
   repliesLost += 1;
-  late = sending;
+  late = [...late, sending];
   sending = null;
 };
 
-export const lateWriteLands = () => {
-  if (late === null) return;
-  const { body, base } = late;
-  late = null;
-  if (base !== card.version) return;
-  card = { body, version: card.version + 1 };
+export const lateWriteLands = (index: 0 | 1) => {
+  const write = late[index];
+  if (write === undefined) return;
+  late = late.filter((other) => other !== write);
+  if (!canLand(write)) return;
+  revisions += 1;
+  card = { base: revisions, body: write.body };
+  landed = [...landed, write.key];
 };
 
-export const someoneElseWrites = () => {
-  if (othersWrote) return;
-  othersWrote = true;
-  card = { body: "other", version: card.version + 1 };
+export const personWrites = () => {
+  if (person !== "waits") return;
+  person = "writes";
+  revisions += 1;
+  card = { base: revisions, body: "other" };
 };
 
-// The three ordered saves and one competing write can each land at most once.
-export const noDuplicateRevisions = () => card.version <= 4;
+export const personDeletes = () => {
+  if (person !== "waits" || card === null) return;
+  person = "deletes";
+  card = null;
+};
+
+export const boardForgets = () => {
+  if (seq !== 0 || sending !== null) return;
+  seq = 1000;
+  late = [];
+  landed = [];
+};
+
+export const noDuplicateRevisions = () => revisions <= 1 + saves + repliesLost + (person === "writes" ? 1 : 0);
+export const noDuplicateWrites = () => keys <= 1 + saves + repliesLost;
 export const boundedLoss = () => repliesLost <= 2;
+export const boundedSaves = () => saves <= 2;
 
-export const otherPeoplesCardIsKept = () => !othersWrote || card.body === "other";
+export const personIsObeyed = () =>
+  person === "waits" || (person === "writes" ? card !== null && card.body === "other" : card === null);
+
+export const syncedMeansSynced = () => !isSynced || person !== "waits" || (card !== null && card.body === file);
 
 /** @alwaysEventually */
-export const fileReachesCard = () => othersWrote || card.body === file;
+export const syncSucceeds = () => person !== "waits" || (seq !== 0 && sent !== null && sent.base === null) || isSynced;

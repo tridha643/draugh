@@ -138,6 +138,32 @@ describe("bundleDesign styles", () => {
     );
   });
 
+  it("reads every form of @import that CSS allows, and refuses the rest", () => {
+    const files = { "a.css": "a{}" };
+    for (const sheet of [`"a.css"`, `'a.css'`, `url(a.css)`, `url( a.css )`, ` url('a.css')`, `/* ; */"a.css"`]) {
+      expect(content(`<style>@import${sheet};b{}</style>`, files)).toBe(`<style>a{}b{}</style>`);
+      expect(content(`<style>@IMPORT${sheet}/**/print</style>`, files)).toBe(`<style>@media print {a{}}</style>`);
+    }
+    expect(content(`<style>@import"a.css";</style>`, { "a.css": `@import"b.css";`, "b.css": "b{}" })).toBe(
+      `<style>b{}</style>`,
+    );
+    expect(content(`<style>@import "a.css" screen/**/and (color);</style>`, files)).toBe(
+      `<style>@media screen and (color) {a{}}</style>`,
+    );
+    const external = `<style>@import"https://x.test/a;b.css"/**/print;@import url(https://x.test/a;b.css);b{c:"@import"}</style>`;
+    expect(content(external)).toBe(external);
+    for (const rule of [
+      "@import a.css;",
+      "@import;",
+      `@import "a.css;`,
+      `@import x "a.css";`,
+      `@import "a.css" ";"x;`,
+    ]) {
+      expect(() => content(`<style>${rule}</style>`, files)).toThrow("in index.html needs a plain @import");
+    }
+    expect(() => content(`<style>@import"gone.css";</style>`)).toThrow("gone.css is missing");
+  });
+
   it("keeps a stylesheet from closing its style element", () => {
     expect(content(`<link rel=stylesheet href=a.css>`, { "a.css": `a{content:"</STYLE><script>"}` })).toBe(
       `<style>a{content:"<\\/STYLE><script>"}</style>`,
@@ -161,6 +187,31 @@ describe("bundleDesign limits and titles", () => {
     expect(() => content(`${"é".repeat(MAX_CARD_BYTES / 2)}x`)).toThrow(
       `index.html is over ${MAX_CARD_BYTES} bytes with its styles, fonts and CSS images`,
     );
+  });
+
+  it("stops small files from growing past the limit while it reads them", () => {
+    const sheets = Array.from({ length: 40 }, (_, at): [string, string] => [
+      `${at}.css`,
+      `@import "${at + 1}.css";@import "${at + 1}.css";`,
+    ]);
+    const files = { ...Object.fromEntries(sheets), "40.css": "" };
+    const tooLong = `index.html is over ${MAX_CARD_BYTES} bytes with its styles, fonts and CSS images`;
+    expect(() => content(`<link rel=stylesheet href=0.css>`, files)).toThrow(tooLong);
+
+    const rule = `@import "b.css";`;
+    const full = { "a.css": rule, "b.css": "b".repeat(MAX_CARD_BYTES - rule.length) };
+    expect(content(`<link rel=stylesheet href=a.css>`, full)).toHaveLength(MAX_CARD_BYTES - 1);
+    const over = { ...full, "b.css": `${full["b.css"]}b` };
+    expect(() => content(`<link rel=stylesheet href=a.css>`, over)).toThrow(tooLong);
+
+    const reads: Array<string> = [];
+    const page = `<style>${"a{b:url(a.png)}".repeat(9)}</style>`;
+    const read = (path: string) => {
+      reads.push(path);
+      return Buffer.from(path === "index.html" ? page : "x".repeat(MAX_CARD_BYTES / 4));
+    };
+    expect(() => bundleDesign("index.html", read)).toThrow(tooLong);
+    expect(reads).toHaveLength(4);
   });
 
   it("takes the title from the page, else the file name", () => {

@@ -119,10 +119,10 @@ draugh design-sync ./designs --url http://127.0.0.1:4242 --board main
 Each `.html` file gets its own Card, which updates when you save the page or anything it uses. Pass `--once` to sync and exit. Files never change from the Board.
 
 - **What goes along:** stylesheets, images, videos and fonts inside the folder. Local scripts, frames, audio and SVG sprites don’t load in a Card, so a page that uses them isn’t synced until you inline them. A Card holds up to 2 MiB including its styles, fonts and CSS images.
-- **What stays private:** hidden files, `node_modules`, links and anything outside the folder are never read.
-- **What stays on the Board:** a broken or deleted file leaves its last Card. If someone edits or deletes the Card, the next save reports it and leaves the Board alone. Revert the Card to resume.
+- **What stays private:** hidden files, `node_modules`, symbolic and hard links, and anything outside the folder are never published. The folder can’t be a link either.
+- **What stays on the Board:** a broken or deleted file leaves its last Card. If someone edits or deletes a Card, the next save or `--once` run reports it and leaves the Board alone. Revert the Card to resume. Changes aren’t noticed between syncs.
 
-Card IDs come from the folder’s path and the file name, so moving or renaming either one starts a new Card. A folder can hold up to 50 pages.
+Card IDs come from the folder’s path and the file name, so moving or renaming either one starts a new Card. A folder can hold up to 50 pages, and one sync at a time.
 
 </details>
 
