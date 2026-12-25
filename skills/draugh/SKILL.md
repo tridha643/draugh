@@ -22,12 +22,13 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
    from `read_card`.
-2. **Read the guide.** Call `get_design_guide` once per session before drawing or publishing.
+2. **Read the guide.** Call `get_design_guide` once per session before publishing.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
-   Keep the diagram and explanation together. For editable diagrams, use `mutate_canvas` with Excalidraw
-   or tldraw shapes in a named frame. Skip the duplicate card. Create cards with `write_card`,
-   `baseVersion: null` and a fresh `idempotencyKey`. Omit `frame` for auto-layout.
-4. **Show it.** Call `focus_viewport` once with the decision or artifact card id, or frame `bounds`.
+   Explain with a picture per card and at most two sentences. Keep asides in chat. For editable
+   diagrams, use `mutate_canvas` with Excalidraw or tldraw shapes in a named frame. Skip the
+   duplicate card. Create with `write_card`, `baseVersion: null` and a fresh `idempotencyKey`.
+   Omit `frame` for auto-layout.
+4. **Show it.** Call `focus_viewport` with the main card id or frame `bounds`.
 5. **Review the submitted batch.** Use its boardId, Mark IDs and message. Before editing, fetch every crop with one
    `get_mark_crop` call (`ids`, up to 6) and check `read_annotations`. A crop shows the current Card, so read the
    note when it says the Card changed after the mark was drawn.
