@@ -177,9 +177,11 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
   flushSync(() => root?.unmount());
   root = null;
+  // why: saves flushed on unmount can queue a board read that still needs the fake server.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   vi.unstubAllGlobals();
   localStorage.clear();
 });

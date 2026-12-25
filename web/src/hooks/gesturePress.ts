@@ -11,7 +11,7 @@ import { startSelectGesture } from "./gestureStart";
 import { newId } from "./newIds";
 import { ERASE_PX } from "./pointerThresholds";
 import { visibleInk } from "./visibleInk";
-import { gestureContext, type GestureRuntime } from "./gestureRuntime";
+import { gestureContext, pushLaser, type GestureRuntime } from "./gestureRuntime";
 import { startPan, startPinch } from "./gesturePanPinch";
 import { touchGrabsSelection } from "./gestureTouch";
 
@@ -91,7 +91,7 @@ function startToolGesture(
       return;
     }
     case "laser":
-      run.laserRef.current?.push(screen.x, screen.y);
+      pushLaser(run, screen);
       beginGesture({ kind: "laser" });
       return;
     case "lasso":

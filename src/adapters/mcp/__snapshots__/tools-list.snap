@@ -59,6 +59,7 @@
         "since": {
           "type": "integer",
           "minimum": 0,
+          "maximum": 9007199254740991,
           "description": "Filter cards and open marks to those newer than this board sequence. Other snapshot fields stay complete."
         }
       },
@@ -191,21 +192,11 @@
         },
         "idempotencyKey": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
-              "examples": [
-                "write-hero-2026-01-15T10:00"
-              ]
-            }
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+          "examples": [
+            "write-hero-2026-01-15T10:00"
           ]
         },
         "title": {
@@ -236,7 +227,9 @@
               "exclusiveMinimum": 0
             },
             "zIndex": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             "heightMode": {
               "type": "string",
@@ -287,7 +280,7 @@
               },
               "color": {
                 "type": "string",
-                "pattern": "^#[0-9a-f]{6}$"
+                "pattern": "^#[0-9a-fA-F]{6}$"
               },
               "bend": {
                 "type": "object",
@@ -330,18 +323,12 @@
           "properties": {
             "language": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9+#._-]{0,39}$"
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+#._-]{0,39}$"
             },
             "filename": {
               "type": "string",
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 240
-                }
-              ]
+              "minLength": 1,
+              "maxLength": 240
             },
             "lineStart": {
               "type": "integer",
@@ -433,6 +420,8 @@
         },
         "zIndex": {
           "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
           "description": "Stacking order; higher draws on top."
         },
         "edges": {
@@ -469,7 +458,7 @@
               },
               "color": {
                 "type": "string",
-                "pattern": "^#[0-9a-f]{6}$"
+                "pattern": "^#[0-9a-fA-F]{6}$"
               },
               "bend": {
                 "type": "object",
@@ -587,21 +576,11 @@
         },
         "idempotencyKey": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
-              "examples": [
-                "write-hero-2026-01-15T10:00"
-              ]
-            }
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+          "examples": [
+            "write-hero-2026-01-15T10:00"
           ]
         }
       },
@@ -653,6 +632,7 @@
         "since": {
           "type": "integer",
           "minimum": 0,
+          "maximum": 9007199254740991,
           "description": "Only marks changed after this board sequence."
         },
         "cursor": {
@@ -739,6 +719,7 @@
               ]
             }
           },
+          "additionalProperties": false,
           "description": "Board ID to the cursor from the last call, or null."
         },
         "session": {
@@ -846,14 +827,8 @@
             ]
           },
           "description": "Up to 6 mark ids from one board, instead of id.",
-          "allOf": [
-            {
-              "minItems": 1
-            },
-            {
-              "maxItems": 6
-            }
-          ]
+          "minItems": 1,
+          "maxItems": 6
         }
       },
       "additionalProperties": false
@@ -1014,14 +989,8 @@
             },
             "id": {
               "type": "string",
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 140
-                }
-              ]
+              "minLength": 1,
+              "maxLength": 140
             }
           },
           "required": [
@@ -1255,7 +1224,9 @@
               "exclusiveMinimum": 0
             },
             "zIndex": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             "heightMode": {
               "type": "string",
@@ -1282,21 +1253,11 @@
         },
         "idempotencyKey": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
-              "examples": [
-                "write-hero-2026-01-15T10:00"
-              ]
-            }
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+          "examples": [
+            "write-hero-2026-01-15T10:00"
           ]
         },
         "kits": {
@@ -1315,18 +1276,12 @@
           "properties": {
             "language": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9+#._-]{0,39}$"
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+#._-]{0,39}$"
             },
             "filename": {
               "type": "string",
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 240
-                }
-              ]
+              "minLength": 1,
+              "maxLength": 240
             },
             "lineStart": {
               "type": "integer",
@@ -1421,32 +1376,22 @@
             },
             "additionalProperties": false
           },
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minItems": 1
-                },
-                {
-                  "maxItems": 50
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "One entry per cell, row by row. values maps control keys to overrides; omitted keys follow the source. title defaults to the values and the source title.",
+          "examples": [
+            [
+              {
+                "values": {
+                  "size": "sm"
                 }
-              ],
-              "description": "One entry per cell, row by row. values maps control keys to overrides; omitted keys follow the source. title defaults to the values and the source title.",
-              "examples": [
-                [
-                  {
-                    "values": {
-                      "size": "sm"
-                    }
-                  },
-                  {
-                    "values": {
-                      "size": "lg"
-                    }
-                  }
-                ]
-              ]
-            }
+              },
+              {
+                "values": {
+                  "size": "lg"
+                }
+              }
+            ]
           ]
         },
         "columns": {
@@ -1473,7 +1418,9 @@
               "exclusiveMinimum": 0
             },
             "zIndex": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             "heightMode": {
               "type": "string",
@@ -1492,21 +1439,11 @@
         },
         "idempotencyKey": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
-              "examples": [
-                "write-hero-2026-01-15T10:00"
-              ]
-            }
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+          "examples": [
+            "write-hero-2026-01-15T10:00"
           ]
         }
       },
@@ -1590,7 +1527,7 @@
         },
         "color": {
           "type": "string",
-          "pattern": "^#[0-9a-f]{6}$",
+          "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Hex color like #2f3cff; omit for the board default."
         },
         "bend": {
@@ -1651,14 +1588,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "allOf": [
-              {
-                "minLength": 1
-              },
-              {
-                "maxLength": 128
-              }
-            ]
+            "minLength": 1,
+            "maxLength": 128
           },
           "maxItems": 2200,
           "description": "Only these shape and frame ids."
@@ -1745,64 +1676,34 @@
                 "properties": {
                   "groupId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "parentId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "locked": {
                     "type": "boolean"
                   },
                   "id": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "seed": {
                     "type": "number"
                   },
                   "markId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "cardId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "sectionAnchor": {
                     "type": "object",
@@ -1899,64 +1800,34 @@
                 "properties": {
                   "groupId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "parentId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "locked": {
                     "type": "boolean"
                   },
                   "id": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "seed": {
                     "type": "number"
                   },
                   "markId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "cardId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "sectionAnchor": {
                     "type": "object",
@@ -2069,7 +1940,7 @@
                   },
                   "labelColor": {
                     "type": "string",
-                    "pattern": "^#[0-9a-f]{6}$"
+                    "pattern": "^#[0-9a-fA-F]{6}$"
                   },
                   "autoSize": {
                     "type": "boolean"
@@ -2237,14 +2108,8 @@
                       },
                       "targetId": {
                         "type": "string",
-                        "allOf": [
-                          {
-                            "minLength": 1
-                          },
-                          {
-                            "maxLength": 128
-                          }
-                        ]
+                        "minLength": 1,
+                        "maxLength": 128
                       },
                       "anchor": {
                         "type": "string",
@@ -2280,14 +2145,8 @@
                       },
                       "targetId": {
                         "type": "string",
-                        "allOf": [
-                          {
-                            "minLength": 1
-                          },
-                          {
-                            "maxLength": 128
-                          }
-                        ]
+                        "minLength": 1,
+                        "maxLength": 128
                       },
                       "anchor": {
                         "type": "string",
@@ -2325,64 +2184,34 @@
                 "properties": {
                   "groupId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "parentId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "locked": {
                     "type": "boolean"
                   },
                   "id": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "seed": {
                     "type": "number"
                   },
                   "markId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "cardId": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "sectionAnchor": {
                     "type": "object",
@@ -2514,7 +2343,7 @@
                   },
                   "labelColor": {
                     "type": "string",
-                    "pattern": "^#[0-9a-f]{6}$"
+                    "pattern": "^#[0-9a-fA-F]{6}$"
                   },
                   "autoSize": {
                     "type": "boolean"
@@ -2546,14 +2375,8 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   {
                     "type": "null"
@@ -2564,14 +2387,8 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   {
                     "type": "null"
@@ -2580,14 +2397,8 @@
               },
               "id": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               },
               "dx": {
                 "type": "number"
@@ -2687,7 +2498,7 @@
               },
               "labelColor": {
                 "type": "string",
-                "pattern": "^#[0-9a-f]{6}$"
+                "pattern": "^#[0-9a-fA-F]{6}$"
               },
               "autoSize": {
                 "type": "boolean"
@@ -2824,14 +2635,8 @@
                       },
                       "targetId": {
                         "type": "string",
-                        "allOf": [
-                          {
-                            "minLength": 1
-                          },
-                          {
-                            "maxLength": 128
-                          }
-                        ]
+                        "minLength": 1,
+                        "maxLength": 128
                       },
                       "anchor": {
                         "type": "string",
@@ -2874,14 +2679,8 @@
                       },
                       "targetId": {
                         "type": "string",
-                        "allOf": [
-                          {
-                            "minLength": 1
-                          },
-                          {
-                            "maxLength": 128
-                          }
-                        ]
+                        "minLength": 1,
+                        "maxLength": 128
                       },
                       "anchor": {
                         "type": "string",
@@ -2958,14 +2757,8 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   {
                     "type": "null"
@@ -2998,14 +2791,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "allOf": [
-              {
-                "minLength": 1
-              },
-              {
-                "maxLength": 128
-              }
-            ]
+            "minLength": 1,
+            "maxLength": 128
           },
           "maxItems": 2000,
           "description": "Shape ids to remove; arrows bound to them come loose."
@@ -3017,25 +2804,13 @@
             "properties": {
               "groupId": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               },
               "parentId": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               },
               "locked": {
                 "type": "boolean"
@@ -3045,14 +2820,8 @@
               },
               "id": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               },
               "name": {
                 "type": "string",
@@ -3095,14 +2864,8 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   {
                     "type": "null"
@@ -3113,14 +2876,8 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   {
                     "type": "null"
@@ -3132,14 +2889,8 @@
               },
               "id": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               },
               "name": {
                 "type": "string",
@@ -3176,14 +2927,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "allOf": [
-              {
-                "minLength": 1
-              },
-              {
-                "maxLength": 128
-              }
-            ]
+            "minLength": 1,
+            "maxLength": 128
           },
           "maxItems": 200,
           "description": "Frame ids to remove; arrows bound to them come loose."
@@ -3216,7 +2961,7 @@
         },
         "id": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
           "description": "Annotation id; reuse it to re-lay the same parts. Omit for a new an-<n>."
         },
         "target": {
@@ -3234,14 +2979,8 @@
                 },
                 "id": {
                   "type": "string",
-                  "allOf": [
-                    {
-                      "minLength": 1
-                    },
-                    {
-                      "maxLength": 128
-                    }
-                  ]
+                  "minLength": 1,
+                  "maxLength": 128
                 }
               },
               "required": [
@@ -3284,19 +3023,9 @@
         },
         "text": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 500
-                }
-              ],
-              "description": "Label text, 1-500 chars; keep it to a short phrase."
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Label text, 1-500 chars; keep it to a short phrase."
         },
         "side": {
           "type": "string",
@@ -3349,7 +3078,7 @@
         },
         "id": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
           "description": "Annotation id; reuse it to re-lay the same parts. Omit for a new an-<n>."
         },
         "targets": {
@@ -3369,14 +3098,8 @@
                   },
                   "id": {
                     "type": "string",
-                    "allOf": [
-                      {
-                        "minLength": 1
-                      },
-                      {
-                        "maxLength": 128
-                      }
-                    ]
+                    "minLength": 1,
+                    "maxLength": 128
                   }
                 },
                 "required": [
@@ -3416,19 +3139,9 @@
               }
             ]
           },
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minItems": 1
-                },
-                {
-                  "maxItems": 50
-                }
-              ],
-              "description": "1-50 targets to enclose; a section target stands alone."
-            }
-          ]
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "1-50 targets to enclose; a section target stands alone."
         },
         "shape": {
           "type": "string",
@@ -3497,7 +3210,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
               },
               "kind": {
                 "type": "string",
@@ -3637,7 +3350,7 @@
               },
               "labelColor": {
                 "type": "string",
-                "pattern": "^#[0-9a-f]{6}$"
+                "pattern": "^#[0-9a-fA-F]{6}$"
               },
               "autoSize": {
                 "type": "boolean"
@@ -3699,7 +3412,7 @@
               },
               "color": {
                 "type": "string",
-                "pattern": "^#[0-9a-f]{6}$"
+                "pattern": "^#[0-9a-fA-F]{6}$"
               }
             },
             "required": [
@@ -3718,7 +3431,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
           },
           "description": "With action 'clear', only remove these ids."
         }
@@ -3866,19 +3579,9 @@
         "name": {
           "type": "string",
           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 80
-                }
-              ],
-              "description": "Project name, 1-80 characters."
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Project name, 1-80 characters."
         },
         "id": {
           "type": "string",
@@ -3914,19 +3617,9 @@
         "name": {
           "type": "string",
           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 80
-                }
-              ],
-              "description": "Board name, 1-80 characters."
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Board name, 1-80 characters."
         },
         "id": {
           "type": "string",
@@ -3966,19 +3659,9 @@
         "name": {
           "type": "string",
           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 80
-                }
-              ],
-              "description": "New board name, 1-80 characters."
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "New board name, 1-80 characters."
         }
       },
       "required": [
@@ -4257,14 +3940,8 @@
               },
               "source": {
                 "type": "string",
-                "allOf": [
-                  {
-                    "minLength": 1
-                  },
-                  {
-                    "maxLength": 128
-                  }
-                ]
+                "minLength": 1,
+                "maxLength": 128
               }
             },
             "required": [
@@ -4278,19 +3955,9 @@
         },
         "source": {
           "type": "string",
-          "allOf": [
-            {
-              "allOf": [
-                {
-                  "minLength": 1
-                },
-                {
-                  "maxLength": 128
-                }
-              ],
-              "description": "Transcript or session id the steps come from; a re-sync replaces that source's steps."
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Transcript or session id the steps come from; a re-sync replaces that source's steps."
         }
       },
       "required": [

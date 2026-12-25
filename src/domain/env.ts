@@ -58,7 +58,7 @@ const addLogin = (map: Map<string, InstanceId>, raw: string, instance: InstanceI
 };
 
 const checkDualSettings = (raw: typeof RawEnvSchema.Type): void => {
-  if (raw.DESK_TAILSCALE_SERVE || raw.DESK_EXE_DEV_EMAILS || raw.DESK_TAILSCALE_LOGINS)
+  if ([raw.DESK_TAILSCALE_SERVE, raw.DESK_EXE_DEV_EMAILS, raw.DESK_TAILSCALE_LOGINS].some(Boolean))
     throw new Error("DESK_IDENTITIES replaces the single-provider settings");
   if ((raw.DESK_HOST?.trim() ?? "127.0.0.1") !== "127.0.0.1" || (raw.DESK_PUBLIC_READ ?? "off") !== "off")
     throw new Error("Dual access requires loopback and DESK_PUBLIC_READ=off");

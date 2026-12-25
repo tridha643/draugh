@@ -53,13 +53,7 @@ const diveProps = (over: Partial<Parameters<typeof DeepDiveModal>[0]> = {}): Par
   ...over,
 });
 
-const quietIframes = (): void => {
-  const happyWindow = window as unknown as { happyDOM?: { settings?: { disableIframePageLoading?: boolean } } };
-  if (happyWindow.happyDOM?.settings) happyWindow.happyDOM.settings.disableIframePageLoading = true;
-};
-
 function openDive(over: Partial<Parameters<typeof DeepDiveModal>[0]> = {}): { root: Root; el: HTMLElement } {
-  quietIframes();
   const host = mountEl();
   flushSync(() => host.root.render(createElement(DeepDiveModal, diveProps(over))));
   return host;
@@ -132,7 +126,6 @@ const installMoveBefore = () => {
 
 describe("DeepDiveModal", () => {
   it("reloads its own frame when an instance's source changes", () => {
-    quietIframes();
     const { root } = mountEl();
     const card = { ...CARD, id: "copy", component: "main" };
     const frame = (rev: number) => {
@@ -147,7 +140,6 @@ describe("DeepDiveModal", () => {
   });
 
   it("borrows the card's live iframe without mounting a throwaway fallback iframe", async () => {
-    quietIframes();
     installMoveBefore();
     const client = fakeClient();
     const cardHost = mountEl();
@@ -177,7 +169,12 @@ describe("DeepDiveModal", () => {
     expect(canBorrowLiveFrame(CARD.id)).toBe(true);
     const posts = vi.fn();
     Object.defineProperty(liveFrame, "contentWindow", { value: { postMessage: posts } });
-    const load = () => liveFrame!.dispatchEvent(new Event("load"));
+    // why: Happy DOM fires extra load events when the frame moves between hosts.
+    const manualLoad = new Event("load");
+    liveFrame!.addEventListener("load", (event) => {
+      if (event !== manualLoad) event.stopImmediatePropagation();
+    }, true);
+    const load = () => liveFrame!.dispatchEvent(manualLoad);
     const boardInput = () => posts.mock.calls.splice(0).map(([msg]) => msg).filter((msg) => msg.type === "desk:board-input").map((msg) => msg.on);
     load();
     expect(boardInput()).toEqual([true]);
@@ -229,7 +226,6 @@ describe("DeepDiveModal", () => {
   });
 
   it("mounts a fallback iframe when moveBefore is unavailable", () => {
-    quietIframes();
     delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
     const client = fakeClient();
     const modalHost = mountEl();

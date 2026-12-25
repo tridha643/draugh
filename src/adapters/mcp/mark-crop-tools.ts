@@ -140,7 +140,7 @@ export const getMarkCropTool = defineBoardTool({
     ids: Schema.optionalKey(
       Schema.Array(MarkIdArg)
         .annotate({ description: `Up to ${MAX_CROPS} mark ids from one board, instead of id.` })
-        .pipe(Schema.check(Schema.isLengthBetween(1, MAX_CROPS))),
+        .pipe(Schema.check(Schema.isBetweenLength(1, MAX_CROPS))),
     ),
   }),
   run: async ({ id, ids }, h, caller) => {

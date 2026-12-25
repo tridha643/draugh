@@ -1,9 +1,10 @@
 import type { Camera } from "../engine/camera";
 import { BOARD_WHEEL, createSwipeDetector, hasScrollRoom, heldWheelTarget, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
 import type { WheelReading } from "../engine/wheelMomentum";
-import { LOD_ZOOM } from "../primitives/ArtifactCard";
 import { cardScrollState, scrollCard } from "../primitives/liveCardFrames";
 import type { RootRect } from "./rootRect";
+
+const LOD_ZOOM = 0.3;
 
 function readScrollRoom(
   reader: HTMLElement | null,
@@ -42,9 +43,11 @@ function readerUnderWheel(event: WheelEvent, cardEl: HTMLElement | null): HTMLEl
   return cardEl?.querySelector<HTMLElement>(".trace-card__scroll") ?? null;
 }
 
+const cardIdOf = (cardEl: HTMLElement | null): string | null => cardEl?.dataset.cardId ?? null;
+
 // why: cards cover most of a Board, so only a card you picked may take the wheel from panning.
 function canTakeWheel(cardEl: HTMLElement | null, reader: HTMLElement | null, deltaY: number): boolean {
-  const cardId = cardEl?.dataset.cardId ?? null;
+  const cardId = cardIdOf(cardEl);
   return cardEl?.matches("[data-selected], [data-engaged]") === true && hasRoomAhead(reader, cardId, deltaY);
 }
 
@@ -70,7 +73,7 @@ export function createCardWheel(
     if (startsSwipe(event)) wheelLock = { target: null, at: 0 };
     if (tick === "ignored") return true;
     const cardEl = closestToWheel(event, ".card[data-card-id]");
-    const cardId = cardEl?.dataset.cardId ?? null;
+    const cardId = cardIdOf(cardEl);
     if (heldWheelTarget(wheelLock, event.timeStamp) !== cardId || !cardEl?.contains(reader)) {
       reader = readerUnderWheel(event, cardEl);
       unscrolled = 0;

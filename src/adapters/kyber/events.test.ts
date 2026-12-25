@@ -53,7 +53,7 @@ const instrumentedDb = (max = 10, applicationName?: string) => {
       }
       if (query.includes("kyber.next")) {
         counter.nexts += 1;
-        counter.nextWaitMs = parameters[2];
+        counter.nextWaitMs = Number(parameters[2]);
         counter.events.emit("next", counter.nexts);
       }
       if (query.includes("select event from draugh_events")) {

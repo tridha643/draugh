@@ -1,3 +1,4 @@
+import type { TransactionSql } from "postgres";
 import { afterAll } from "vitest";
 import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -69,7 +70,7 @@ export const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
 
 export const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
 
-const countWaiting = async (tx: typeof sql) => {
+const countWaiting = async (tx: TransactionSql) => {
   await tx`select pg_stat_clear_snapshot()`;
   const [row] = await tx<{ waiting: number }[]>`
     with recursive blocked(pid) as (

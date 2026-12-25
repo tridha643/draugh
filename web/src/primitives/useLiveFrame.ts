@@ -113,6 +113,16 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
     frame.dataset.loading = "";
     let answerTimer: ReturnType<typeof setTimeout> | undefined;
     const reveal = (): void => frame.removeAttribute("data-loading");
+    const restoreScroll = (): void => {
+      const top = openingFrames.has(frame) ? 0 : restoreTop.current;
+      restoreTop.current = 0;
+      if (top > 0) {
+        const max = maxCardScroll(card.id);
+        handlersRef.current.onScrollState(Math.min(top, max), max);
+        frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
+      }
+      sendWaitingScroll(frame);
+    };
     frame.addEventListener("load", () => {
       const isAboutBlankLoad = frameRef.current !== frame;
       if (isAboutBlankLoad) return;
@@ -125,14 +135,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
         askedForUrl.current = true;
         handlersRef.current.onUnanswered();
       }, ANSWER_MS);
-      const top = openingFrames.has(frame) ? 0 : restoreTop.current;
-      restoreTop.current = 0;
-      if (top > 0) {
-        const max = maxCardScroll(card.id);
-        handlersRef.current.onScrollState(Math.min(top, max), max);
-        frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
-      }
-      sendWaitingScroll(frame);
+      restoreScroll();
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
       const isInDeepDive = frame.parentElement !== host;
       giveInputToBoard(frame, !isInDeepDive);

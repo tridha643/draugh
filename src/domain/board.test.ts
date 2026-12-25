@@ -1,5 +1,5 @@
-import { Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { type Brand, Schema } from "effect";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { ACK_STATUSES, MARK_STATUSES, MarkRecord, MarkTarget, MarkTargetKind, MarkTargetRef } from "./mark-record.ts";
 import { AgentPrimitive, agentColorOf } from "./canvas-shapes.ts";
 import {
@@ -91,14 +91,10 @@ describe("domain/board", () => {
   });
 
   it("brands every identifier schema", () => {
-    const brandsOf = (schema: Schema.Top) =>
-      (schema.ast.checks?.at(-1)?.annotations as { readonly brands?: ReadonlyArray<string> } | undefined)?.brands;
-    expect([CardId, MarkId, InstanceId, BaseVersion].map(brandsOf)).toEqual([
-      ["CardId"],
-      ["MarkId"],
-      ["InstanceId"],
-      ["BaseVersion"],
-    ]);
+    expectTypeOf<Brand.Brand.Keys<CardId>>().toEqualTypeOf<"CardId">();
+    expectTypeOf<Brand.Brand.Keys<MarkId>>().toEqualTypeOf<"MarkId">();
+    expectTypeOf<Brand.Brand.Keys<InstanceId>>().toEqualTypeOf<"InstanceId">();
+    expectTypeOf<Brand.Brand.Keys<BaseVersion>>().toEqualTypeOf<"BaseVersion">();
   });
 
   it("hashes content into a sha256 baseVersion", () => {

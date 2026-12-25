@@ -1028,7 +1028,7 @@ describe("main serve, enrollment, ack, watch", () => {
     const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
     const database = postgres(cli.env.DESK_DATABASE_URL);
     const board = boardKey(cli.env.DESK_BOARD_DIR);
-    let logged = (_: string): void => undefined;
+    let logged: (value: string) => void = () => undefined;
     const failure = new Promise<string>((resolve) => (logged = resolve));
     const { code } = await cli.run(["serve"], {
       error: (line) => logged(line),

@@ -1,810 +1,478 @@
 {
-  "kind": "health",
-  "finding_counts": {
-    "src/App.tsx": {
-      "complexity_moderate": {
-        "count": 1
+  "version": 4,
+  "health": {
+    "settings": {
+      "mode": "identity",
+      "production": false,
+      "type_aware": false,
+      "thresholds": {
+        "max_cyclomatic": 10,
+        "max_cognitive": 10,
+        "max_crap": 30.0,
+        "max_file_lines": 0,
+        "max_unit_size": 60,
+        "cyclomatic_policy": "standard",
+        "threshold_overrides": [],
+        "ignore": [],
+        "crap_coverage": "estimate",
+        "inline_threshold_overrides": true
       }
     },
-    "src/components/BoardHud.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CanvasStage.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CollapsibleDock.tsx": {
-      "complexity_moderate": {
-        "count": 1
+    "identity_finding_counts": {
+      "src/App.tsx\u0000App": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CommandPalette.tsx": {
-      "complexity_high": {
-        "count": 1
+      "src/components/BoardHud.tsx\u0000BoardHud": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/FrameShortcut.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/GenerateDialog.tsx": {
-      "complexity_high": {
-        "count": 1
+      "src/components/CanvasStage.tsx\u0000CanvasStage": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/components/CollapsibleDock.tsx\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/LaserOverlay.tsx": {
-      "complexity_moderate": {
-        "count": 1
+      "src/components/CollapsibleDock.tsx\u0000CollapsibleDock": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/RiggingBox.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/ShapeOptions.tsx": {
-      "complexity_high": {
-        "count": 1
+      "src/components/CommandPalette.tsx\u0000onKeyDown": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/components/FrameShortcut.tsx\u0000FrameShortcut": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/WorkspaceSidebar.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/WorldOverlays.tsx": {
-      "complexity_moderate": {
-        "count": 3
+      "src/components/GenerateDialog.tsx\u0000GenerateDialog": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 3
-      }
-    },
-    "src/components/motion.tsx": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/perf.test.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/agentWorking.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/components/GenerateDialog.tsx\u0000planFor": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/components/LaserOverlay.tsx\u0000tick": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
+      "src/components/RiggingBox.tsx\u0000RiggingBox": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/bridge.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/components/ShapeOptions.tsx\u0000ShapeOptions": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/cardOrder.ts": {
-      "complexity_moderate": {
-        "count": 3
-      }
-    },
-    "src/engine/cardProps.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/components/ShapeOptions.tsx\u0000Typography": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/components/WorkspaceSidebar.tsx\u0000WorkspaceSidebar": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/cardStash.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/commands.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/engine/diveInk.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/docCards.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/floatingCanvas.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/frameShortcut.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/engine/generate.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/gesture.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/inkPathCache.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/components/WorldOverlays.tsx\u0000EdgeView": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 2
+      "src/components/WorldOverlays.tsx\u0000setGuides": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
+      "src/components/WorldOverlays.tsx\u0000setLasso": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/invariants.test.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/components/motion.tsx\u0000release": {
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/components/perf.test.ts\u0000it(\"LineageLayer keeps shafts invariant and...\")": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/linePath.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/mermaid.ts": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/agentWorking.ts\u0000shapeCardIds": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/notes.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/engine/sectionAnchor.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/agentWorking.ts\u0000workingCardIds": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/shortcuts.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/sizing.ts": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/bridge.ts\u0000parseBridgeMessage": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/engine/structure.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/engine/tldrClipboard.ts": {
-      "complexity_moderate": {
-        "count": 3
-      }
-    },
-    "src/engine/tldrExport.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/workspace.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureStart.ts": {
-      "complexity_high": {
-        "count": 2
+      "src/engine/cardOrder.ts\u0000cardNeighborhood": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/cardOrder.ts\u0000compareSortable": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 2
-      }
-    },
-    "src/hooks/selectionClipboard.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useBoardChrome.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/cardOrder.ts\u0000orderCards": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/cardProps.ts\u0000isControl": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
+      "src/engine/cardProps.ts\u0000parseCardProps": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useNoteActions.ts": {
-      "complexity_moderate": {
-        "count": 2
+      "src/engine/cardStash.ts\u0000stashCards": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
-    "src/hooks/useSectionAnchors.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/ArtifactCard.tsx": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/commands.ts\u0000boardCommands": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/primitives/ImageCard.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkLayer.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkText.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/MarkNote.tsx": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/commands.ts\u0000tokenScore": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/diveInk.ts\u0000diveKeyAction": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/primitives/TraceCard.tsx": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    }
-  },
-  "identity_finding_counts": {
-    "src/App.tsx\u0000App": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/BoardHud.tsx\u0000BoardHud": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CanvasStage.tsx\u0000CanvasStage": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CollapsibleDock.tsx\u0000<arrow>": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CollapsibleDock.tsx\u0000CollapsibleDock": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/CommandPalette.tsx\u0000onKeyDown": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/docCards.ts\u0000looksLikeMarkdown": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/FrameShortcut.tsx\u0000FrameShortcut": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/GenerateDialog.tsx\u0000GenerateDialog": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/GenerateDialog.tsx\u0000planFor": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/floatingCanvas.ts\u0000floatCanvas": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/LaserOverlay.tsx\u0000tick": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/frameShortcut.ts\u0000freeSlot": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/RiggingBox.tsx\u0000RiggingBox": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/ShapeOptions.tsx\u0000ShapeOptions": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/ShapeOptions.tsx\u0000Typography": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/frameShortcut.ts\u0000moveToFrame": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/components/WorkspaceSidebar.tsx\u0000WorkspaceSidebar": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/WorldOverlays.tsx\u0000EdgeView": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/generate.ts\u0000toEmbedSrc": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/WorldOverlays.tsx\u0000setGuides": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/gesture.ts\u0000rewind": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/WorldOverlays.tsx\u0000setLasso": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/inkPathCache.ts\u0000isLocalizable": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/motion.tsx\u0000release": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/perf.test.ts\u0000it(\"LineageLayer keeps shafts invariant and...\")": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/agentWorking.ts\u0000shapeCardIds": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/inkPathCache.ts\u0000localizeEntry": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/agentWorking.ts\u0000workingCardIds": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/inkPathCache.ts\u0000localizeInkShape": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/bridge.ts\u0000parseBridgeMessage": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/invariants.test.ts\u0000assertNotes": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/cardOrder.ts\u0000cardNeighborhood": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/cardOrder.ts\u0000compareSortable": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/cardOrder.ts\u0000orderCards": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/cardProps.ts\u0000isControl": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/invariants.test.ts\u0000forAllOps(\"remote-write-undo\")": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/cardProps.ts\u0000parseCardProps": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/cardStash.ts\u0000stashCards": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/commands.ts\u0000boardCommands": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/commands.ts\u0000tokenScore": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/diveInk.ts\u0000diveKeyAction": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/docCards.ts\u0000looksLikeMarkdown": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/floatingCanvas.ts\u0000floatCanvas": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/frameShortcut.ts\u0000freeSlot": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/frameShortcut.ts\u0000moveToFrame": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/generate.ts\u0000toEmbedSrc": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/gesture.ts\u0000rewind": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/inkPathCache.ts\u0000isLocalizable": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/linePath.ts\u0000markerPath": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/inkPathCache.ts\u0000localizeEntry": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/mermaid.ts\u0000parseMermaid": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/inkPathCache.ts\u0000localizeInkShape": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/invariants.test.ts\u0000assertNotes": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/invariants.test.ts\u0000forAllOps(\"remote-write-undo\")": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/mermaid.ts\u0000parseStatement": {
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/linePath.ts\u0000markerPath": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/mermaid.ts\u0000parseMermaid": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/mermaid.ts\u0000parseStatement": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/notes.ts\u0000adoptServerMark": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/engine/sectionAnchor.ts\u0000next": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/notes.ts\u0000adoptServerMark": {
+        "complexity_high": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/engine/shortcuts.ts\u0000navShortcut": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/sizing.ts\u0000growthObstacles": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/sectionAnchor.ts\u0000next": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts\u0000findSnap": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts\u0000findSnapIndexed": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/structure.ts\u0000changeStructure": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/structure.ts\u0000frameIndex": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrClipboard.ts\u0000clipboardRecords": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrClipboard.ts\u0000read": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrClipboard.ts\u0000unpack": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrExport.ts\u0000exportTldr": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts\u0000importRecords": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/workspace.ts\u0000boardSwitchStep": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureStart.ts\u0000handleSelectCard": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/shortcuts.ts\u0000navShortcut": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureStart.ts\u0000handleSelectInk": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/sizing.ts\u0000growthObstacles": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/gestureStart.ts\u0000startSelectGesture": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/selectionClipboard.ts\u0000makeCopies": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useBoardChrome.ts\u0000onAction": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/snap.ts\u0000findSnap": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useBoardChrome.ts\u0000runCommand": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/snap.ts\u0000findSnapIndexed": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useNoteActions.ts\u0000onNoteCommit": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/structure.ts\u0000changeStructure": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useNoteActions.ts\u0000startNote": {
-      "complexity_moderate": {
-        "count": 1
+      "src/engine/structure.ts\u0000frameIndex": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useSectionAnchors.ts\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/ArtifactCard.tsx\u0000ArtifactCard": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/tldrClipboard.ts\u0000clipboardRecords": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/primitives/ImageCard.tsx\u0000ImageCard": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkLayer.tsx\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkText.tsx\u0000textLayout": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/MarkNote.tsx\u0000MarkNote": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/MarkNote.tsx\u0000markNotePropsEqual": {
-      "complexity_high": {
-        "count": 1
+      "src/engine/tldrClipboard.ts\u0000read": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "crap_high": {
-        "count": 1
+      "src/engine/tldrClipboard.ts\u0000unpack": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/engine/tldrExport.ts\u0000exportTldr": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/engine/tldrImport.ts\u0000importRecords": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/engine/workspace.ts\u0000boardSwitchStep": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/gestureStart.ts\u0000handleSelectCard": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/hooks/gestureStart.ts\u0000handleSelectInk": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/hooks/gestureStart.ts\u0000startSelectGesture": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/selectionClipboard.ts\u0000makeCopies": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/useBoardChrome.ts\u0000onAction": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/useBoardChrome.ts\u0000runCommand": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/hooks/useNoteActions.ts\u0000onNoteCommit": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/useNoteActions.ts\u0000startNote": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/hooks/useSectionAnchors.ts\u0000<arrow>": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/ArtifactCard.tsx\u0000ArtifactCard": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/primitives/ImageCard.tsx\u0000ImageCard": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/InkLayer.tsx\u0000<arrow>": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/InkText.tsx\u0000textLayout": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/MarkNote.tsx\u0000MarkNote": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/MarkNote.tsx\u0000markNotePropsEqual": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/primitives/TraceCard.tsx\u0000TraceCard": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/primitives/TraceCard.tsx\u0000TraceStepRow": {
+        "complexity_moderate": {
+          "count": 1
+        }
       }
     },
-    "src/primitives/TraceCard.tsx\u0000TraceCard": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/primitives/TraceCard.tsx\u0000TraceStepRow": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    }
-  },
-  "runtime_coverage_findings": [],
-  "target_keys": [],
-  "file_lines_categories": true
+    "runtime_coverage_findings": [],
+    "target_keys": []
+  }
 }

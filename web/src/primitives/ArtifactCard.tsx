@@ -44,8 +44,6 @@ interface ArtifactCardProps {
   readonly snapshots?: CardSnapshots;
 }
 
-export const LOD_ZOOM = 0.3;
-
 export const ArtifactCard = memo(function ArtifactCard({
   card,
   rank,

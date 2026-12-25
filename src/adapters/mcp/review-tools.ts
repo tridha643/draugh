@@ -84,7 +84,7 @@ export const pollReviewsTool = defineTool({
   },
 });
 
-const T3_HOOK_URL = /^https:\/\/relay\.t3\.codes\/v1\/hooks(\/[\w%-]+){3}$/;
+const T3_HOOK_URL = /^https:\/\/relay\.t3\.codes\/v1\/hooks(\/[\w%-]+){3}$/u;
 
 export const connectThreadTool = defineBoardTool({
   name: "connect_thread",

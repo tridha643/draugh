@@ -4547,6 +4547,7 @@ button.trace-step__row:hover {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 .trace-step[data-open] .trace-step__title {
   white-space: normal;

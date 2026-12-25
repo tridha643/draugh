@@ -8,6 +8,8 @@ import { codeHash, DRIFT_ADVICE, runModelDrift as modelDrift } from "./model-dri
 import { blocksInCard, printCard, renderBlocks } from "./review-blocks.mjs";
 import { runModelCard as tlaCard } from "./tla-card.mjs";
 
+vi.mock("node:child_process", { spy: true });
+
 const home = process.cwd();
 const eviction = readFileSync("scripts/fixtures/lean-demo/eviction.jsonl", "utf8");
 let folder;
@@ -172,10 +174,11 @@ function driftFolder(status = 0) {
 
 test("fails and says what to do when a model drifted", () => {
   const { save } = driftFolder();
-  save({ rate: { "code.ts#rate": codeHash("code.ts#rate") } });
+  const snapshot = { "models/rate.tla.ts": codeHash("models/rate.tla.ts") };
+  save({ rate: { "code.ts#rate": codeHash("code.ts#rate"), ...snapshot } });
   modelDrift([]);
   expect([errors, process.exitCode]).toEqual(["", undefined]);
-  save({ rate: { "code.ts#rate": "old", "code.ts#gone": "old", "code.ts#cap": codeHash("code.ts#cap") } });
+  save({ rate: { ...snapshot, "code.ts#rate": "old", "code.ts#gone": "old", "code.ts#cap": codeHash("code.ts#cap") } });
   modelDrift(["--compared"]);
   expect(errors).toBe(`rate: code.ts#rate changed\nrate: code.ts#gone no longer exists\n\n${DRIFT_ADVICE}`);
   expect(process.exitCode).toBe(1);
@@ -186,10 +189,14 @@ test("fails and says what to do when a model drifted", () => {
 
 test("records a comparison only after the model passes", () => {
   const { save, saved } = driftFolder();
+  write("models/other.tla.ts", "let other = 1;");
   save({ other: { "code.ts#cap": "old" }, rate: { "code.ts#rate": "old" } });
   modelDrift(["--compared", "rate", "other"]);
   expect(readFileSync("checked", "utf8")).toBe("models/rate.tla.ts,models/other.tla.ts");
-  const now = { other: { "code.ts#cap": codeHash("code.ts#cap") }, rate: { "code.ts#rate": codeHash("code.ts#rate") } };
+  const now = {
+    other: { "code.ts#cap": codeHash("code.ts#cap"), "models/other.tla.ts": codeHash("models/other.tla.ts") },
+    rate: { "code.ts#rate": codeHash("code.ts#rate"), "models/rate.tla.ts": codeHash("models/rate.tla.ts") },
+  };
   expect(saved()).toBe(`${JSON.stringify(now, null, 2)}\n`);
 });
 
@@ -202,6 +209,46 @@ test("records nothing for a model it can't compare", () => {
   );
   expect(() => modelDrift(["--compared", "lamp"])).toThrow("models/copies.json has no entry for lamp.");
   driftFolder(1);
+  write("code.ts", "export const gone = 1;");
   expect(() => modelDrift(["--compared", "rate"])).toThrow("Nothing was recorded, because the checker failed.");
   expect(saved()).toBe(before);
+});
+
+test("fails when only the model changes or the link is missing", () => {
+  const { save } = driftFolder();
+  save({ rate: { "code.ts#rate": codeHash("code.ts#rate"), "models/rate.tla.ts": codeHash("models/rate.tla.ts") } });
+  write("models/rate.tla.ts", "let rate = 2;");
+  modelDrift([]);
+  expect(errors).toBe(`rate: models/rate.tla.ts changed\n\n${DRIFT_ADVICE}`);
+  errors = "";
+  save({});
+  modelDrift([]);
+  expect(errors).toBe(`rate: missing model or implementation link in models/copies.json\n\n${DRIFT_ADVICE}`);
+});
+
+test("checks React and Lean against their own runners before recording either comparison", () => {
+  const { save, saved } = driftFolder();
+  const proof = "scripts/fixtures/lean-demo/Eviction.lean";
+  const timer = "models/react/Timer.tla";
+  write(proof, "def rate := 1");
+  write(timer, "Rate == 1");
+  write("models/react/check.mjs", 'import {writeFileSync} from "node:fs"; writeFileSync("react-checked", "yes");');
+  const pnpm = write("bin/pnpm", '#!/bin/sh\necho "$*" > args\nexit 1\n');
+  chmodSync(pnpm, 0o755);
+  vi.stubEnv("PATH", [join(folder, "bin"), process.env.PATH].join(delimiter));
+  const names = ["react/Timer", "lean/Eviction"];
+  save(Object.fromEntries(names.map((name) => [name, { "code.ts#rate": "old" }])));
+  const before = saved();
+  expect(() => modelDrift(["--compared", ...names])).toThrow("Nothing was recorded");
+  expect(spawnSync).toHaveBeenLastCalledWith("pnpm", ["lean:check"], { stdio: "inherit" });
+  expect(saved()).toBe(before);
+  expect(readFileSync("react-checked", "utf8")).toBe("yes");
+  expect(readFileSync("args", "utf8")).toBe("lean:check\n");
+  expect(() => readFileSync("checked")).toThrow();
+  write("bin/pnpm", "#!/bin/sh\nexit 0\n");
+  modelDrift(["--compared", ...names]);
+  expect(JSON.parse(saved())).toEqual({
+    "react/Timer": { "code.ts#rate": codeHash("code.ts#rate"), [timer]: codeHash(timer) },
+    "lean/Eviction": { "code.ts#rate": codeHash("code.ts#rate"), [proof]: codeHash(proof) },
+  });
 });

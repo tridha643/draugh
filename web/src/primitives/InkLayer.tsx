@@ -61,16 +61,20 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
   const { free, byCard } = useMemo(() => {
     const freeList: InkShape[] = [];
     const grouped = new Map<string, InkShape[]>();
+    const clipCard = (s: InkShape) => {
+      const shouldClip = clippedIds ? clippedIds.has(s.id) : Boolean(s.sectionAnchor);
+      return s.cardId && shouldClip && cardFrames?.has(s.cardId) ? s.cardId : null;
+    };
     for (const s of ink) {
       if (s.markId && hidden.has(s.markId)) continue;
-      const shouldClip = clippedIds ? clippedIds.has(s.id) : Boolean(s.sectionAnchor);
-      if (s.cardId && shouldClip && cardFrames?.has(s.cardId)) {
-        const list = grouped.get(s.cardId);
-        if (list) list.push(s);
-        else grouped.set(s.cardId, [s]);
-      } else {
+      const cardId = clipCard(s);
+      if (!cardId) {
         freeList.push(s);
+        continue;
       }
+      const list = grouped.get(cardId);
+      if (list) list.push(s);
+      else grouped.set(cardId, [s]);
     }
     return { free: freeList, byCard: grouped };
   }, [ink, hidden, cardFrames, clippedIds]);

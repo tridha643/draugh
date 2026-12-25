@@ -133,7 +133,7 @@ describe("mountViewer", () => {
     const { shadow, fetchMock } = await mount({ router: memoryRouter(null).router }, {
       cards: [{ id: "doc", title: "Plan", kind: "html", frame: { x: 0, y: 0, w: 640, h: 400 } }],
     });
-    const frame = shadow.querySelector<HTMLIFrameElement>("iframe.artifact-frame")!;
+    const frame = await vi.waitUntil(() => shadow.querySelector<HTMLIFrameElement>("iframe.artifact-frame"));
     vi.stubGlobal("confirm", () => true);
     fetchMock.mockResolvedValueOnce(Response.json({ id: "m7", text: "Explain retries" }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }));

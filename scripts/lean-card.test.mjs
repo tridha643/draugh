@@ -76,7 +76,7 @@ test("warns on an axiom from another package, but not on Lean's own", () => {
   const edited = trust
     .split("\n")
     .map((line) =>
-      line.includes('"name":"half_lt"') ? line.replace('["propext"]', '["Classical.choice","Other.clock"]') : line,
+      line.includes('"name":"half_lt"') ? line.replace('"axioms":[', '"axioms":["Other.clock",') : line,
     )
     .join("\n");
   const block = blockOf(extractCard(edited, { source: FIXTURE }), "half_lt");

@@ -10,14 +10,14 @@ ensure_node() {
     return
   fi
   case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) platform=linux-x64; digest=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
-    Linux-aarch64|Linux-arm64) platform=linux-arm64; digest=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
-    Darwin-x86_64) platform=darwin-x64; digest=977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7 ;;
-    Darwin-arm64) platform=darwin-arm64; digest=ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd ;;
+    Linux-x86_64) platform=linux-x64; digest=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd ;;
+    Linux-aarch64|Linux-arm64) platform=linux-arm64; digest=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5 ;;
+    Darwin-x86_64) platform=darwin-x64; digest=e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32 ;;
+    Darwin-arm64) platform=darwin-arm64; digest=61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515 ;;
     *) fail 'Install Node.js 24+ for this platform first.' ;;
   esac
-  echo "Installing private Node.js 24.22.3 ($platform)…"
-  download "https://nodejs.org/dist/v24.22.3/node-v24.22.3-$platform.tar.gz" "$stage/node.tar.gz"
+  echo "Installing private Node.js 26.15.1 ($platform)…"
+  download "https://nodejs.org/dist/v26.15.1/node-v26.15.1-$platform.tar.gz" "$stage/node.tar.gz"
   (
     cd "$stage"
     printf '%s  node.tar.gz\n' "$digest" > node.sha256

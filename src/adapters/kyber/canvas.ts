@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import type { MarkTargetKind, MarkTargetRef } from "../../domain/mark-record.ts";
 import type { CanvasEdit } from "../../ports/board-store.ts";
 import type { CollectionDelta, HistoryDelta } from "./records.ts";
@@ -17,7 +17,11 @@ interface RawCollectionRow {
   readonly data: string;
 }
 
-const readCollectionRows = async (tx: Sql, table: CanvasTable, key: string): Promise<ReadonlyArray<RawCollectionRow>> =>
+const readCollectionRows = async (
+  tx: ISql,
+  table: CanvasTable,
+  key: string,
+): Promise<ReadonlyArray<RawCollectionRow>> =>
   (await tx<RawCollectionRow[]>`select id, ord, data from ${tx(table)} where board=${key} order by ord`).map((row) => ({
     ...row,
     id: decodeKey(`"${row.id}"`),
@@ -106,7 +110,7 @@ const planCollectionSync = <T extends { readonly id: string }>(
 };
 
 const applyCollectionSync = async <T extends { readonly id: string }>(
-  tx: Sql,
+  tx: ISql,
   table: CanvasTable,
   key: string,
   after: ReadonlyArray<T> | undefined,
@@ -117,7 +121,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   const before = await readCollectionRows(tx, table, key);
   const plan = planCollectionSync(key, before, after);
   if (plan.removed.length > 0) {
-    await tx`delete from ${tx(table)} where board=${key} and id = any(${tx.array(plan.removed.map(textKey))}::text[])`;
+    await tx`delete from ${tx(table)} where board=${key} and id = any(${plan.removed.map(textKey)}::text[])`;
   }
   for (const chunk of rowBatches(plan.upsertRows)) {
     await tx`
@@ -129,7 +133,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   if (plan.reorderIds.length > 0) {
     await tx`
       update ${tx(table)} as t set ord = u.ord
-      from unnest(${tx.array(plan.reorderIds.map(textKey))}::text[], ${tx.array([...plan.reorderOrds])}::int[]) as u(id, ord)
+      from unnest(${plan.reorderIds.map(textKey)}::text[], ${plan.reorderOrds}::int[]) as u(id, ord)
       where t.board=${key} and t.id = u.id`;
   }
   for (const id of plan.removed) removed.push({ kind, id });
@@ -137,7 +141,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
 };
 
 export const syncCanvasChanges = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   seq: number,
   edit: CanvasEdit,

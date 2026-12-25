@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import type { CardId } from "../../domain/board-ids.ts";
 import type { Edge } from "../../domain/card-edges.ts";
 import type { MarkTargetRef } from "../../domain/mark-record.ts";
@@ -10,7 +10,7 @@ interface EdgeRow {
   readonly edge: Edge;
 }
 
-export const readEdgeRows = async (tx: Sql, key: string): Promise<ReadonlyArray<EdgeRow>> => {
+export const readEdgeRows = async (tx: ISql, key: string): Promise<ReadonlyArray<EdgeRow>> => {
   const rows = await tx<{ ord: number; data: string }[]>`
     select ord, data from draugh_edges where board=${key} order by ord`;
   return rows.map((r) => ({ ord: r.ord, edge: decodeEdge(r.data) }));
@@ -27,7 +27,7 @@ const dedupeEdges = (edges: ReadonlyArray<Edge>): ReadonlyArray<Edge> => {
 };
 
 export const replaceIncomingEdgeRows = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   id: CardId,
   existing: ReadonlyArray<EdgeRow>,
@@ -62,7 +62,7 @@ export const replaceIncomingEdgeRows = async (
   return removed;
 };
 
-export const upsertEdgeRow = async (tx: Sql, key: string, edge: Edge, existing: ReadonlyArray<EdgeRow>) => {
+export const upsertEdgeRow = async (tx: ISql, key: string, edge: Edge, existing: ReadonlyArray<EdgeRow>) => {
   const found = existing.find((r) => r.edge.from === edge.from && r.edge.to === edge.to);
   if (found !== undefined) {
     await tx`update draugh_edges set data=${JSON.stringify(edge)} where board=${key} and from_card=${edge.from} and to_card=${edge.to}`;
@@ -74,12 +74,12 @@ export const upsertEdgeRow = async (tx: Sql, key: string, edge: Edge, existing: 
     values (${key}, ${edge.from}, ${edge.to}, ${maxOrd + 1}, ${JSON.stringify(edge)})`;
 };
 
-export const deleteEdgeRow = async (tx: Sql, key: string, from: CardId, to: CardId) => {
+export const deleteEdgeRow = async (tx: ISql, key: string, from: CardId, to: CardId) => {
   await tx`delete from draugh_edges where board=${key} and from_card=${from} and to_card=${to}`;
 };
 
 export const deleteTouchingEdgeRows = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   id: CardId,
 ): Promise<ReadonlyArray<MarkTargetRef>> => {

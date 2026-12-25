@@ -11,3 +11,7 @@ data/
 *.log
 .wrangler/
 evals/results/
+.lake/
+.pdd-kit/vendor/
+/.agents/skills/pdd-kit/*
+!/.agents/skills/pdd-kit/tla/

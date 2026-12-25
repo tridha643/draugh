@@ -60,6 +60,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Give each iframe a contentWindow without fetching pages from a live sandbox.
+    environmentOptions: {
+      happyDOM: { settings: { enableIframePageLoading: true, navigation: { disableChildFrameNavigation: true } } },
+    },
     include: ["src/**/*.test.ts"],
   },
 });

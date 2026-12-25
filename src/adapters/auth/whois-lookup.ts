@@ -16,6 +16,11 @@ import {
 
 const HUMAN_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 
+const humanLogin = ({ Node, UserProfile }: WhoisPayload) =>
+  Node?.Tags?.length ? undefined : UserProfile?.LoginName?.toLowerCase();
+
+const isLoopback = (ip: string) => ip === "127.0.0.1" || ip === "::1";
+
 const LOCAL_HUMAN: Caller = {
   kind: "human",
   instance: Schema.decodeSync(InstanceId)("local@loopback"),
@@ -35,8 +40,8 @@ export const makeWhoisLookup = (options: WhoisOptions, now: () => number): AuthS
   const whoisInFlight = new Map<string, Promise<Caller | null>>();
 
   const allowedHuman = (payload: WhoisPayload, allowed = options.tailscaleLogins): Caller | null => {
-    const login = payload.UserProfile?.LoginName?.toLowerCase();
-    if (!login || !allowed?.has(login) || payload.Node?.Tags?.length) return null;
+    const login = humanLogin(payload);
+    if (!login || !allowed?.has(login)) return null;
     const instance = "get" in allowed ? (allowed.get(login) ?? null) : instanceFromWhois(payload);
     return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
   };
@@ -71,8 +76,7 @@ export const makeWhoisLookup = (options: WhoisOptions, now: () => number): AuthS
       const ip = normalizeIp(rawIp);
       const UserProfile = { LoginName: proxyLogin?.trim() };
       if (viaServeSocket) return Effect.succeed(allowedHuman({ UserProfile }));
-      if (ip !== "127.0.0.1" && ip !== "::1")
-        return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
+      if (!isLoopback(ip)) return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
       if (options.exeDevEmails?.size)
         return Effect.succeed(allowedHuman({ UserProfile, Node: { ComputedName: "exe-dev" } }, options.exeDevEmails));
       if (options.tailscaleServe) return Effect.succeed(allowedHuman({ UserProfile }));

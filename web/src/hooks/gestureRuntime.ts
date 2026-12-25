@@ -31,6 +31,10 @@ export interface GestureRuntime
   readonly markDragging: () => void;
 }
 
+export function pushLaser(run: GestureRuntime, screen: Point): void {
+  run.laserRef.current?.push(screen.x, screen.y);
+}
+
 export function pointerWorld(run: GestureRuntime, event: ReactPointerEvent): Point {
   return screenToWorld(run.cameraRef.current, run.localPoint(event));
 }

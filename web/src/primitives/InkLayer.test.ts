@@ -164,13 +164,15 @@ describe("InkShapeView local-coordinate translation", () => {
     const el0 = renderShape(box);
     const el1 = renderShape(moved);
 
-    expect(el0.firstElementChild?.getAttribute("transform")).toBe(inkRotateTransform(box));
-    expect(el1.firstElementChild?.getAttribute("transform")).toBe(inkRotateTransform(moved));
-    expect(el0.firstElementChild?.firstElementChild?.getAttribute("transform")).toBe("translate(100 200)");
-    expect(el1.firstElementChild?.firstElementChild?.getAttribute("transform")).toBe("translate(125 215)");
+    const original = el0.firstElementChild!;
+    const translated = el1.firstElementChild!;
+    expect(original.getAttribute("transform")).toBe(inkRotateTransform(box));
+    expect(translated.getAttribute("transform")).toBe(inkRotateTransform(moved));
+    expect(original.firstElementChild?.getAttribute("transform")).toBe("translate(100 200)");
+    expect(translated.firstElementChild?.getAttribute("transform")).toBe("translate(125 215)");
     expect(el0.querySelector("text")?.getAttribute("x")).toBe("170");
     expect(el1.querySelector("text")?.getAttribute("x")).toBe("195");
-    expect(el1.firstElementChild?.firstElementChild?.querySelector("text")).toBeNull();
+    expect(translated.firstElementChild?.querySelector("text")).toBeNull();
   });
 
   it("handles bound arrows when both endpoints translate together vs when only one target moves", () => {

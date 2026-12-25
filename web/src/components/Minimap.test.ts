@@ -115,17 +115,17 @@ describe("Minimap", () => {
     const rect = view?.querySelector("rect");
     expect(view).not.toBeNull();
     expect(rect).not.toBeNull();
-    const initialTransform = view?.style.transform ?? "";
+    const initialTransform = view!.style.transform;
     expect(initialTransform).toMatch(/^translate3d\([^)]+\) scale\([^)]+\)$/);
 
     const initialRectAttrs = ["x", "y", "width", "height"].map((a) => rect?.getAttribute(a));
     ref.current?.syncCamera({ x: -240, y: -120, z: 1 });
-    const pannedTransform = view?.style.transform ?? "";
+    const pannedTransform = view!.style.transform;
     expect(pannedTransform).not.toBe(initialTransform);
     expect(pannedTransform).toMatch(/^translate3d\([^)]+\) scale\([^)]+\)$/);
 
     ref.current?.syncCamera({ x: -240, y: -120, z: 0.5 });
-    const zoomedTransform = view?.style.transform ?? "";
+    const zoomedTransform = view!.style.transform;
     expect(zoomedTransform).not.toBe(pannedTransform);
     expect(["x", "y", "width", "height"].map((a) => rect?.getAttribute(a))).toEqual(initialRectAttrs);
   });

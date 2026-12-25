@@ -63,7 +63,7 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
       if (!docKind) return null;
       return () => void placeDocCard(docKind, text.trim(), docKind === "md" ? "Notes" : "Diff");
     };
-    const mediaPaste = (files: FileList | undefined): (() => void) | null => {
+    const mediaPaste = (files: FileList): (() => void) | null => {
       const images = imageFiles(files);
       const videos = videoFiles(files);
       if (images.length === 0 && videos.length === 0) return null;
@@ -73,14 +73,15 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
       };
     };
     const clipboardPaste = (data: DataTransfer | null): (() => void) | null => {
-      const token = data?.getData("application/x-draugh");
+      if (!data) return null;
+      const token = data.getData("application/x-draugh");
       const selection = token && findSelection(token);
       if (selection) return () => void selection.then(pasteSelection);
-      const html = data?.getData("text/html") ?? "";
-      const text = data?.getData("text/plain") ?? "";
+      const html = data.getData("text/html");
+      const text = data.getData("text/plain");
       const copy = tldrCopy(html, text);
       if (copy) return () => void pasteTldr(copy);
-      return mediaPaste(data?.files) ?? textPaste(text);
+      return mediaPaste(data.files) ?? textPaste(text);
     };
     const onPaste = (event: ClipboardEvent): void => {
       if (event.defaultPrevented || isEditableTarget(event.composedPath()[0] ?? event.target) || readonlyRef.current) return;

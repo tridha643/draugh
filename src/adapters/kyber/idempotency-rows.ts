@@ -1,10 +1,10 @@
-import type { Sql } from "postgres";
+import type { ISql } from "postgres";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { decodeReplayedCards, type IdempotencyFile, type ReplayedCards, type StoredCard } from "./records.ts";
 import { textKey, insertBatched } from "./row-values.ts";
 
-export const writeIdempotencyEntries = async (tx: Sql, key: string, retries: IdempotencyFile) => {
+export const writeIdempotencyEntries = async (tx: ISql, key: string, retries: IdempotencyFile) => {
   const entries = Object.entries(retries).slice(-MAX_IDEMPOTENCY_ENTRIES);
   const rows = entries.flatMap(([slot, entry]) => {
     const sep = slot.indexOf("\u0000");
@@ -29,7 +29,7 @@ interface IdempotencyRecord {
 }
 
 export const findIdempotencyEntry = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   author: InstanceId,
   idempotencyKey: string,
@@ -41,7 +41,7 @@ export const findIdempotencyEntry = async (
 };
 
 export const saveIdempotencyEntry = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   author: InstanceId,
   idempotencyKey: string,

@@ -11,7 +11,7 @@ import { applyMoveFrame } from "./gestureMove";
 import { applyRigFrame } from "./gestureRig";
 import type { Gesture, PendingMove, GestureOf } from "./gestureTypes";
 import { applyNoteMoveFrame, applyNoteResizeFrame } from "./gestureNotes";
-import { gestureContext, type GestureRuntime } from "./gestureRuntime";
+import { gestureContext, pushLaser, type GestureRuntime } from "./gestureRuntime";
 import { movePan, movePinch } from "./gesturePanPinch";
 import { isOtherFinger, isTouchWobble } from "./gestureTouch";
 import { updateIdleHover } from "./idleHover";
@@ -100,10 +100,7 @@ export function trackPointer(run: GestureRuntime, event: ReactPointerEvent<HTMLD
   if (isOtherFinger(gesture, event, touchesRef.current)) return;
   if (gesture.kind === "pan") return movePan(run, gesture, event, screen);
   if (isTouchWobble(gesture, event.pointerType, screen, run.touchStartRef.current)) return;
-  if (gesture.kind === "laser") {
-    run.laserRef.current?.push(screen.x, screen.y);
-    return;
-  }
+  if (gesture.kind === "laser") return pushLaser(run, screen);
   const world = screenToWorld(cameraRef.current, screen);
   recordPoint(run, gesture, event, world, screen);
   pendingMoveRef.current = { world, altKey: event.altKey, shiftKey: event.shiftKey };

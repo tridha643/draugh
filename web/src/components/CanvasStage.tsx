@@ -8,9 +8,6 @@ import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
 import { ZOOM_FAR } from "../hooks/screenScale";
-import { ArtifactCard } from "../primitives/ArtifactCard";
-import { ActiveInkOverlay } from "../primitives/ActiveInkOverlay";
-import { AgentInkLayer, InkLayer } from "../primitives/InkLayer";
 import type { Card } from "../types";
 import { FrameLayer } from "./FrameLayer";
 import { FrameShortcut } from "./FrameShortcut";
@@ -19,6 +16,7 @@ import { NotesLayer } from "./NotesLayer";
 import type { CanvasStageProps } from "./canvasStageProps";
 import { isSafari, isTouchScreen } from "../engine/device";
 import { useBranchHighlight } from "./useBranchHighlight";
+import { useCanvasRenderers } from "./useCanvasRenderers";
 import { useCardHydration } from "./useCardHydration";
 import { useBoardSnapshots } from "./useBoardSnapshots";
 
@@ -73,6 +71,7 @@ export function CanvasStage({
   const { selection, engaged, inspectId } = sel;
 
   const primitives = board.primitives ?? NO_PRIMITIVES;
+  const { artifact, ink, draft, loading } = useCanvasRenderers(state, tool);
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   const agentStates = useMemo(
@@ -94,7 +93,7 @@ export function CanvasStage({
       ? gestures.snapHits
       : NO_HITS;
 
-  const renderCard = (card: Card): ReactElement => {
+  const renderCard = (card: Card): ReactElement | null => {
     const rank = ranks.get(card.id) ?? 0;
     const isSelected = selection.has(card.id);
     const dimmed = dimOf(card.id);
@@ -120,8 +119,9 @@ export function CanvasStage({
         </Suspense>
       );
     }
+    if (!artifact) return null;
     return (
-      <ArtifactCard
+      <artifact.ArtifactCard
         key={card.id}
         card={card}
         rank={rank}
@@ -156,6 +156,7 @@ export function CanvasStage({
     <div
       ref={refs.rootRef}
       className="canvas"
+      inert={loading}
       data-tool={spaceHeld ? "hand" : tool}
       data-space-pan={spaceHeld ? "true" : undefined}
       onPointerDown={gestures.onPointerDown}
@@ -211,16 +212,18 @@ export function CanvasStage({
             </Suspense>
           )}
         </div>
-        <InkLayer
-          frames={board.frames}
-          ink={anchors.anchored.ink}
-          marks={board.marks}
-          targets={targets}
-          cardFrames={frames}
-          clippedIds={anchors.anchored.clippedIds}
-        />
-        <AgentInkLayer primitives={primitives} />
-        <ActiveInkOverlay ref={refs.activeInkRef} />
+        {ink && (
+          <ink.InkLayer
+            frames={board.frames}
+            ink={anchors.anchored.ink}
+            marks={board.marks}
+            targets={targets}
+            cardFrames={frames}
+            clippedIds={anchors.anchored.clippedIds}
+          />
+        )}
+        {ink && <ink.AgentInkLayer primitives={primitives} />}
+        {draft && <draft.ActiveInkOverlay ref={refs.activeInkRef} />}
         <NotesLayer state={state} selection={sel} notes={notes} gestures={gestures} targets={targets} textDraft={textDraft} z={camera.z} />
         <SelectionOverlay ref={refs.selectionOverlayRef} zoom={liveZoom} />
         <SnapOverlay hits={liveSnap} zoom={liveZoom} />

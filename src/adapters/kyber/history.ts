@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { DeskEvent } from "../../domain/api.ts";
 import type { MutationEvent } from "../../ports/board-store.ts";
 import type { InternalError } from "../../ports/errors.ts";
-import type { Sql } from "postgres";
+import type { ISql, Sql } from "postgres";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import type { Palette } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
@@ -26,7 +26,7 @@ import { saveIdempotencyEntry } from "./idempotency-rows.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
 
-const replayFromKeyframe = async (sql: Sql, key: string, targetOrdinal: string): Promise<BoardFile> => {
+const replayFromKeyframe = async (sql: ISql, key: string, targetOrdinal: string): Promise<BoardFile> => {
   const [kf] = await sql<
     { ordinal: string; state: string | null }[]
   >`select ordinal,state from draugh_history where board=${key} and is_keyframe and ordinal <= ${targetOrdinal} order by ordinal desc limit 1`;
@@ -42,7 +42,7 @@ const replayFromKeyframe = async (sql: Sql, key: string, targetOrdinal: string):
   return board;
 };
 
-const revisionAt = async (sql: Sql, key: string, sha: string) => {
+const revisionAt = async (sql: ISql, key: string, sha: string) => {
   if (!isValidSha(sha)) return null;
   const matches = await sql<
     { sha: string; ordinal: string; is_keyframe: boolean; state: string | null }[]
@@ -54,7 +54,7 @@ const revisionAt = async (sql: Sql, key: string, sha: string) => {
   return { board: decodeBoardFile(target.state), sha: target.sha };
 };
 
-export const contentAt = async (sql: Sql, key: string, current: StoredCard, sha: string) => {
+export const contentAt = async (sql: ISql, key: string, current: StoredCard, sha: string) => {
   const snapshot = await revisionAt(sql, key, sha);
   const card = snapshot && snapshot.board.cards.find((c) => c.id === current.id);
   if (!card || card.kind !== current.kind) return null;
@@ -98,7 +98,7 @@ interface CommitOptions {
 }
 
 const updateBoardHeader = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   header: {
     readonly sha: string;
@@ -116,7 +116,7 @@ const updateBoardHeader = async (
 };
 
 const foldAutofit = async (
-  tx: Sql,
+  tx: ISql,
   key: string,
   pending: readonly string[],
   delta: HistoryDelta,
@@ -126,7 +126,7 @@ const foldAutofit = async (
   return { ...delta, upsertCards: await readCardsByIds(tx, key, ids) };
 };
 
-export const lockBoard = async (tx: Sql, key: string) => {
+export const lockBoard = async (tx: ISql, key: string) => {
   const [row] = await tx<BoardRow[]>`
     select head,seq,palette,mark_counter,commits_since_keyframe,uncommitted_cards
     from draugh_boards where board=${key} for update`;
@@ -202,7 +202,13 @@ export const makeMutate =
 
 export type Mutate = ReturnType<typeof makeMutate>;
 
-const restoredCards = async (tx: Sql, key: string, board: BoardFile, seq: number, cards: ReadonlyArray<StoredCard>) => {
+const restoredCards = async (
+  tx: ISql,
+  key: string,
+  board: BoardFile,
+  seq: number,
+  cards: ReadonlyArray<StoredCard>,
+) => {
   const nextRev = await readRevisionNumbers(
     tx,
     key,

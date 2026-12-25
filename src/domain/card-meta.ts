@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
 import { CARD_KINDS } from "./board-values.ts";
-import { CardId, type InstanceId, parseCardId } from "./board-ids.ts";
+import { CardId, parseCardId } from "./board-ids.ts";
 import { parseInstance } from "./card-props.ts";
 
 export const CardKind = Schema.Literals(CARD_KINDS);
@@ -32,10 +32,10 @@ export const resolveCardKits = (
 export const DIFF_LAYOUTS = ["unified", "split"] as const;
 export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
 
-const LANGUAGE_RE = /^[a-z0-9][a-z0-9+#._-]{0,39}$/i;
+const LANGUAGE_RE = /^[a-zA-Z0-9][a-zA-Z0-9+#._-]{0,39}$/u;
 const metaFields = {
   language: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isPattern(LANGUAGE_RE)))),
-  filename: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 240)))),
+  filename: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 240)))),
   lineStart: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })))),
   cols: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 20, maximum: 400 })))),
   diffLayout: Schema.optionalKey(Schema.Literals(DIFF_LAYOUTS)),

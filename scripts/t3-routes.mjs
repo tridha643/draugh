@@ -74,27 +74,24 @@ export function openRoutes(directory) {
   };
 }
 
-const decodePage = Schema.decodeUnknownSync(
-  Schema.Struct({
-    boardGeneration: Schema.optionalKey(Schema.String),
-    cursor: Schema.String.pipe(Schema.check(Schema.isPattern(/^\d+$/))),
-    truncated: Schema.Boolean,
-    events: Schema.Array(
-      Schema.Struct({
-        name: Schema.Literal(eventName),
-        eventId: Schema.String,
-        data: Schema.Struct({
-          type: Schema.Literal("review.submitted"),
-          boardId: Schema.String,
-          seq: Schema.Int,
-          authorKind: Schema.NullOr(Schema.Literals(["human", "agent"])),
-          markIds: Schema.optionalKey(Schema.Array(Schema.String)),
-        }),
+const ReviewPage = Schema.Struct({
+  boardGeneration: Schema.optionalKey(Schema.String),
+  cursor: Schema.String.pipe(Schema.check(Schema.isPattern(/^\d+$/))),
+  truncated: Schema.Boolean,
+  events: Schema.Array(
+    Schema.Struct({
+      name: Schema.Literal(eventName),
+      eventId: Schema.String,
+      data: Schema.Struct({
+        type: Schema.Literal("review.submitted"),
+        boardId: Schema.String,
+        seq: Schema.Int,
+        authorKind: Schema.NullOr(Schema.Literals(["human", "agent"])),
+        markIds: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
-    ),
-  }),
-  { onExcessProperty: "preserve" },
-);
+    }),
+  ),
+});
 
 export async function poll(origin, boardId, cursor, token) {
   const params = { name: eventName, arguments: { boardId }, cursor: cursor === null ? null : String(cursor) };
@@ -106,9 +103,9 @@ export async function poll(origin, boardId, cursor, token) {
     body: JSON.stringify({ jsonrpc: "2.0", method: "events/poll", id: 1, params }),
   });
   if (!res.ok) throw new Error(`Draugh HTTP ${res.status}`);
-  const { result, error } = await res.json();
+  const { result: page, error } = await res.json();
   if (error?.code === -32023) return null;
-  const page = decodePage(result);
+  Schema.asserts(ReviewPage, page);
   for (const event of page.events) validate(event, boardId);
   return { ...page, boardGeneration: boardId === "main" ? "main" : page.boardGeneration };
 }

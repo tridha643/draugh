@@ -503,6 +503,7 @@ describe("adapters/events/bus", () => {
     let hugeChunks = 0;
     let exactChunks = 0;
     const hugeResponses: Response[] = [];
+    const hugeBodyLocked = () => hugeResponses[0]?.body?.locked;
     const customFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       fetched.push({ url: String(input), redirect: init?.redirect });
       wakeDelivery();
@@ -569,7 +570,7 @@ describe("adapters/events/bus", () => {
     await publishAll(dnsBus, [markEvent(2)]);
     await waited;
     while (fetched.length < 4) await Effect.runPromise(Effect.yieldNow);
-    while (!cancelled || !exactCancelled || hugeResponses[0]?.body?.locked === true) {
+    while (!cancelled || !exactCancelled || hugeBodyLocked() === true) {
       await Effect.runPromise(Effect.yieldNow);
     }
     expect(fetched.every((entry) => entry.redirect === "error")).toBe(true);
@@ -583,7 +584,7 @@ describe("adapters/events/bus", () => {
     expect(exactCancelled).toBe(true);
     expect(hugeChunks).toBe(2);
     expect(exactChunks).toBe(2);
-    expect(hugeResponses[0]?.body?.locked).toBe(false);
+    expect(hugeBodyLocked()).toBe(false);
   });
 
   it("caps webhooks per board at MAX_WEBHOOKS_PER_BOARD and bounds feedback cursors", async () => {

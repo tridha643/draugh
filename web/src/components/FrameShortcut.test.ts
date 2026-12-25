@@ -52,6 +52,7 @@ it("pins a distant frame, highlights a captured drag, and moves without panning 
   const canvas = host.querySelector<HTMLElement>(".canvas")!;
   canvas.setPointerCapture = vi.fn();
   canvas.hasPointerCapture = () => false;
+  await vi.waitFor(() => expect(host.querySelectorAll(".card[data-card-id]")).toHaveLength(2));
   const second = host.querySelector<HTMLElement>('.card[data-card-id="b"]')!;
   const card = host.querySelector<HTMLElement>('.card[data-card-id="a"]')!;
   const world = host.querySelector<HTMLElement>(".world")!;

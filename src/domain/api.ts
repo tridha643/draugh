@@ -61,10 +61,10 @@ import type { MarkSummaryView, SubmitFeedbackView } from "./mark-views.ts";
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));
-const IdempotencyKey = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
+const IdempotencyKey = Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 128)));
 const PageLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })));
 const CommitSha = Schema.String.pipe(Schema.check(Schema.isPattern(COMMIT_SHA_RE)));
-const InstancePart = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/)));
+const InstancePart = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/u)));
 
 export const BoardSnapshotQuery = Schema.Struct({ since: Schema.optionalKey(Seq) });
 type BoardSnapshotQuery = typeof BoardSnapshotQuery.Type;
@@ -156,7 +156,7 @@ export const CreateInstancesRequest = Schema.Struct({
   sourceId: CardId,
   instances: Schema.Array(
     Schema.Struct({ title: Schema.optionalKey(Title), values: Schema.optionalKey(InstanceValues) }),
-  ).pipe(Schema.check(Schema.isLengthBetween(1, 50))),
+  ).pipe(Schema.check(Schema.isBetweenLength(1, 50))),
   columns: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })))),
   frame: Schema.optionalKey(PutFrameInput),
   idempotencyKey: IdempotencyKey,
@@ -399,14 +399,14 @@ const HIGHLIGHT_SHAPES = ["rect", "ellipse", "frame"] as const;
 export const CalloutFields = {
   id: Schema.optionalKey(AnnotationId),
   target: AnnotationTarget,
-  text: Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 500))),
+  text: Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 500))),
   side: Schema.optionalKey(Schema.Literals(SIDES)),
   style: Schema.optionalKey(Schema.Literals(CALLOUT_STYLES)),
 };
 
 export const HighlightFields = {
   id: Schema.optionalKey(AnnotationId),
-  targets: Schema.Array(AnnotationTarget).pipe(Schema.check(Schema.isLengthBetween(1, 50))),
+  targets: Schema.Array(AnnotationTarget).pipe(Schema.check(Schema.isBetweenLength(1, 50))),
   shape: Schema.optionalKey(Schema.Literals(HIGHLIGHT_SHAPES)),
   padding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
   title: Schema.optionalKey(CanvasFrame.fields.name),

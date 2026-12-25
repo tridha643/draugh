@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Runs TLA+ models in parallel across worker slots while batching small models
+ * Runs TLA-ts models in parallel across worker slots while batching small models
  * to amortize `tla-ts` startup cost. Equivalent to `tla 'models/*.tla.ts' -noTE`.
  *
  * Models that already passed with identical inputs are skipped. Every worktree shares the verdicts in
@@ -39,7 +39,7 @@ const files =
     : globSync("models/*.tla.ts").sort((a, b) => statSync(b).size - statSync(a).size);
 
 if (files.length === 0) {
-  console.error("No TLA+ models found.");
+  console.error("No TLA-ts models found.");
   process.exit(1);
 }
 
@@ -58,7 +58,7 @@ if (cacheFile) {
 const pending = files.filter((file) => !verdicts.has(keys.get(file)));
 
 if (process.argv.includes("--pending")) {
-  console.log(`${pending.length} of ${files.length} TLA+ model(s) need checking.`);
+  console.log(`${pending.length} of ${files.length} TLA-ts model(s) need checking.`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pending=${pending.length > 0}\n`);
   process.exit(0);
 }
@@ -99,10 +99,10 @@ if (cacheFile) {
 
 if (failures.length > 0) {
   for (const failure of failures) {
-    process.stderr.write(`\n--- TLA+ failed (${failure.batch.join(", ")}) ---\n${failure.output}`);
+    process.stderr.write(`\n--- TLA-ts failed (${failure.batch.join(", ")}) ---\n${failure.output}`);
   }
-  console.error(`\nTLA+ failed in ${failures.length} batch(es) (${passed}/${pending.length} models passed in ${elapsed}s).`);
+  console.error(`\nTLA-ts failed in ${failures.length} batch(es) (${passed}/${pending.length} models passed in ${elapsed}s).`);
   process.exit(1);
 }
 
-console.log(`TLA+ checked ${passed} model(s) across ${workers} workers in ${elapsed}s, ${files.length - pending.length} unchanged.`);
+console.log(`TLA-ts checked ${passed} model(s) across ${workers} workers in ${elapsed}s, ${files.length - pending.length} unchanged.`);

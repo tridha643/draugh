@@ -2,7 +2,7 @@ import { Option, Predicate, Schema } from "effect";
 import { DEFAULT_BOARD_ID, type BoardId } from "../../domain/workspace.ts";
 import { EVENTS_METHODS } from "./events.ts";
 import { TOOL_LIST } from "./server.ts";
-import { JsonRpcRequestSchema, rpcError } from "./json-rpc.ts";
+import { JsonRpcRequestSchema, parseLine, rpcError } from "./json-rpc.ts";
 import type { McpLineHandler } from "./line-reader.ts";
 
 const boardTools = new Set(
@@ -15,22 +15,19 @@ const boardTools = new Set(
   }).map(({ name }) => name),
 );
 
-const decodeBoardCall = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      ...JsonRpcRequestSchema.fields,
-      params: Schema.Struct({
-        name: Schema.String,
-        arguments: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-      }),
+const isBoardCall = Schema.is(
+  Schema.Struct({
+    ...JsonRpcRequestSchema.fields,
+    params: Schema.Struct({
+      name: Schema.String,
+      arguments: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
     }),
-  ),
-  { onExcessProperty: "preserve" },
+  }),
 );
 
 const scopedRequest = (line: string, boardId: BoardId) => {
-  const req = Option.getOrNull(decodeBoardCall(line));
-  if (req === null) return null;
+  const req = Option.getOrNull(parseLine(line));
+  if (!isBoardCall(req)) return null;
   const { method, params } = req;
   const scoped =
     method === "tools/call" ? boardTools.has(params.name) : EVENTS_METHODS.has(method) && params.arguments !== null;

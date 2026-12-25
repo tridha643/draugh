@@ -45,8 +45,9 @@ const start = async () => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => root.render(createElement(App, { boardId: "main", toasts: new ToastStore() })));
-  await vi.waitFor(() => act(async () => void find(BUTTON)));
-  await vi.waitFor(() => act(async () => void find(".card[data-card-id]")));
+  await act(async () => vi.dynamicImportSettled());
+  await vi.waitFor(() => find(BUTTON));
+  await vi.waitFor(() => find(".card[data-card-id]"));
   Object.assign(find(".canvas"), { setPointerCapture: () => undefined, hasPointerCapture: () => false });
 };
 const openCard = async (id: string) => {
@@ -56,7 +57,6 @@ const openCard = async (id: string) => {
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings.disableIframePageLoading = true;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("hover: none") || query.includes("reduced-motion"), addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 664);

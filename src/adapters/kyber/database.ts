@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Effect } from "effect";
-import postgres, { type Sql } from "postgres";
+import postgres, { type ISql, type Sql } from "postgres";
 import { InternalError } from "../../ports/errors.ts";
 import { decodeBoardFile, decodeRetries, KEYFRAME_INTERVAL } from "./records.ts";
 import { writeBoardRecords } from "./tables.ts";
@@ -96,7 +96,7 @@ const NORMALIZED_DDL: ReadonlyArray<string> = [
 
 const CANVAS_TABLES = ["draugh_canvas_shapes", "draugh_canvas_frames", "draugh_agent_primitives"] as const;
 
-const createCanvasTables = async (tx: Sql) => {
+const createCanvasTables = async (tx: ISql) => {
   for (const table of CANVAS_TABLES) {
     await tx.unsafe(
       `create table if not exists ${table} (
@@ -107,7 +107,7 @@ const createCanvasTables = async (tx: Sql) => {
   }
 };
 
-const installCardRevisions = async (tx: Sql) => {
+const installCardRevisions = async (tx: ISql) => {
   await tx`create table draugh_restored_cards (
     board text, sha text, card text, kind text not null, rev int not null, version text not null,
     primary key (board, card, sha),
@@ -126,7 +126,7 @@ const installCardRevisions = async (tx: Sql) => {
     from draugh_restored_cards r join draugh_history h using (board,sha)`;
 };
 
-const installReviewThreads = async (tx: Sql) => {
+const installReviewThreads = async (tx: ISql) => {
   await tx`create table draugh_review_threads (
     workspace text not null, board text not null references draugh_boards on delete cascade, board_id text not null,
     url text not null, instance text not null, seq bigint not null, attempts int not null default 0,
@@ -136,11 +136,11 @@ const installReviewThreads = async (tx: Sql) => {
     where event::json->>'type'='review.submitted'`;
 };
 
-const installReviewReceivers = (tx: Sql) => tx`create table draugh_review_receivers (
+const installReviewReceivers = (tx: ISql) => tx`create table draugh_review_receivers (
     board text primary key references draugh_boards on delete cascade,
     receiver text not null, seq bigint not null, seen_at timestamptz not null default now())`;
 
-const migrateLegacyBoards = async (tx: Sql) => {
+const migrateLegacyBoards = async (tx: ISql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
     const [row] = await tx<{ state: string; retries: string }[]>`

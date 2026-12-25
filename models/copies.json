@@ -5,45 +5,55 @@
     "src/adapters/auth/store.ts#deleteGrant": "4191e0bd6742",
     "src/adapters/auth/store.ts#approveDelivery": "bac55c91e641",
     "src/adapters/auth/store.ts#statusOf": "03682d38020c",
-    "src/adapters/auth/store.ts#claim": "cd225875c6c0"
+    "src/adapters/auth/store.ts#claim": "cd225875c6c0",
+    "models/agent-grants.tla.ts": "32fc400b684d"
   },
   "asset-eviction": {
     "src/control/assets.ts#makeRoom": "7204a5e2aecd",
     "src/control/assets.ts#uploadAsset": "454b09978fd0",
-    "src/domain/assets.ts#selectEvictions": "eafedfbcf50e"
+    "src/domain/assets.ts#selectEvictions": "eafedfbcf50e",
+    "models/asset-eviction.tla.ts": "dcf5f4ca75d5",
+    "src/domain/assets.ts#referencedAssetNames": "6276c5287b67"
   },
   "board-prepare": {
-    "src/adapters/mcp/board-calls.ts#withMcpBoard": "1083b314694c"
+    "src/adapters/mcp/board-calls.ts#withMcpBoard": "1083b314694c",
+    "models/board-prepare.tla.ts": "9e5f07c780dd"
   },
   "board-restore": {
-    "src/adapters/kyber/history.ts#restoredCards": "d64939a023cd",
-    "src/adapters/kyber/card-rows.ts#readRevisionNumbers": "fbd0a2bc61ca"
+    "src/adapters/kyber/history.ts#restoredCards": "2c2f3937bf3f",
+    "src/adapters/kyber/card-rows.ts#readRevisionNumbers": "e33b2ec159c1",
+    "models/board-restore.tla.ts": "7fa928932402"
   },
   "canvas-edits": {
     "src/control/annotate.ts#annotate": "87ba4054bb08",
     "src/control/canvas.ts#addPrimitives": "e7b2ab2fe247",
     "src/control/canvas.ts#clearPrimitives": "24146792b294",
-    "src/adapters/kyber/store.ts#updateCanvas": "dc772cc21503"
+    "src/adapters/kyber/store.ts#updateCanvas": "dc772cc21503",
+    "models/canvas-edits.tla.ts": "52c2f4eabdfb"
   },
   "capture-renderer": {
     "src/adapters/chromium/capture.ts#forget": "47d4d60a312c",
     "src/adapters/chromium/capture.ts#acquireRenderer": "95f7ec4ceb57",
-    "src/adapters/chromium/page-renderer.ts#launchPlaywright": "faa1804ed8ee"
+    "src/adapters/chromium/page-renderer.ts#launchPlaywright": "faa1804ed8ee",
+    "models/capture-renderer.tla.ts": "905e65046099"
   },
   "card-placement": {
     "src/adapters/kyber/cards.ts#revisionFrame": "8904d0fef485",
-    "src/control/cards.ts#autoPlacement": "1ce90dc553dc"
+    "src/control/cards.ts#autoPlacement": "1ce90dc553dc",
+    "models/card-placement.tla.ts": "7a4cc5350d3e"
   },
   "card-writes": {
     "src/adapters/kyber/cards.ts#writeCard": "4ebf993fe61b",
     "src/adapters/kyber/card-version.ts#revisedBaseVersion": "413fa77876da",
     "src/adapters/kyber/card-version.ts#writeVersionOf": "1c776f8090c0",
-    "src/adapters/kyber/replay.ts#withReplayedCards": "51f36236945a"
+    "src/adapters/kyber/replay.ts#withReplayedCards": "51f36236945a",
+    "models/card-writes.tla.ts": "e7883f53fc3d"
   },
   "cloudflare-assets": {
     "scripts/cloudflare/r2-assets.mjs#evictLruForSize": "b4d0a9974ce8",
     "scripts/cloudflare/r2-assets.mjs#store": "781620374ff7",
-    "scripts/cloudflare/r2-assets.mjs#upload": "ce6a87c7b262"
+    "scripts/cloudflare/r2-assets.mjs#upload": "ce6a87c7b262",
+    "models/cloudflare-assets.tla.ts": "ab542f843019"
   },
   "cloudflare-cards": {
     "scripts/cloudflare/board-storage.mjs#nextCardRev": "52ff8078b934",
@@ -52,7 +62,8 @@
     "scripts/cloudflare/board-storage.mjs#checkPrecondition": "1f823e3c5fac",
     "src/adapters/kyber/card-version.ts#revisedBaseVersion": "413fa77876da",
     "scripts/cloudflare/board-storage.mjs#forkCard": "2a54a1fc8fcd",
-    "scripts/cloudflare/board-storage.mjs#checkIdempotency": "01771484f158"
+    "scripts/cloudflare/board-storage.mjs#checkIdempotency": "01771484f158",
+    "models/cloudflare-cards.tla.ts": "572ce3fbdbae"
   },
   "cloudflare-marks": {
     "scripts/cloudflare/board-storage.mjs#drainFeedback": "bc2d5b947007",
@@ -60,23 +71,27 @@
     "scripts/cloudflare/board-storage.mjs#createMark": "d35de0c9814b",
     "scripts/cloudflare/board-storage.mjs#replyMark": "08b51cd7a597",
     "scripts/cloudflare/board-storage.mjs#restoreBoard": "7fc5840c964a",
-    "scripts/cloudflare/board-storage.mjs#resolveMark": "97ec5ef48c8e"
+    "scripts/cloudflare/board-storage.mjs#resolveMark": "97ec5ef48c8e",
+    "models/cloudflare-marks.tla.ts": "0c28d6cd2ce4"
   },
   "event-replay": {
     "src/adapters/kyber/events.ts#replay": "c2c024ad35c0",
     "src/adapters/kyber/events.ts#subscribe": "36440c8b5c03",
     "src/adapters/kyber/events.ts#after": "bb8863f8ff6a",
-    "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac"
+    "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac",
+    "models/event-replay.tla.ts": "d5ad071b4865"
   },
   "feedback-cursor-file": {
     "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c",
     "src/adapters/events/bus.ts#advanceFeedbackCursor": "d553cc4a46bf",
-    "src/control/feedback.ts#takeUserFeedback": "28cb61905264"
+    "src/control/feedback.ts#takeUserFeedback": "28cb61905264",
+    "models/feedback-cursor-file.tla.ts": "6cd4043f7a2c"
   },
   "feedback-wait": {
     "src/control/submit-feedback.ts#waitForFeedback": "4401a3c58669",
     "src/control/feedback.ts#takeUserFeedback": "28cb61905264",
-    "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c"
+    "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c",
+    "models/feedback-wait.tla.ts": "0829d6fa2c2a"
   },
   "instinct-handoff": {
     "src/adapters/auth/store.ts#retireRequests": "e5ba79f734e1",
@@ -84,21 +99,24 @@
     "src/adapters/auth/store.ts#deleteGrant": "4191e0bd6742",
     "src/adapters/auth/store.ts#claim": "cd225875c6c0",
     "src/adapters/auth/store.ts#approveDelivery": "bac55c91e641",
-    "src/adapters/auth/store.ts#enroll": "44f843ae625f"
+    "src/adapters/auth/store.ts#enroll": "44f843ae625f",
+    "models/instinct-handoff.tla.ts": "145f2bab3283"
   },
   "lineage-edges": {
     "src/adapters/kyber/cards.ts#setEdge": "f2dcfeb3f2cf",
     "src/domain/card-edges.ts#checkTreeEdge": "c0efeea07fda",
     "src/domain/card-edges.ts#hasAncestor": "858b4d174140",
-    "src/adapters/kyber/edge-rows.ts#deleteTouchingEdgeRows": "511c43b39499"
+    "src/adapters/kyber/edge-rows.ts#deleteTouchingEdgeRows": "ebb1267a9efe",
+    "models/lineage-edges.tla.ts": "c911bbc190f6"
   },
   "local-install": {
-    "scripts/install.sh": "2463a3ad6724",
+    "scripts/install.sh": "b9ef1f6d195e",
     "scripts/kyber.mjs#volumePassword": "e7ae57d357d4",
     "scripts/kyber.mjs#credentials": "f8a856c49903",
     "scripts/kyber.mjs#launch": "1116ef61717e",
     "scripts/kyber.mjs#startKyber": "e65d31a3ec55",
-    "scripts/kyber.mjs#installKyber": "22e0ad325b8f"
+    "scripts/kyber.mjs#installKyber": "22e0ad325b8f",
+    "models/local-install.tla.ts": "dd162cf7ebbe"
   },
   "marks": {
     "src/control/marks.ts#resolveMark": "0cd3d49b162d",
@@ -106,29 +124,34 @@
     "src/control/marks.ts#ackMark": "9615b079601b",
     "src/control/feedback.ts#isFeedback": "05e91c1c6bc2",
     "src/control/feedback.ts#takeUserFeedback": "28cb61905264",
-    "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c"
+    "src/adapters/kyber/events.ts#advanceFeedbackCursor": "bc854e87f54c",
+    "models/marks.tla.ts": "858b88c2244a"
   },
   "pi-active-board": {
     "extensions/draugh.js#lastActiveBoard": "94fa5d274d93",
     "extensions/draugh.js#execute": "d46b573107a8",
-    "extensions/draugh.js#executionMode": "b5abbc071ddc"
+    "extensions/draugh.js#executionMode": "b5abbc071ddc",
+    "models/pi-active-board.tla.ts": "9a0dde3f1ffc"
   },
   "projections-watch": {
     "scripts/projections-card.mjs#publish": "ac433a7f8062",
     "scripts/projections-runner.mjs#markStale": "7266e7c384de",
-    "scripts/projections-runner.mjs#projections": "2a6a3721b04c"
+    "scripts/projections-runner.mjs#projections": "2a6a3721b04c",
+    "models/projections-watch.tla.ts": "8887dcdc6e90"
   },
   "review-poll": {
     "src/adapters/kyber/events.ts#reviews": "f691eab99e74",
     "src/adapters/mcp/events.ts#pollWindow": "6136077dcfac",
     "src/adapters/mcp/events.ts#pollBoardEvents": "d97f85116048",
-    "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76"
+    "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76",
+    "models/review-poll.tla.ts": "f4e3a29e3efb"
   },
   "review-receipts": {
     "src/control/submit-feedback.ts#submitFeedback": "dc2964c6f576",
-    "src/adapters/kyber/store.ts#submitMarks": "093a4b29ca5d",
+    "src/adapters/kyber/store.ts#submitMarks": "036c53d622d7",
     "src/ports/review.ts#isPendingReviewMark": "e3572ec125d8",
-    "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90"
+    "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90",
+    "models/review-receipts.tla.ts": "3752c8847d9a"
   },
   "review-receivers": {
     "src/adapters/kyber/review-threads.ts#makeReviewThreads": "72031de53153",
@@ -137,38 +160,45 @@
     "src/adapters/cloudflare/review-receivers.ts#listenForReviews": "0932153d31ec",
     "src/adapters/mcp/events.ts#pollBoardEvents": "d97f85116048",
     "src/adapters/mcp/events.ts#heldCursor": "62e302972cb7",
-    "src/domain/review-turn.ts#resumeSeq": "643b41330820"
+    "src/domain/review-turn.ts#resumeSeq": "643b41330820",
+    "models/review-receivers.tla.ts": "fda7ce40a38c"
   },
   "review-watch": {
     "src/adapters/mcp/follow-reviews.ts#nextPage": "de8cc704628d",
     "src/adapters/mcp/follow-reviews.ts#deliverReviews": "55920d9ccdbb",
-    "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9"
+    "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9",
+    "models/review-watch.tla.ts": "cda5f72daca7"
   },
   "review-watch-recreate": {
     "src/adapters/mcp/follow-reviews.ts#nextPage": "de8cc704628d",
     "src/adapters/mcp/follow-reviews.ts#deliverReviews": "55920d9ccdbb",
-    "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9"
+    "src/adapters/mcp/follow-reviews.ts#syncCursors": "eb13269a1bd9",
+    "models/review-watch-recreate.tla.ts": "453ce4f6cc0f"
   },
   "review-watch-slots": {
     "src/adapters/http/held-connections.ts#createHoldGate": "e65bf313add5",
     "src/adapters/mcp/follow-reviews.ts#followSignals": "736dd0427c96",
-    "src/adapters/mcp/follow-reviews.ts#followReviews": "6042c1b82f7b"
+    "src/adapters/mcp/follow-reviews.ts#followReviews": "6042c1b82f7b",
+    "models/review-watch-slots.tla.ts": "a10d24337886"
   },
   "snapshot-cache": {
     "src/adapters/kyber/snapshot-reader.ts#coalesceReads": "db82d191463f",
     "src/adapters/kyber/snapshot-reader.ts#readEntry": "be67401ad341",
-    "src/adapters/kyber/tables.ts#readBoardAtomic": "f96ab5097539"
+    "src/adapters/kyber/tables.ts#readBoardAtomic": "ce7d69593562",
+    "models/snapshot-cache.tla.ts": "62bfc44e7492"
   },
   "stream-cursor": {
     "src/adapters/http/live-events.ts#formatSseFrame": "a458b3eda8f2",
-    "src/adapters/http/live-events.ts#streamSince": "fd80e2d8a36d"
+    "src/adapters/http/live-events.ts#streamSince": "fd80e2d8a36d",
+    "models/stream-cursor.tla.ts": "bd050b88880f"
   },
   "t3-board-routes": {
     "scripts/t3-bridge.mjs#claim": "5b0ed3f24d04",
     "scripts/t3-routes.mjs#add": "dc4d29e24c06",
     "scripts/t3-routes.mjs#connect": "57517279cb1a",
     "scripts/t3-routes.mjs#sameBoard": "c14d3a63a60f",
-    "scripts/t3-routes.mjs#drain": "2842d813e4e8"
+    "scripts/t3-routes.mjs#drain": "2842d813e4e8",
+    "models/t3-board-routes.tla.ts": "549d0dc175f8"
   },
   "t3-review-delivery": {
     "scripts/t3-routes.mjs#dispatch": "b5cb0438680f",
@@ -176,13 +206,15 @@
     "scripts/t3-routes.mjs#reconcile": "bb7e1b00fb60",
     "scripts/t3-routes.mjs#claim": "11a42abfa630",
     "scripts/t3-routes.mjs#finish": "ff56c6d73ca0",
-    "scripts/t3-routes.mjs#drain": "2842d813e4e8"
+    "scripts/t3-routes.mjs#drain": "2842d813e4e8",
+    "models/t3-review-delivery.tla.ts": "fcf4d6a48b3c"
   },
   "web-board-reads": {
     "web/src/hooks/useBoardRefresh.ts#refreshRemote": "21f864c2b31e",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyEvent": "04c052e2b228",
     "web/src/engine/server-sync/applyDeskEvent.ts#applyKnownEvent": "f29b43d39b05",
-    "web/src/engine/server-sync/writeOutbox.ts#cardWritesSettled": "16bd585ae93d"
+    "web/src/engine/server-sync/writeOutbox.ts#cardWritesSettled": "16bd585ae93d",
+    "models/web-board-reads.tla.ts": "449d5920a2fe"
   },
   "web-canvas-saves": {
     "web/src/hooks/useCanvasSaves.ts#flushCanvas": "6635615df5a5",
@@ -190,31 +222,37 @@
     "web/src/hooks/useCanvasSaves.ts#rereadMissedCanvas": "b5e0440db960",
     "web/src/hooks/useCanvasSaves.ts#keepLocalCanvas": "3e17fc5a6771",
     "web/src/hooks/useCanvasSaves.ts#retryFailedSave": "9567ab3f7f94",
-    "web/src/engine/server-sync/canvasChanges.ts#canvasChanges": "08b56c1ee62d"
+    "web/src/engine/server-sync/canvasChanges.ts#canvasChanges": "08b56c1ee62d",
+    "models/web-canvas-saves.tla.ts": "c7bdfb648153"
   },
   "web-canvas-undo": {
-    "web/src/engine/server-sync/boardRefresh.ts#remoteItems": "94c21b760545"
+    "web/src/engine/server-sync/boardRefresh.ts#remoteItems": "94c21b760545",
+    "models/web-canvas-undo.tla.ts": "e7019e3e30b7"
   },
   "web-card-heights": {
     "web/src/hooks/useAutoFitHeights.ts#sendAutoFit": "25c0b4bf94ce",
     "web/src/hooks/useAutoFitHeights.ts#flushAutoFits": "fab567905862",
     "web/src/primitives/liveCardFrames.ts#heightKey": "1503a355d624",
-    "web/src/hooks/usePageCatchUp.ts#onHide": "8b4dc3bd315c"
+    "web/src/hooks/usePageCatchUp.ts#onHide": "8b4dc3bd315c",
+    "models/web-card-heights.tla.ts": "aca698f20985"
   },
   "web-card-scroll": {
-    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "11d14692d01f",
-    "web/src/primitives/liveCardFrames.ts#scrollCard": "8e0aa6f9961e"
+    "web/src/primitives/useLiveFrame.ts#useLiveFrame": "74d482d8f2fa",
+    "web/src/primitives/liveCardFrames.ts#scrollCard": "8e0aa6f9961e",
+    "models/web-card-scroll.tla.ts": "b9f840a3a8d2"
   },
   "web-card-undo": {
     "web/src/hooks/useCardDeletes.ts#flushCardDeletes": "a2690e8c86ec",
     "web/src/hooks/useCardDeletes.ts#deleteCardsLater": "47f8a4bb4210",
     "web/src/hooks/useCardDeletes.ts#restoreCards": "2a855a6f4a3c",
-    "web/src/hooks/useRemoteChanges.ts#applyRemoteAll": "28cda133af73"
+    "web/src/hooks/useRemoteChanges.ts#applyRemoteAll": "28cda133af73",
+    "models/web-card-undo.tla.ts": "e8bc1db0e3c3"
   },
   "web-drag": {
     "web/src/hooks/gestureMove.ts#commitMoveGesture": "b868feffae32",
     "web/src/hooks/useBoardEdits.ts#syncFrames": "eb52b2a52326",
-    "web/src/engine/server-sync/deskClient.ts#patchFrame": "09a4b4813bc1"
+    "web/src/engine/server-sync/deskClient.ts#patchFrame": "09a4b4813bc1",
+    "models/web-drag.tla.ts": "5048d1b11b9e"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",
@@ -222,52 +260,77 @@
     "web/src/hooks/useNoteSaves.ts#noteToSave": "c07ce3bf9979",
     "web/src/hooks/useNoteSaves.ts#persistNote": "9062b81ebd27",
     "web/src/hooks/useNoteActions.ts#onNoteCommit": "40175ea2688e",
-    "web/src/engine/server-sync/noteWriteQueue.ts#updateNote": "e6655329eb11"
+    "web/src/engine/server-sync/noteWriteQueue.ts#updateNote": "e6655329eb11",
+    "models/web-notes.tla.ts": "b9dcd05c398f"
   },
   "web-outbox": {
     "web/src/engine/server-sync/frameWriteQueue.ts#sendFrame": "4bcda0b0e177",
     "web/src/engine/server-sync/frameWriteQueue.ts#flushFrames": "eefb40eb7bfd",
     "web/src/engine/server-sync/deskClient.ts#loadBoard": "98a60b293a94",
     "web/src/engine/server-sync/writeOutbox.ts#sendOrQueue": "5538e68c7349",
-    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "8d88913b62e1"
+    "web/src/engine/server-sync/writeOutbox.ts#replayOwed": "8d88913b62e1",
+    "models/web-outbox.tla.ts": "eebee5b0f1ab"
   },
   "web-pen-hold": {
     "web/src/hooks/useStrokeHold.ts#cancelHold": "f0cf569c1682",
     "web/src/hooks/useStrokeHold.ts#trackHold": "9c8103348f72",
-    "web/src/hooks/gestureDraw.ts#materializeDraw": "e5ecafc190ba"
+    "web/src/hooks/gestureDraw.ts#materializeDraw": "e5ecafc190ba",
+    "models/web-pen-hold.tla.ts": "2f7191ca1019"
   },
   "web-review": {
     "web/src/hooks/useFeedbackSubmit.ts#submitFeedback": "0fc28f8720d2",
     "web/src/hooks/useFeedbackSubmit.ts#stampSubmitted": "29c0d45c55a5",
-    "web/src/engine/server-sync/applyDeskEvent.ts#applyEvent": "04c052e2b228"
+    "web/src/engine/server-sync/applyDeskEvent.ts#applyEvent": "04c052e2b228",
+    "models/web-review.tla.ts": "70554bb2a43e"
   },
   "web-section-anchors": {
     "web/src/hooks/useSectionAnchors.ts#resolveAndPatchAnchor": "05470945ef92",
     "web/src/hooks/useBoardEdits.ts#patchShapeAnchor": "0ac5584dfb4a",
-    "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52"
+    "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52",
+    "models/web-section-anchors.tla.ts": "fa9138d5665a"
   },
   "web-workspace-delete": {
     "web/src/useWorkspaceEdits.ts#deleteLater": "8f48a723ac05",
-    "web/src/Desk.tsx#refresh": "8cc731576ea5"
+    "web/src/Desk.tsx#refresh": "8cc731576ea5",
+    "models/web-workspace-delete.tla.ts": "85614550ca2a"
   },
   "webhooks": {
     "src/adapters/events/bus.ts#liveHooks": "226a77910bcc",
     "src/adapters/events/bus.ts#dispatch": "9c9cd7433ee4",
     "src/adapters/events/bus.ts#registerWebhook": "16ee84d7ce07",
-    "src/adapters/events/webhook-delivery.ts#isExpired": "874b281bb84c"
+    "src/adapters/events/webhook-delivery.ts#isExpired": "874b281bb84c",
+    "models/webhooks.tla.ts": "4b5d0faa211c"
   },
   "welcome-card": {
-    "src/control/cards.ts#sendTestCard": "d13d791afe89"
+    "src/control/cards.ts#sendTestCard": "d13d791afe89",
+    "models/welcome-card.tla.ts": "9c7170c1b8e9"
   },
   "workspace-boards": {
     "src/control/workspace-edits.ts#deleteBoard": "359808a5be4b",
     "src/control/workspace.ts#persist": "1f2b054b082a",
     "src/control/workspace.ts#dropBoards": "8ba39ba3f562",
     "src/control/board-state-reader.ts#ignoreDeleted": "a11084d7ba78",
-    "src/control/board-state-reader.ts#readOneBoard": "4742d9ae2d49"
+    "src/control/board-state-reader.ts#readOneBoard": "4742d9ae2d49",
+    "models/workspace-boards.tla.ts": "586322fb0bce"
   },
   "workspace-registry": {
     "src/control/workspace.ts#persist": "1f2b054b082a",
-    "src/adapters/kyber/workspace.ts#update": "192ce37e3de1"
+    "src/adapters/kyber/workspace.ts#update": "192ce37e3de1",
+    "models/workspace-registry.tla.ts": "f0475677468f"
+  },
+  "lean/Eviction": {
+    "src/domain/assets.ts#selectEvictions": "eafedfbcf50e",
+    "scripts/fixtures/lean-demo/Eviction.lean": "1b67144325d1"
+  },
+  "react/BoardLoad": {
+    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "063f0c5c4fda",
+    "web/src/hooks/useBoardRefresh.ts#reload": "941b676858be",
+    "models/react/BoardLoad.tla": "e27e4a97712e"
+  },
+  "react/ToastTimer": {
+    "web/src/components/Toaster.tsx#Toaster": "ac5b9d2cdd41",
+    "web/src/engine/toasts.ts#ToastStore": "33a5bd32a9bb",
+    "web/src/engine/toasts.ts#nextToastDeadline": "0527c1c6e443",
+    "models/react/ToastTimer.tla": "b67f7414401a"
   }
 }

@@ -1,5 +1,16 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
+  "security": {
+    "candidates": [
+      "security-sinks",
+      "server-leaks"
+    ]
+  },
+  "rules": {
+    "high-cognitive-complexity": "error",
+    "high-crap-score": "error",
+    "high-cyclomatic-complexity": "error"
+  },
   "health": {
     "maxCyclomatic": 10,
     "maxCognitive": 10

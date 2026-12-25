@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 
-const CARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const MARK_ID_RE = /^m[1-9]\d{0,11}$/;
-const INSTANCE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}@[a-z0-9][a-z0-9._-]{0,63}$/;
+const CARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
+const MARK_ID_RE = /^m[1-9]\d{0,11}$/u;
+const INSTANCE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}@[a-z0-9][a-z0-9._-]{0,63}$/u;
 
-const BASE_VERSION_RE = /^sha256:[0-9a-f]{64}$/;
+const BASE_VERSION_RE = /^sha256:[0-9a-f]{64}$/u;
 
 export const CardId = Schema.String.pipe(Schema.check(Schema.isPattern(CARD_ID_RE)), Schema.brand("CardId"));
 export type CardId = typeof CardId.Type;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fails when code that a hand-written model copies has changed since someone last compared the two.
+ * Fails when either side of a recorded model and implementation comparison changes.
  *
  * `models/copies.json` names the code each model copies as `path#declaration`, or a whole file as `path`, with a hash
  * of what it said then. After comparing and fixing a model,
@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 // The repo's TypeScript 7 has no parser API for scripts, so this borrows the TypeScript 6 the checker ships with.
 const ts = createRequire(createRequire(import.meta.url).resolve("tla/package.json"))("@typescript/typescript6");
@@ -71,33 +71,72 @@ export const readCopies = () => JSON.parse(readFileSync(COPIES, "utf8"));
 export const DRIFT_ADVICE = `Compare each model with the code it copies and fix the model if they differ. If the fixed model breaks a rule, the code has a bug, so keep the rule.
 Then run: node scripts/model-drift.mjs --compared <model>`;
 
-/** Lists models that neither name the code they copy nor import it. */
+const modelPath = (name) => {
+  if (name === "lean/Eviction") return "scripts/fixtures/lean-demo/Eviction.lean";
+  if (name.startsWith("react/")) return `models/${name}.tla`;
+  return `models/${name}.tla.ts`;
+};
+
+function importsCode(path) {
+  const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
+  return file.statements.some((statement) => {
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly) return false;
+    const bindings = clause.namedBindings;
+    if (!clause.name && ts.isNamedImports(bindings) && !bindings.elements.some((item) => !item.isTypeOnly))
+      return false;
+    const target = statement.moduleSpecifier.text;
+    return target.startsWith("../") && existsSync(join(dirname(path), target));
+  });
+}
+
+/** An imported transition is rechecked with its model. A copy needs a snapshot of both sides. */
 export function unlinkedModels(copies) {
-  return globSync("models/*.tla.ts")
-    .filter((path) => !copies[basename(path, ".tla.ts")] && !/from "\.\.\//.test(readFileSync(path, "utf8")))
-    .map((path) => basename(path, ".tla.ts"));
+  const models = globSync("models/*.tla.ts").map((path) => basename(path, ".tla.ts"));
+  for (const path of globSync("models/react/*.tla")) models.push(`react/${basename(path, ".tla")}`);
+  if (existsSync(modelPath("lean/Eviction"))) models.push("lean/Eviction");
+  return models.filter((name) => {
+    const path = modelPath(name);
+    const refs = copies[name];
+    if (!refs) return !path.endsWith(".tla.ts") || !importsCode(path);
+    return !refs[path] || !Object.keys(refs).some((ref) => ref !== path);
+  });
+}
+
+function check(command, ...args) {
+  const run = spawnSync(command, args, { stdio: "inherit" });
+  if (run.status !== 0) throw Error("Nothing was recorded, because the checker failed.");
+}
+
+function checkModels(models) {
+  const files = models.map(modelPath);
+  const tla = files.filter((path) => path.endsWith(".tla.ts"));
+  if (tla.length) check(process.execPath, "scripts/tla.mjs", ...tla);
+  if (files.some((path) => path.endsWith(".tla"))) check(process.execPath, "models/react/check.mjs");
+  if (files.some((path) => path.endsWith(".lean"))) check("pnpm", "lean:check");
 }
 
 function recordCompared(models) {
-  const files = models.map((model) => `models/${model}.tla.ts`);
-  const run = spawnSync(process.execPath, ["scripts/tla.mjs", ...files], { stdio: "inherit" });
-  if (run.status !== 0) throw Error("Nothing was recorded, because the checker failed.");
   const copies = readCopies();
   for (const model of models) {
     if (!copies[model]) throw Error(`${COPIES} has no entry for ${model}.`);
-    for (const reference of Object.keys(copies[model])) {
+    for (const reference of [...Object.keys(copies[model]), modelPath(model)]) {
       const hash = codeHash(reference);
       if (hash === null) throw Error(`${reference} does not exist. Point ${model} at the code that replaced it.`);
       copies[model][reference] = hash;
     }
   }
+  checkModels(models);
   writeFileSync(COPIES, `${JSON.stringify(copies, null, 2)}\n`);
 }
 
 export function runModelDrift([flag, ...models]) {
   if (flag === "--compared" && models.length) recordCompared(models);
   else {
-    const drifted = driftedCopies(readCopies());
+    const copies = readCopies();
+    const drifted = driftedCopies(copies);
+    for (const name of unlinkedModels(copies))
+      drifted.push(`${name}: missing model or implementation link in ${COPIES}`);
     if (drifted.length) {
       console.error(`${drifted.join("\n")}\n\n${DRIFT_ADVICE}`);
       process.exitCode = 1;
