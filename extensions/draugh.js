@@ -526,6 +526,23 @@ const TOOLS = [
     activates: ({ activate = true }, result) => (activate ? result.id : undefined),
   },
   {
+    name: "rename_board",
+    label: "Draugh Rename Board",
+    description: "Change a board's name. Its id, link and contents stay the same. Defaults to the active board.",
+    promptSnippet: "Change a Draugh board's name.",
+    workspace: true,
+    properties: {
+      boardId: string("Board to rename; default the active board."),
+      name: string("New board name, 1-80 characters."),
+    },
+    required: ["name"],
+    request: ({ name }, _ctx, board) => ({
+      path: `/v1/boards/${encodeURIComponent(board)}`,
+      method: "PATCH",
+      json: { name },
+    }),
+  },
+  {
     name: "settle_board",
     label: "Draugh Settle",
     description:

@@ -61,6 +61,7 @@ const TOOLS = [
   toolSpec("list_projects", "List workspace projects and boards."),
   toolSpec("create_project", "Create a workspace project.", { name: { type: "string" } }, ["name"]),
   toolSpec("create_board", "Create a new board inside a project.", { name: { type: "string" }, projectId: { type: "string" } }, ["name"]),
+  toolSpec("rename_board", "Change a board's name. Its id, link and contents stay the same.", { boardId: { type: "string" }, name: { type: "string" } }, ["name"]),
   toolSpec("settle_board", "Mark a board settled or active.", { boardId: { type: "string" }, settled: { type: "boolean" } }, ["boardId", "settled"]),
   toolSpec("board_history", "List board-level snapshot revisions.", { limit: { type: "integer" }, board: { type: "string" } }),
   toolSpec("restore_board", "Restore a board to a previous snapshot SHA.", { targetSha: { type: "string" }, board: { type: "string" } }, ["targetSha"]),
@@ -86,6 +87,12 @@ function emitBoardResult(ctx, boardId, res, workspaceFlag = null) {
     if (workspaceFlag !== null) ctx.broadcastWorkspace(ctx.caller, boardId, workspaceFlag);
   }
   return res.view ?? res.value;
+}
+
+function updateBoard(ctx, boardId, patch) {
+  const board = ctx.store.updateBoard(boardId, patch);
+  ctx.broadcastWorkspace(ctx.caller, board.id, false);
+  return board;
 }
 
 const TOOL_HANDLERS = {
@@ -156,14 +163,8 @@ const TOOL_HANDLERS = {
       return board;
     },
   },
-  settle_board: {
-    scope: "edit",
-    run: (c, _b, a) => {
-      const board = c.store.updateBoard(a.boardId, { settled: Boolean(a.settled) });
-      c.broadcastWorkspace(c.caller, board.id, false);
-      return board;
-    },
-  },
+  rename_board: { scope: "edit", run: (c, b, a) => updateBoard(c, b, { name: a.name ?? null }) },
+  settle_board: { scope: "edit", run: (c, _b, a) => updateBoard(c, a.boardId, { settled: Boolean(a.settled) }) },
   board_history: { scope: "read", run: (c, b, a) => ({ snapshots: c.store.boardHistory(b, a.limit) }) },
   restore_board: {
     scope: "write",

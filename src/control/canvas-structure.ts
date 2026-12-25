@@ -1,47 +1,18 @@
 import { Effect } from "effect";
 import type { MutateCanvasRequest } from "../domain/api.ts";
 import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
+import { type CanvasItem as Item, lockProblem, nestingProblem } from "../domain/canvas-nesting.ts";
 import type { Point } from "../domain/geo.ts";
 import type { Scene } from "../domain/placement.ts";
 import { BadRequestError } from "../ports/errors.ts";
 import { translatedShape } from "./canvas-edit.ts";
 
-type Item = CanvasShape | CanvasFrame;
 const invalid = (id: string, reason: string) =>
   new BadRequestError({ message: `${id}: ${reason}`, issues: [{ path: id, message: reason }] });
 
-export const validateParents = Effect.fn(function* (frames: readonly CanvasFrame[], ink: readonly CanvasShape[]) {
-  const parents = new Map(frames.map((f) => [f.id, f.parentId]));
-  for (const item of [...frames, ...ink]) {
-    const seen = new Set<string>();
-    let id = item.parentId;
-    while (id !== undefined) {
-      if (!parents.has(id)) return yield* invalid(item.id, "missing parent frame");
-      if (seen.has(id)) return yield* invalid(item.id, "frame cycle");
-      seen.add(id);
-      id = parents.get(id);
-    }
-  }
-});
-
-const lockedItem = <T extends Item>(
-  before: readonly T[],
-  after: readonly T[],
-  frames: ReadonlyMap<string, CanvasFrame>,
-) => {
-  const byId = new Map(after.map((item) => [item.id, item]));
-  return before.find((item) => {
-    const next = byId.get(item.id);
-    if (next === item) return false;
-    if (item.locked && next?.locked !== false) return true;
-    let parent = item.parentId;
-    while (parent) {
-      const f = frames.get(parent);
-      if (f?.locked) return true;
-      parent = f?.parentId;
-    }
-    return false;
-  });
+export const validateParents = (frames: readonly CanvasFrame[], ink: readonly CanvasShape[]) => {
+  const problem = nestingProblem(frames, ink);
+  return problem === null ? Effect.void : Effect.fail(invalid(problem.id, problem.reason));
 };
 
 function lift<T extends Item>(item: T, removed: ReadonlyMap<string, CanvasFrame>): T {
@@ -52,13 +23,6 @@ function lift<T extends Item>(item: T, removed: ReadonlyMap<string, CanvasFrame>
     id = removed.get(id)?.parentId;
   }
   if (id) return { ...copy, parentId: id };
-  Reflect.deleteProperty(copy, "parentId");
-  return copy;
-}
-
-export function freeOrphan<T extends Item>(item: T, frames: ReadonlySet<string>): T {
-  if (!item.parentId || frames.has(item.parentId)) return item;
-  const copy = { ...item };
   Reflect.deleteProperty(copy, "parentId");
   return copy;
 }
@@ -86,7 +50,6 @@ export const arrangeCanvas = Effect.fn(function* (
   req: MutateCanvasRequest,
 ) {
   yield* validateParents(board.canvasFrames, board.canvasShapes);
-  const old = new Map(board.canvasFrames.map((f) => [f.id, f]));
   const removed = new Map(board.canvasFrames.filter((f) => req.deleteFrameIds?.includes(f.id)).map((f) => [f.id, f]));
   const frames = nextFrames.map((f) => lift(f, removed));
   const ink = nextInk.map((s) => lift(s, removed));
@@ -117,7 +80,7 @@ export const arrangeCanvas = Effect.fn(function* (
       return d ? translatedShape(s, d.x, d.y) : s;
     }),
   };
-  const blocked = lockedItem(board.canvasFrames, result.frames, old) ?? lockedItem(board.canvasShapes, result.ink, old);
-  if (blocked) return yield* invalid(blocked.id, "unlock before editing");
+  const blocked = lockProblem(board, { canvasFrames: result.frames, canvasShapes: result.ink });
+  if (blocked) return yield* invalid(blocked.id, blocked.reason);
   return result;
 });
