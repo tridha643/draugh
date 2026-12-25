@@ -9,6 +9,7 @@ import { createR2AssetStore } from "./r2-assets.mjs";
 import { renderSandboxHtml } from "./sandbox.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
+import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
 import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 
 import { DraughWorkspaceDO } from "./worker.mjs";
@@ -504,6 +505,15 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const open = render("");
     assert.ok(open.includes("desk:scroll-state"));
     assert.equal(render("</body></html>"), `${open}</body></html>`);
+  });
+
+  it("loads the scripts of the kits an HTML Card asks for, and adds nothing when it asks for none", () => {
+    const { js } = kitAssets(["slides"]);
+    for (const content of ["<main>Plan</main>", "<html><head></head><body>Plan</body></html>"]) {
+      const render = (kits) => renderSandboxHtml({ id: "plan", kind: "html", content, kits }, "night", "https://draugh.example.workers.dev");
+      assert.ok(render(["slides"]).includes(`<script>${js}</script></head>`));
+      for (const kits of [undefined, [], ["issues"]]) assert.match(render(kits), /<\/style><\/head>/);
+    }
   });
 
   it("puts the theme in its own sheet for every kind of Card", () => {
