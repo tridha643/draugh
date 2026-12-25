@@ -780,6 +780,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
 
     const later = await patch({ patchFrames: [{ id: "moved", dy: 1 }] });
     assert.deepEqual([later.frames[0].y, later.ink[2].y1], [17, 17]);
+    assert.equal(h.store.boardHistory("main")[0].message, "mutate canvas");
     const missing = await patch({ patchFrames: [{ id: "gone" }, { id: "lost" }] });
     assert.deepEqual(missing, { error: { code: "not_found", message: "frame gone, lost not found" } });
   });
