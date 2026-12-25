@@ -822,6 +822,32 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(missing, { error: { code: "not_found", message: "frame gone, lost not found" } });
   });
 
+  it("moves the contents of deleted frames into the nearest frame that is left", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const patch = async (body) => (await h.req("/v1/board/canvas", { method: "PATCH", body: JSON.stringify(body) })).json();
+    const at = (id, extra) => ({ id, kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9, ...extra });
+    const frame = (id, extra) => ({ id, name: id, x: 0, y: 0, w: 9, h: 9, ...extra });
+    await patch({
+      upsertShapes: [at("deep", { parentId: "inner" }), at("free"), at("looped", { parentId: "loop-a" })],
+      upsertFrames: [
+        frame("outer"), frame("middle", { parentId: "outer" }), frame("inner", { parentId: "middle" }),
+        frame("beside", { parentId: "middle" }), frame("loop-a", { parentId: "loop-b" }), frame("loop-b", { parentId: "loop-a" }),
+      ],
+    });
+    const lifted = await patch({ deleteFrameIds: ["middle", "inner", "loop-a", "loop-b"], patchFrames: [{ id: "outer", dx: 100 }] });
+    assert.deepEqual(lifted.ink.slice(0, 2), [at("deep", { parentId: "outer", x1: 100, x2: 109 }), at("free")]);
+    assert.deepEqual(lifted.frames, [frame("outer", { x: 100 }), frame("beside", { parentId: "outer", x: 100 })]);
+
+    const { frames: [, , made] } = await patch({ upsertFrames: [{ name: "New", x: 0, y: 0, w: 9, h: 9 }] });
+    await patch({ upsertShapes: [at("free", { parentId: made.id })] });
+    const alone = await patch({ deleteFrameIds: [made.id] });
+    assert.deepEqual(alone.ink[1], at("free"));
+    const again = await patch({ upsertFrames: [{ name: "Next", x: 0, y: 0, w: 9, h: 9 }] });
+    const moved = await patch({ patchFrames: [{ id: again.frames[2].id, dx: 5 }] });
+    assert.deepEqual(moved.ink[1], at("free"));
+  });
+
   it("detaches only the arrow end that a patch moves, and drops styling only with its text", async () => {
     const h = makeHarness();
     onTestFinished(() => h.sqlStorage.close());

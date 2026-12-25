@@ -471,6 +471,13 @@ function carryContents(frames, shapes, framePatches, shapePatches) {
   return { frames: carry(frames, frameMoves.byItem), shapes: carry(shapes, shapeMoves.byItem) };
 }
 
+/** Moves an item out of deleted frames, into the nearest frame around them that is left. */
+function liftOut(item, deletedParents) {
+  let { parentId } = item;
+  for (let hops = 0; hops < deletedParents.size && deletedParents.has(parentId); hops += 1) parentId = deletedParents.get(parentId);
+  return parentId === item.parentId ? item : { ...item, parentId };
+}
+
 /** `editCanvas` in src/control/canvas.ts without its checks on locks, nesting and size. */
 function editCanvas(state, body) {
   const edited = (items, { upserts, patches, deletes }, noun, prefix) => {
@@ -482,7 +489,10 @@ function editCanvas(state, body) {
   const frameEdits = { upserts: body.upsertFrames, patches: itemsIn(body.patchFrames), deletes: body.deleteFrameIds ?? body.deleteFrames };
   const frames = edited(state.canvasFrames, frameEdits, "frame", "fr-");
   const shapes = edited(state.canvasShapes, shapeEdits, "shape", "sh-");
-  const arranged = carryContents(frames, shapes, frameEdits.patches, shapeEdits.patches);
+  const kept = new Set(frames.map((frame) => frame.id));
+  const deletedParents = new Map(state.canvasFrames.filter((frame) => !kept.has(frame.id)).map((frame) => [frame.id, frame.parentId]));
+  const lift = (item) => liftOut(item, deletedParents);
+  const arranged = carryContents(frames.map(lift), shapes.map(lift), frameEdits.patches, shapeEdits.patches);
   state.canvasFrames = arranged.frames;
   state.canvasShapes = arranged.shapes;
 }
