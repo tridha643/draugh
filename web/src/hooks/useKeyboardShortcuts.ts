@@ -8,6 +8,10 @@ import type { UseKeyboardShortcutsOptions } from "./keyboardShortcutOptions";
 import { runNavShortcut } from "./navigationShortcuts";
 import { handleMetaShortcut, runDelete, runNudge, runReorder } from "./selectionShortcuts";
 
+function canFitSelection(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && !event.isComposing && !(event.target instanceof HTMLSelectElement);
+}
+
 export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -119,7 +123,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       const ctx = optionsRef.current;
       const nav = navShortcut(event);
       if (runAnywhereShortcut(ctx, event, nav) || keyBelongsToFocus(event)) return;
-      if (nav === "fit-selection" && (event.defaultPrevented || event.isComposing || event.target instanceof HTMLSelectElement)) return;
+      if (nav === "fit-selection" && !canFitSelection(event)) return;
       if (!ctx.readonlyRef.current) runEditorShortcut(ctx, event, nav);
       else if (nav !== null) runNavShortcut(optionsRef.current, nav, event);
     };
