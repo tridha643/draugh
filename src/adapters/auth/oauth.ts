@@ -97,7 +97,7 @@ const grantAccess = async (
   caller: Caller,
   consent: Consent,
   body: typeof Review.Type,
-) => {
+): Promise<string | null> => {
   const { instance, replace, scopes = [] } = body;
   if (instance === caller.instance || BUILT_IN_INSTANCES.has(instance) || !requested(consent.scopes, scopes))
     return null;
@@ -126,7 +126,7 @@ export const reviewOAuth = async (config: OAuthConfig, host: Enrollment, caller:
   if (body.action === "deny") url.searchParams.set("error", "access_denied");
   else {
     const code = await grantAccess(config, host, caller, consent, body);
-    if (!code) return oauthError("invalid_scope");
+    if (code === null) return oauthError("invalid_scope");
     url.searchParams.set("code", code);
   }
   return Response.json({ redirect: url.href });
