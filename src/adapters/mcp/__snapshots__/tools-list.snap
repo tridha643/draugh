@@ -251,7 +251,7 @@
             "y"
           ],
           "additionalProperties": false,
-          "description": "Position and size in world units. Omit on create to let the server place the card, and on updates to keep its position. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h."
+          "description": "Position and size in world units. Omit on create: the server spreads children around their parent, clear of each other. A height is only known once the card renders, so cards you place by hand tend to overlap. Omit on updates to keep the position. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h."
         },
         "edges": {
           "type": "array",

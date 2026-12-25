@@ -1257,12 +1257,13 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 ## Card layout
 
-- Omit \`frame\` for placement and sizing. Children go right of their parent and stack vertically.
+- Omit \`frame\`. Children fill the right of their parent, then the left. Cards placed
+  by hand overlap once they render.
 - Name the branch and finding in each title (“Closed · Signatures block valid events”).
   Keep sibling titles distinct.
 - Use \`fork_card\` for alternatives. Each card has at most one parent. Avoid cycles.
   Disconnect the old parent before reparenting.
-- Revise in place. Omit \`frame\` to keep positions. Use \`place_card\` to move a card on request.
+- Revise in place. Use \`place_card\` to move a card on request.
   Check \`board_snapshot\` for missing links and overlap. Keep key facts above the scroll.
 
 ## Built-in kit
