@@ -151,6 +151,7 @@ describe("bundleDesign styles", () => {
       `<style>@media screen and (color) {a{}}</style>`,
     );
     const external = `<style>@import"https://x.test/a;b.css"/**/print;@import url(https://x.test/a;b.css);b{c:"@import"}</style>`;
+    expect(content(`<style>@import url(a;b.css);b{}</style>`, { "a;b.css": "a{}" })).toBe(`<style>a{}b{}</style>`);
     expect(content(external)).toBe(external);
     for (const rule of [
       "@import a.css;",
