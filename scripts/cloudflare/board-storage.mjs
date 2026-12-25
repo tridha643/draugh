@@ -9,6 +9,7 @@ import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX
 import { canvasLockProblem, canvasProblem, withoutOrphans } from "../../src/adapters/cloudflare/canvas-checks.ts";
 import { isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
+import { boardNotFound, listenForReviews } from "../../src/adapters/cloudflare/review-receivers.ts";
 import { workerMarkPage, workerReviewMarks } from "../../src/adapters/cloudflare/mark-pages.ts";
 
 export const DEFAULT_BOARD_ID = "main";
@@ -256,6 +257,7 @@ function initWorkspaceSchema(sql) {
     `CREATE TABLE IF NOT EXISTS board_events (board_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (board_id, seq))`,
     `CREATE TABLE IF NOT EXISTS board_traces (board_id TEXT PRIMARY KEY, steps TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS feedback_cursors (board_id TEXT NOT NULL, instance TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (board_id, instance))`,
+    `CREATE TABLE IF NOT EXISTS review_receivers (board_id TEXT PRIMARY KEY, receiver TEXT NOT NULL, seq INTEGER NOT NULL, seen_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS auth_grants (instance TEXT PRIMARY KEY, token_hash TEXT NOT NULL, scopes TEXT NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS auth_enrollments (enrollment_id TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, instance TEXT NOT NULL, scopes TEXT NOT NULL, host TEXT NOT NULL, status TEXT NOT NULL, approved_by TEXT, expires_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS asset_index (name TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL, accessed_at INTEGER NOT NULL)`,
@@ -630,7 +632,7 @@ export function createWorkspaceStorage(storage) {
   }
 
   function dropBoardTables(boardId) {
-    const tables = ["boards", "board_snapshots", "card_revisions", "idempotency_keys", "board_events", "board_traces", "feedback_cursors"];
+    const tables = ["boards", "board_snapshots", "card_revisions", "idempotency_keys", "board_events", "board_traces", "feedback_cursors", "review_receivers"];
     for (const table of tables) sql.exec(`DELETE FROM ${table} WHERE board_id = ?`, boardId);
   }
 
@@ -1290,19 +1292,29 @@ export function createWorkspaceStorage(storage) {
       return { seq: getBoardState(boardId).seq, events };
     },
 
-    /** What `pollBoardEvents` reads of a board on the main server. Any number of sessions can follow a board here. */
+    /** What `pollBoardEvents` reads of a board on the main server. */
     eventSource: {
-      board: async (boardId) => ({
-        boardGeneration: readRegistry().boards.find((board) => board.id === boardId)?.createdAt,
-        replayEvents: async (since, caller) => {
-          const { seq: head, events } = workspace.replayEvents(boardId, since, caller.kind === "human" ? null : caller.instance);
-          return { events, head, ...queryOne("SELECT MIN(seq) - 1 AS floor FROM board_events WHERE board_id = ?", boardId) };
-        },
-        listMarks: async (query) => workspace.listMarks(boardId, query, true),
-        snapshot: async () => getBoardState(boardId),
-      }),
-      listenForReviews: async (_boardId, { seq }) => ({ isReceiver: true, seq }),
-      handOverReviews: async () => true,
+      board: async (boardId) => {
+        const board = readRegistry().boards.find(({ id }) => id === boardId);
+        if (!board) throw boardNotFound(boardId);
+        return {
+          boardGeneration: board.createdAt,
+          replayEvents: async (since, caller) => {
+            const { seq: head, events } = workspace.replayEvents(boardId, since, caller.kind === "human" ? null : caller.instance);
+            return { events, head, ...queryOne("SELECT MIN(seq) - 1 AS floor FROM board_events WHERE board_id = ?", boardId) };
+          },
+          listMarks: async (query) => workspace.listMarks(boardId, query, true),
+          snapshot: async () => getBoardState(boardId),
+        };
+      },
+      listenForReviews: async (boardId, listener) => {
+        const was = queryOne("SELECT receiver, seq, seen_at AS seenAt FROM review_receivers WHERE board_id = ?", boardId);
+        const { held, turn } = listenForReviews(was, listener, getBoardState(boardId).seq, Date.now());
+        if (held !== was) sql.exec("INSERT OR REPLACE INTO review_receivers (board_id, receiver, seq, seen_at) VALUES (?, ?, ?, ?)", boardId, held.receiver, held.seq, held.seenAt);
+        return turn;
+      },
+      handOverReviews: async (boardId, receiver, seq) =>
+        queryOne("UPDATE review_receivers SET seq = MAX(seq, ?), seen_at = ? WHERE board_id = ? AND receiver = ? RETURNING board_id", seq, Date.now(), boardId, receiver) !== null,
     },
 
     recentFeed(limit = 50) {

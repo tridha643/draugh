@@ -1286,13 +1286,113 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const side = h.store.createBoard({ name: "Side" }).id;
     h.sqlStorage.sql.exec("UPDATE workspace_meta SET registry = json_set(registry, '$.boards[1].createdAt', 'later')");
     assert.equal((await poll({ name, arguments: { boardId: side } })).result.boardGeneration, "later");
-    assert.equal((await poll({ name, arguments: { boardId: "gone" } })).error.message, "board gone not found");
+    assert.deepEqual((await poll({ name, arguments: { boardId: "gone" } })).error, { code: -32023, message: "board gone not found" });
     const noRead = { store: h.store, caller: { kind: "agent", instance: "helper@test", scopes: new Set(["write"]) } };
     await assert.rejects(handleMcpPayload({ jsonrpc: "2.0", id: 1, method: "events/poll", params: { name } }, noRead), { status: 403 });
     h.sqlStorage.sql.exec("DELETE FROM board_events WHERE seq = 2");
     h.sqlStorage.sql.exec("UPDATE board_events SET seq = 9");
     assert.equal((await poll({ name, cursor: "7" })).result.truncated, true);
     assert.equal((await poll({ name, cursor: "8" })).result.truncated, false);
+  });
+
+  describe("hands each review to one session", () => {
+    const START = Date.parse("2026-01-15T12:00:00.000Z");
+    const open = () => {
+      const h = makeHarness();
+      vi.useFakeTimers({ toFake: ["Date"], now: START });
+      onTestFinished(() => { vi.useRealTimers(); h.sqlStorage.close(); });
+      const later = (seconds) => vi.setSystemTime(Date.now() + seconds * 1000);
+      const listen = (receiver, seq, claims = false) => h.store.eventSource.listenForReviews("main", { receiver, seq, claims });
+      const hand = (receiver, seq) => h.store.eventSource.handOverReviews("main", receiver, seq);
+      const save = () => h.req("/v1/marks", { method: "POST", body: "{}" });
+      const heardAt = () => ([...h.sqlStorage.sql.exec("SELECT seen_at FROM review_receivers")][0].seen_at - START) / 1000;
+      return { h, later, listen, hand, save, heardAt };
+    };
+
+    it("through events/poll, and to the next one when that session ends", async () => {
+      const { h, later } = open();
+      const poll = async (cursor, session) => {
+        const params = { name: "draugh.review.submitted", cursor, session };
+        const reply = await h.req("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params }) });
+        const { events, cursor: next } = (await reply.json()).result;
+        return [events.map((event) => event.data.message), next];
+      };
+      const submit = async (message) => (await h.req("/v1/feedback/submit", { method: "POST", body: JSON.stringify({ message }) })).json();
+      const [a, b] = ["a", "b"].map((id) => ({ id, claims: false }));
+      assert.deepEqual([await poll(null, a), await poll(null, b)], [[[], "0"], [[], "0"]]);
+      await submit("one");
+      assert.deepEqual(await poll("0", b), [[], "0"]);
+      assert.deepEqual(await poll("0", a), [["one"], "1"]);
+      assert.deepEqual(await poll("0", b), [[], "1"]);
+      await submit("two");
+      later(59);
+      assert.deepEqual(await poll("1", b), [[], "1"]);
+      later(1);
+      assert.deepEqual(await poll("1", b), [["two"], "2"]);
+      assert.deepEqual(await poll("1", a), [[], "2"]);
+      await submit("three");
+      assert.deepEqual(await poll("2", { id: "a", claims: true }), [["three"], "3"]);
+      assert.deepEqual(await poll("2", b), [[], "3"]);
+    });
+
+    it("starting the first session from now, until another claims the board", async () => {
+      const { listen, hand, save } = open();
+      await save();
+      assert.deepEqual(await listen("a", null), { isReceiver: true, seq: 1 });
+      assert.deepEqual(await listen("b", null), { isReceiver: false, seq: 1 });
+      assert.deepEqual(await listen("b", 1, true), { isReceiver: true, seq: 1 });
+      assert.deepEqual(await listen("a", 1), { isReceiver: false, seq: 1 });
+      assert.deepEqual([await hand("a", 9), await hand("b", 9)], [false, true]);
+      assert.deepEqual(await listen("a", 1), { isReceiver: false, seq: 9 });
+    });
+
+    it("skipping what the last session was handed, and keeping what it wasn't", async () => {
+      const { listen, hand, save } = open();
+      assert.deepEqual(await listen("a", 5), { isReceiver: true, seq: 5 });
+      await hand("a", 7);
+      assert.deepEqual(await listen("a", 5), { isReceiver: true, seq: 5 });
+      assert.equal(await hand("a", 6), true);
+      assert.deepEqual(await listen("b", 6, true), { isReceiver: true, seq: 7 });
+      assert.deepEqual(await listen("a", 8, true), { isReceiver: true, seq: 8 });
+      await save();
+      assert.deepEqual(await listen("c", null, true), { isReceiver: true, seq: 7 });
+    });
+
+    it("until it has been silent for a minute", async () => {
+      const { listen, later, save } = open();
+      await listen("a", 0);
+      await save();
+      later(59);
+      assert.deepEqual(await listen("b", null), { isReceiver: false, seq: 0 });
+      later(1);
+      assert.deepEqual(await listen("b", 0), { isReceiver: true, seq: 0 });
+      later(60);
+      assert.deepEqual(await listen("c", null), { isReceiver: true, seq: 1 });
+    });
+
+    it("saving that a session still listens, but not on every poll", async () => {
+      const { listen, hand, later, heardAt } = open();
+      await listen("a", 0);
+      later(14);
+      await listen("a", 0);
+      assert.equal(heardAt(), 0);
+      later(1);
+      await listen("b", 0);
+      assert.equal(heardAt(), 0);
+      await listen("a", 0);
+      assert.equal(heardAt(), 15);
+      later(1);
+      await hand("a", 0);
+      assert.equal(heardAt(), 16);
+    });
+
+    it("forgetting it when the board is deleted", async () => {
+      const { h } = open();
+      const side = h.store.createBoard({ name: "Side" }).id;
+      await h.store.eventSource.listenForReviews(side, { receiver: "a", seq: 9, claims: false });
+      h.store.deleteBoard(side);
+      assert.deepEqual([...h.sqlStorage.sql.exec("SELECT * FROM review_receivers")], []);
+    });
   });
 
   it("replays reviews saved under their old event name as review.submitted", async () => {

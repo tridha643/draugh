@@ -2,7 +2,8 @@ import type { Sql } from "postgres";
 import { Effect, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 import { reviewNotice } from "../../domain/review-notice.ts";
-import type { BoardId, ReviewTurn } from "../../domain/workspace.ts";
+import { type HeldRow, RECEIVER_SECONDS, SEEN_SECONDS, turnOf } from "../../domain/review-turn.ts";
+import type { BoardId } from "../../domain/workspace.ts";
 import type { ReviewThreads } from "../../ports/workspace.ts";
 import { runDatabaseCall } from "./database.ts";
 
@@ -15,37 +16,12 @@ interface DueReview {
   readonly event: string;
 }
 
-interface HeldRow {
-  readonly thread: string | null;
-  readonly wasReceiver: string | null;
-  readonly wasSeq: string | null;
-  readonly receiver: string | null;
-  readonly seq: string | null;
-}
-
 const POST_TIMEOUT_MS = 10_000;
 // why: T3 drops a repeated id for two minutes, so a retry after a lost reply must come sooner than that.
 const MAX_RETRY_SECONDS = 60;
 // why: a hook can be missing for a moment while T3 Connect restarts, so one 404 does not disconnect the thread.
 const MAX_MISSING = 5;
-// why: a session asks every few seconds, so one that has been silent for this long has ended.
-const RECEIVER_SECONDS = 60;
-const SEEN_SECONDS = 15;
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
-
-const resumeSeq = (row: HeldRow, receiver: string, seq: number | null): number => {
-  if (seq === null) return Number(row.seq);
-  // why: a session that takes over must skip what the last one was handed.
-  return row.wasReceiver === receiver ? seq : Math.max(seq, Number(row.wasSeq));
-};
-
-const turnOf = (row: HeldRow | undefined, receiver: string, seq: number | null): ReviewTurn => {
-  if (row?.thread) return { isReceiver: false, seq: Number(row.thread) };
-  // why: a Board that was never saved has no row to hold, and no reviews either.
-  if (!row?.seq) return { isReceiver: true, seq };
-  if (row.receiver !== receiver) return { isReceiver: false, seq: Number(row.seq) };
-  return { isReceiver: true, seq: resumeSeq(row, receiver, seq) };
-};
 
 export const makeReviewThreads = (
   sql: Sql,
