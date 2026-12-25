@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildBatches, lockEntries, lockedPackages, modelKey, readVerdicts, saveVerdicts } from "./tla-lib.mjs";
 
 describe("scripts/tla", () => {
@@ -87,6 +87,20 @@ describe("scripts/tla", () => {
     saveVerdicts(file, many);
     expect([...readVerdicts(file)]).toEqual(["theirs", ...many]);
     expect(readdirSync(join(root, "new", "nested"))).toEqual(["tla.json"]);
+  });
+
+  it("checks every model again when the verdicts are damaged or can't be saved", () => {
+    const root = mkdtempSync(join(tmpdir(), "draugh-tla-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, "tla.json");
+    for (const damaged of ["{}", "[\"half"]) {
+      writeFileSync(file, damaged);
+      expect(readVerdicts(file)).toEqual(new Set());
+    }
+    const warn = vi.spyOn(console, "warn").mockReturnValue();
+    onTestFinished(() => warn.mockRestore());
+    saveVerdicts(join(file, "tla.json"), ["mine"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^The next run checks these models again: E/));
   });
 
   it("selects the lockfile entries of the named packages and everything they mention", () => {
