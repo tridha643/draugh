@@ -88,8 +88,10 @@ const pollWindow = async (
   req: typeof PollParams.Type,
   name: WebhookEvent,
   caller: Caller,
-  cursor: number | null,
+  { cursor, head = Number.POSITIVE_INFINITY }: { readonly cursor: number | null; readonly head?: number | undefined },
 ): Promise<PollWindow> => {
+  // why: reviews are saved with the Board's seq, so a cursor at or past `head` has none to read.
+  if (cursor !== null && cursor >= head) return { since: cursor, head, more: false, truncated: false, matched: [] };
   const replay = await handlers.replayEvents(
     cursor ?? Number.MAX_SAFE_INTEGER,
     caller,
@@ -161,7 +163,8 @@ export const pollBoardEvents = async (
   const turn = isReview
     ? await workspace.listenForReviews(boardId, { receiver, seq: asked, claims: claimsBoard(req) })
     : { isReceiver: true, seq: asked };
-  const window = await pollWindow(handlers, req, name, caller, turn.isReceiver ? turn.seq : asked);
+  const from = { cursor: turn.isReceiver ? turn.seq : asked, head: turn.head };
+  const window = await pollWindow(handlers, req, name, caller, from);
   const { truncated } = window;
   const hold = (cursor: number) => pageOf(handlers.boardGeneration, { events: [], cursor, truncated, hasMore: false });
   if (!turn.isReceiver) return hold(heldCursor(window, turn.seq));
