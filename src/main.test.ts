@@ -1099,6 +1099,27 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(local.html).toContain(`<img src="${local.api}/a/shot.png">`);
   });
 
+  it("prints a Markdown Card with an image from the serving Board’s asset directory", async () => {
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const file = join(cli.root, "dot.png");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    writeFileSync(file, Buffer.from(png, "base64"));
+    const { url } = JSON.parse((await cli.run(["upload", file])).out);
+    const md = cli.file("figure.md", `# Figure\n\n![dot](${url})`);
+    const { id, rev, baseVersion } = JSON.parse((await cli.run(["put", "figure", md])).out);
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const body = JSON.stringify({ cards: [{ id, rev, baseVersion }], palette: "light" });
+        const response = await postJson(api + "/v1/cards/pdf", body);
+        expect(response.status).toBe(200);
+        const pdf = Buffer.from(await response.arrayBuffer()).toString("latin1");
+        expect(pdf.match(/\/Type \/Page\b/g)).toHaveLength(1);
+        expect(pdf).toContain("/Subtype /Image");
+      },
+    });
+    expect(served).toMatchObject({ code: 0, err: "" });
+  });
+
   it("serves API, web UI, and sandbox together, issues a grant, then acks and watches the mark it made", async () => {
     const webDist = tempDir();
     writeFileSync(join(webDist, "index.html"), "<!doctype html><title>Draugh UI</title>");

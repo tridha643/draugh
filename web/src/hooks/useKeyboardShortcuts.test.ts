@@ -338,7 +338,7 @@ describe("keydown routing", () => {
     readonly aborts?: boolean;
     readonly deletes?: boolean;
     readonly undoesDelete?: boolean;
-    readonly target?: "textarea";
+    readonly target?: "textarea" | "select";
   }
 
   function route(key: string, init: KeyboardEventInit = {}, setup: Setup = {}): string {
@@ -363,6 +363,7 @@ describe("keydown routing", () => {
       gestureRef: { current: setup.gesture ? { kind: "move" } : null },
       abortGestureRef: { current: rec("abortGesture", setup.aborts === true) },
       focusCardRef: { current: rec("focusCard") },
+      fitSelection: rec("fitSelection", true),
       focusFrameRef: { current: rec("focusFrame") },
       chrome: {
         setPopover: rec("setPopover"),
@@ -440,6 +441,14 @@ describe("keydown routing", () => {
     ["?", {}, { readonly: true }, "prevented: setOverlay(\"shortcuts\")"],
     ["/", {}, {}, "prevented: setPopover(\"search\")"],
     ["!", { shiftKey: true, code: "Digit1" }, {}, "prevented: fit"],
+    ["@", { shiftKey: true, code: "Digit2" }, { cards: ["c1"] }, "prevented: fitSelection"],
+    ["2", { shiftKey: true, code: "Digit2" }, { readonly: true, frame: "fr" }, "prevented: fitSelection"],
+    ["@", { shiftKey: true, code: "Digit2" }, { target: "textarea", cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2" }, { target: "select", cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", isComposing: true }, { cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", altKey: true }, { cards: ["c1"] }, "open: "],
+    ["@", { shiftKey: true, code: "Digit2", ctrlKey: true }, { cards: ["c1"] }, "open: "],
+    ["2", { code: "Digit2" }, {}, 'open: setToolFromKeyboard("rect")'],
     ["Enter", {}, { cards: ["c1"] }, "prevented: setDiveId(\"c1\")"],
     ["Enter", {}, { cards: ["c1", "c2"] }, "open: "],
     ["Enter", {}, { cards: ["c1"], ink: ["s"] }, "open: "],

@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { cameraTransform, fitBounds, MAX_ZOOM, snapCameraToDpr } from "../engine/camera";
 import { saveCamera } from "../engine/savedCamera";
 import { ToastStore } from "../engine/toasts";
 import { scrollStates } from "../primitives/liveCardFrames";
@@ -534,6 +535,58 @@ it.each([
   click("b", 550, true);
   expect(host.querySelectorAll(".card[data-selected]")).toHaveLength(2);
   expect(live()).toBe(false);
+});
+
+describe("Fit selection", () => {
+  const view = () => (find(".world") as HTMLElement).style.transform;
+  const fit = () => press("@", { code: "Digit2", shiftKey: true, cancelable: true });
+  const expected = (x: number, y: number, w: number, h: number) =>
+    cameraTransform(snapCameraToDpr(fitBounds({ x, y, w, h }, { w: 1000, h: 800 }, 72, MAX_ZOOM, { top: 44 })));
+
+  beforeEach(() => {
+    const matchMedia = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query.includes("reduced-motion") ? ({ ...matchMedia(query), matches: true }) : matchMedia(query));
+    vi.spyOn(find(".canvas"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 800));
+    window.dispatchEvent(new Event("resize"));
+  });
+
+  it("leaves an empty selection alone and fits only the selected card, note, rotated stroke and rectangle", async () => {
+    const start = view();
+    expect(fit()).toBe(true);
+    expect(view()).toBe(start);
+    const rotation = Math.PI / 2;
+    const stroke = { id: "pen", kind: "stroke", seed: 2, size: 2, points: [[350, 300, 1], [410, 300, 1]], rotation };
+    const rect = { ...box("mine", 500), rotation };
+    server.ink = [stroke, rect];
+    server.marks = [{ id: "m1", text: "Check", anchor: { x: 50, y: 380 } }];
+    await agentEdits();
+    point(".canvas", "pointerdown", 30, 15);
+    point(".canvas", "pointermove", 450, 600);
+    await vi.waitFor(() => find('[data-rig-handle="se"]'));
+    point(".canvas", "pointerup", 450, 600);
+    expect(fit()).toBe(false);
+    expect(view()).toBe(expected(50, 100, 330, 480));
+    expect(find('.card[data-card-id="a"]').hasAttribute("data-selected")).toBe(true);
+    press("!", { code: "Digit1", shiftKey: true });
+    expect(view()).not.toBe(expected(50, 100, 330, 480));
+  });
+
+  it("fits the selected frame from the command palette", async () => {
+    point('[data-frame-label="f"]', "pointerdown", 80, 30);
+    point(".canvas", "pointerup", 80, 30);
+    press("k", { metaKey: true });
+    const action = await vi.waitFor(() => find('[data-command="action:fit-selection"]'));
+    flushSync(() => (action as HTMLElement).click());
+    expect(view()).toBe(expected(60, 40, 300, 300));
+  });
+
+  it("fits the selected edge between card boundaries", () => {
+    point(".canvas", "pointerdown", 400, 175);
+    point(".canvas", "pointerup", 400, 175);
+    fit();
+    expect(view()).toBe(expected(300, 175, 200, 0));
+  });
 });
 
 describe("trackpad momentum", () => {

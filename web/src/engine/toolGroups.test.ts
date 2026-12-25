@@ -9,6 +9,10 @@ describe("phone tool groups", () => {
     expect(phoneRow(used)).toEqual(["select", "pen", "oval", "line", "note"]);
   });
 
+  it("remembers a shape from the More shapes picker", () => {
+    expect(phoneRow(rememberGroupTool(FIRST_GROUP_TOOLS, "star"))).toEqual(["select", "pen", "star", "arrow", "note"]);
+  });
+
   it("returns the same memory when nothing changed, so rendering settles", () => {
     expect(rememberGroupTool(FIRST_GROUP_TOOLS, "rect")).toBe(FIRST_GROUP_TOOLS);
     expect(rememberGroupTool(FIRST_GROUP_TOOLS, "select")).toBe(FIRST_GROUP_TOOLS);

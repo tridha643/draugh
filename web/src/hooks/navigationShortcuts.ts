@@ -39,11 +39,7 @@ const returnToSelect = (ctx: UseKeyboardShortcutsOptions): void => {
   if (!ctx.readonlyRef.current) ctx.setToolFromKeyboard("select");
 };
 
-export const runNavShortcut = (
-  ctx: UseKeyboardShortcutsOptions,
-  nav: NavShortcut,
-  event: KeyboardEvent,
-): boolean => {
+function navigate(ctx: UseKeyboardShortcutsOptions, nav: NavShortcut): boolean {
   switch (nav) {
     case "escape":
       returnToSelect(ctx);
@@ -61,6 +57,8 @@ export const runNavShortcut = (
     case "fit":
       ctx.cameraController.fit();
       break;
+    case "fit-selection":
+      return ctx.fitSelection();
     case "open": {
       const onlyCardId = onlySelectedCard(ctx.selectionState.selectionRef.current);
       if (onlyCardId === undefined) return false;
@@ -68,8 +66,17 @@ export const runNavShortcut = (
       break;
     }
     default:
-      if (!stepToward(ctx, nav)) return false;
+      return stepToward(ctx, nav);
   }
+  return true;
+}
+
+export const runNavShortcut = (
+  ctx: UseKeyboardShortcutsOptions,
+  nav: NavShortcut,
+  event: KeyboardEvent,
+): boolean => {
+  if (!navigate(ctx, nav)) return false;
   event.preventDefault();
   return true;
 };

@@ -209,6 +209,17 @@ it("hands each bridge message from its own frame to the matching card callback",
   await expect(resolved).resolves.toMatchObject({ kind: "anchor-resolved", requestId, selector: "h2" });
 });
 
+it("lets only the Card being inspected cancel the inspection", () => {
+  const onInspect = vi.fn();
+  const show = (inspecting: boolean) => flushSync(() => root.render(createElement(ArtifactCard, { ...renderCard(new DeskClient("", "cancel"), "plan", 1).props, inspecting, onInspect })));
+  show(false);
+  bridge({ type: "desk:inspect-cancel" });
+  expect(onInspect).not.toHaveBeenCalled();
+  show(true);
+  bridge({ type: "desk:inspect-cancel" });
+  expect(onInspect).toHaveBeenCalledExactlyOnceWith(null);
+});
+
 describe("Card pictures in Safari", () => {
   const client = new DeskClient("", "snap");
   const view = { palette: "night", zoomedOut: false, scale: 2, idleScale: 0.5 } as const;
@@ -476,6 +487,8 @@ describe("Card pictures in Safari", () => {
     const sent = posted();
     flushSync(() => page()!.dispatchEvent(new Event("load")));
     expect(sent("desk:inspect")).toEqual([{ type: "desk:inspect", enabled: true }]);
+    show({ ...idle, inspected: true });
+    expect(sent("desk:inspect").at(-1)).toEqual({ type: "desk:inspect", enabled: false, keep: true });
     show(idle);
     expect(page()).toBeNull();
     flushSync(() => host.querySelector<HTMLButtonElement>(".card-rev--btn")!.click());

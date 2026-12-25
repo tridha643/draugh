@@ -141,6 +141,15 @@ describe("boardCommands", () => {
     expect(ran).toEqual([{ kind: "fit" }, { kind: "card", id: "c1" }, { kind: "board", id: "spec" }, { kind: "palette", id: "light" }]);
   });
 
+  it("finds Fit selection by zoom and shows the platform shortcut", () => {
+    const { ctx, ran } = context();
+    const [fit] = filterCommands(boardCommands(ctx), "zoom selection");
+    expect(fit).toMatchObject({ title: "Fit selection", hint: "⇧2" });
+    expect(filterCommands(boardCommands({ ...ctx, mod: "Ctrl" }), "fit selection")[0]?.hint).toBe("Shift+2");
+    fit?.run();
+    expect(ran).toEqual([{ kind: "fit-selection" }]);
+  });
+
   it("finds a card by its title, kind, or id, and a board by its project", () => {
     const commands = boardCommands(context().ctx);
     expect(filterCommands(commands, "retry")[0]?.id).toBe("card:c1");
@@ -186,7 +195,7 @@ describe("boardCommands", () => {
 
   it("gives a read-only viewer only the commands that look around", () => {
     const got = ids(context({ readonly: true }).ctx);
-    expect(got).toEqual(["action:fit", "action:zoom-reset", "action:search", "action:shortcuts", "card:c1", "card:c2", "palette:light", "palette:night"]);
+    expect(got).toEqual(["action:fit", "action:fit-selection", "action:zoom-reset", "action:search", "action:shortcuts", "card:c1", "card:c2", "palette:light", "palette:night"]);
   });
 
   it("drops board switching, the feed and the sidebar when there is no workspace", () => {

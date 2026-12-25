@@ -1,5 +1,5 @@
 import type { Outline, Bounds, Point } from "../../../src/domain/geo";
-import { geoPoints } from "./geo";
+import { geoHitPoints } from "./geo";
 import type { InkPoint, InkShape } from "../types";
 import { type RigRoughShape, type RigShape, isClosedShape } from "./rigShapes";
 import { boundsCenter, rotatePoint, segmentDistance } from "./planeGeometry";
@@ -66,7 +66,7 @@ function hitClosedShape(
   if (kind === "diamond") {
     return hitPolygon([x + w / 2, x + w, x + w / 2, x], [y, y + h / 2, y + h, y + h / 2], from, to, tolerance, solid);
   }
-  const points = geoPoints(kind, bounds);
+  const points = geoHitPoints(kind, bounds, tolerance);
   return hitPolygon(
     points.map(([px]) => px),
     points.map(([, py]) => py),

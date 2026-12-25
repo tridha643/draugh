@@ -5,8 +5,6 @@ description: Publish and revise Cards on Draugh. Use for Draugh Board requests a
 
 # Draugh
 
-Publish cards on Draugh and reply to human marks in place.
-
 ## Connect
 
 Use the configured MCP server. Without MCP, read the running server’s HTTP guide.
@@ -40,7 +38,7 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Cards
 
-One card holds one artifact. Pick the kind by what you are showing:
+Use one artifact per card.
 
 | Kind | Use it for |
 | --- | --- |
@@ -67,8 +65,8 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 
 ## Layout
 
-- Give work that needs its own review a linked native card with `edges`. Put the decision and
-  next action on the parent. Give siblings distinct titles that make sense in any order.
+- Link work needing separate review with `edges`. Keep decisions and next steps on the parent.
+  Give siblings distinct titles.
   Aim for six or fewer cards. Use `create_board` for a separate topic.
 - Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
 - For a component or variant matrix, publish one `html` card with controls, then call `create_instances`.
@@ -76,7 +74,8 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 - Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
   or a cycle with a 400.
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
-- Check layout with `get_canvas_shot` and world `bounds` {x, y, w, h}. It returns a PNG and pixel mapping.
+- Use `inspect_card_layout` with `id`, optional `width`, CSS `selector` and `crop: true` for a PNG.
+  Check clipping and broken assets. `blockedAssets` are unverified offline. For canvas PNGs use `get_canvas_shot` with world `bounds` {x, y, w, h}.
 - Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
   For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 

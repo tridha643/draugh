@@ -217,6 +217,13 @@ export function controlGroups(p: SelectionToolbarProps, m: ToolbarModel, onToggl
       <ToolbarButton label="Ask about selection" onClick={p.onAsk}><Icon name="ask" size={20} /></ToolbarButton>
     </div>,
   );
+  if (p.onExportPdf) groups.push(
+    <div key="pdf" className="rig-tb__group">
+      <ToolbarButton label="Export Cards as PDF" onClick={p.onExportPdf}>
+        <span className="rig-tb__open"><ToolbarGlyph d="M10 2v10m-4-4 4 4 4-4M3 12v4h14v-4" />PDF</span>
+      </ToolbarButton>
+    </div>,
+  );
   if (m.plain) groups.push(...inkGroups(m, onToggleOptions));
   if (p.onStructure) groups.push(structureGroup(p, m.ink.count, p.onStructure));
   const actions = m.plain ? arrangeGroup(m.on) : null;
