@@ -163,6 +163,37 @@ describe("domain/placement autoCardOrigin", () => {
     expect(second).toEqual({ x: 220, y: 170 });
   });
 
+  it("starts a new column when one is full: right of the parent, then left, then further right", () => {
+    const parent = { x: 0, y: 0, w: 640, h: 400 };
+    const card = { w: 640, h: 880 };
+    const frames = [parent];
+    for (let i = 0; i < 7; i += 1) frames.push({ ...card, ...autoCardOrigin(frames, parent, card) });
+    expect(frames.slice(1).map(({ x, y }) => [x, y])).toEqual([
+      [760, 0],
+      [760, 1000],
+      [-760, 0],
+      [-760, 1000],
+      [1520, 0],
+      [1520, 1000],
+      [2280, 0],
+    ]);
+  });
+
+  it("fills a column to exactly its limit and gives a taller child a column of its own", () => {
+    const parent = { x: 0, y: 0, ...size };
+    const above = { x: 220, y: 0, w: 100, h: 800 };
+    expect(autoCardOrigin([parent, above], parent, { w: 100, h: 1000 })).toEqual({ x: 220, y: 920 });
+    expect(autoCardOrigin([parent, above], parent, { w: 100, h: 1001 })).toEqual({ x: -220, y: 0 });
+    expect(autoCardOrigin([parent], parent, { w: 100, h: 3000 })).toEqual({ x: 220, y: 0 });
+    expect(autoCardOrigin([parent, above], parent, { w: 100, h: 3000 })).toEqual({ x: -220, y: 0 });
+  });
+
+  it("goes below frames that fill every column", () => {
+    const parent = { x: 0, y: 0, ...size };
+    const wall = { x: -1e100, y: 0, w: 2e100, h: 2000 };
+    expect(autoCardOrigin([parent, wall], parent, { w: 100, h: 50 })).toEqual({ x: 220, y: 2120 });
+  });
+
   it("clears fractional ink in any order and takes the first gap with exactly one gutter on each side", () => {
     const parent = { x: 0, y: 0, ...size };
     const ink = { x: 230, y: 0.2, w: 10, h: 400.1 };
