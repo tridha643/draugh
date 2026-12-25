@@ -22,6 +22,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm fta && pnpm test && pnpm tla && git diff HEAD --check",
     "fta": "(fta src --config-path fta.json && fta web/src --config-path fta.json) || (echo 'Split the file over the cap by concern. Do not raise score_cap or exclude the file in fta.json.' >&2; exit 1)",
     "tla": "node scripts/model-drift.mjs && node scripts/tla.mjs && node models/react/check.mjs",
+    "lean:check": "node test/eviction-parity.mjs",
     "pdd:setup": "bash scripts/pdd-setup.sh",
     "mutate": "FALLOW_TYPE_AWARE_BACKEND=tsrs fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
     "mutate:plan": "node scripts/mutation-shards.mjs",

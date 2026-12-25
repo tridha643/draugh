@@ -31,7 +31,7 @@ export function useCanvasRenderers({ board, readonly: readonlyBoard, loaded }: R
   return { artifact, ink, draft, loading: useInitialLoad(loaded, loading) };
 }
 
-// Making an interactive canvas inert again steals focus from the first note.
+// why: making an interactive canvas inert again steals focus from the first note.
 function useInitialLoad(loaded: boolean, waiting: boolean) {
   const [ready, setReady] = useState(false);
   if (!ready && loaded && !waiting) setReady(true);
