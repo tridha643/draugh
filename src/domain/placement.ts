@@ -166,7 +166,7 @@ export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | n
       y: Math.min(...frames.map((f) => f.y)),
     };
   }
-  const isFull = (y: number) => y > parent.y && y + size.h > parent.y + MAX_COLUMN_H;
+  const isFull = (y: number) => y !== parent.y && y + size.h > parent.y + MAX_COLUMN_H;
   const right = parent.x + parent.w + CARD_GUTTER;
   const step = size.w + CARD_GUTTER;
   for (const x of [right, parent.x - step, ...frames.map((_, i) => right + step * i)]) {
