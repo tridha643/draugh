@@ -736,9 +736,12 @@ export function createWorkspaceStorage(storage) {
         const registry = readRegistry();
         const idx = registry.projects.findIndex((p) => p.id === projectId);
         if (idx === -1) throw new StorageError(404, "not_found", `project ${projectId} not found`);
+        const removed = registry.boards.filter((b) => b.projectId === projectId);
+        if (removed.some((b) => b.id === DEFAULT_BOARD_ID)) {
+          throw new StorageError(400, "bad_request", `Project ${projectId} holds board main; move it to another project first.`);
+        }
         registry.projects.splice(idx, 1);
-        const removed = registry.boards.filter((b) => b.projectId === projectId && b.id !== DEFAULT_BOARD_ID);
-        registry.boards = registry.boards.filter((b) => b.projectId !== projectId || b.id === DEFAULT_BOARD_ID);
+        registry.boards = registry.boards.filter((b) => b.projectId !== projectId);
         for (const b of removed) dropBoardTables(b.id);
         writeRegistry(registry);
         return { deleted: true };

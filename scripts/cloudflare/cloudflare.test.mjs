@@ -1309,6 +1309,21 @@ describe("Cloudflare access rules", () => {
     ]);
   });
 
+  it("keeps the project that holds main until main moves out", async () => {
+    const h = setup();
+    const send = (method, path, body) => h.req(path, { method, body: JSON.stringify(body) });
+    const { id } = await (await send("POST", "/v1/projects", { name: "Side" })).json();
+    await send("POST", "/v1/boards", { projectId: id, name: "Extra" });
+    await send("PATCH", "/v1/boards/main", { projectId: id });
+    const before = h.store.workspaceView();
+    await failure(send("DELETE", `/v1/projects/${id}`), 400, "bad_request", `Project ${id} holds board main; move it to another project first.`);
+    assert.deepEqual(h.store.workspaceView(), before);
+    await send("PATCH", "/v1/boards/main", { projectId: "default" });
+    assert.equal((await send("DELETE", `/v1/projects/${id}`)).status, 200);
+    const { projects, boards } = h.store.workspaceView();
+    assert.deepEqual([projects.map((p) => p.id), boards.map((b) => [b.id, b.projectId])], [["default"], [["main", "default"]]]);
+  });
+
   it("connects and disconnects cards over HTTP and MCP", async () => {
     const { h, editor } = await setupAgents();
     const edges = () => h.store.boardView("main").edges.length;
