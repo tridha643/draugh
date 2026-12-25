@@ -2,7 +2,7 @@
 // R2 free tier includes 10 GB-month of storage; this adapter enforces a hard ceiling (default 512 MiB,
 // max 8 GiB) with automatic LRU eviction so uploads never trigger paid overage charges.
 
-import { opensInline, workerUploadType } from "../../src/adapters/cloudflare/limits.ts";
+import { opensInline, workerEnvelopeType, workerUploadType } from "../../src/adapters/cloudflare/limits.ts";
 import { mimeTypeOf } from "../../src/adapters/http/mime-types.ts";
 import { StorageError, sha256Hex } from "./board-storage.mjs";
 
@@ -25,7 +25,7 @@ function resolveAssetBudget(rawEnvValue) {
   return Math.min(Math.floor(parsed), HARD_MAX_CF_ASSET_BUDGET_BYTES);
 }
 
-export function decodeBase64(b64) {
+function decodeBase64(b64) {
   let bin;
   try {
     bin = atob(b64);
@@ -43,8 +43,9 @@ function assetBaseHeaders(name) {
     "content-type": mime,
     "content-disposition": opensInline(mime) ? "inline" : `attachment; filename="${name}"`,
     "x-content-type-options": "nosniff",
-    "cache-control": "public, max-age=31536000, immutable",
+    "cache-control": "private, max-age=31536000, immutable",
     "accept-ranges": "bytes",
+    "content-security-policy": "default-src 'none'; sandbox",
   };
 }
 
@@ -81,7 +82,7 @@ async function serveByteRange(bucket, index, name, rangeHeader, baseHeaders) {
   const head = await bucket.head(name);
   if (!head) throw new StorageError(404, "not_found", `asset ${name} not found`);
   const range = parseByteRange(rangeHeader, head.size);
-  if (!range) return new Response("Range Not Satisfiable", { status: 416, headers: { "content-range": `bytes */${head.size}` } });
+  if (!range) return new Response("Range Not Satisfiable", { status: 416, headers: { ...baseHeaders, "content-type": "text/plain; charset=utf-8", "content-range": `bytes */${head.size}` } });
   const obj = await bucket.get(name, { range: { offset: range.start, length: range.length } });
   if (!obj) throw new StorageError(404, "not_found", `asset ${name} not found`);
   index.touchAssetIndex(name);
@@ -112,12 +113,19 @@ export function createR2AssetStore(bucket, index, rawBudget = DEFAULT_CF_ASSET_B
     return { id, name, url: `/a/${name}`, mimeType: mime, bytes: bytes.byteLength, deduplicated: false };
   }
 
+  // Other requests run while R2 answers, so uploads take turns to keep the index and the bucket in step.
+  function upload(bytes, rawMime) {
+    const stored = lastUpload.then(() => store(bytes, rawMime));
+    lastUpload = stored.catch(() => {});
+    return stored;
+  }
+
   return {
-    // Other requests run while R2 answers, so uploads take turns to keep the index and the bucket in step.
-    upload(bytes, rawMime) {
-      const upload = lastUpload.then(() => store(bytes, rawMime));
-      lastUpload = upload.catch(() => {});
-      return upload;
+    upload,
+
+    uploadEnvelope(body) {
+      if (typeof body.dataBase64 !== "string") throw new StorageError(400, "bad_request", "JSON asset upload requires dataBase64");
+      return upload(decodeBase64(body.dataBase64), workerEnvelopeType(body));
     },
 
     async serve(name, request) {

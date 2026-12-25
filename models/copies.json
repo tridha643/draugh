@@ -43,7 +43,7 @@
   "cloudflare-assets": {
     "scripts/cloudflare/r2-assets.mjs#evictLruForSize": "b4d0a9974ce8",
     "scripts/cloudflare/r2-assets.mjs#store": "d317de83746a",
-    "scripts/cloudflare/r2-assets.mjs#upload": "4b740f818f25"
+    "scripts/cloudflare/r2-assets.mjs#upload": "ce6a87c7b262"
   },
   "cloudflare-cards": {
     "scripts/cloudflare/board-storage.mjs#applyCardWriteMutation": "cfc203826253",
@@ -56,8 +56,8 @@
   "cloudflare-marks": {
     "scripts/cloudflare/board-storage.mjs#drainFeedback": "bc2d5b947007",
     "scripts/cloudflare/board-storage.mjs#lastMarkNumber": "5d8e230ddf03",
-    "scripts/cloudflare/board-storage.mjs#createMark": "36dd63a4c0d1",
-    "scripts/cloudflare/board-storage.mjs#replyMark": "e729c7788e48",
+    "scripts/cloudflare/board-storage.mjs#createMark": "b498c54be164",
+    "scripts/cloudflare/board-storage.mjs#replyMark": "08b51cd7a597",
     "scripts/cloudflare/board-storage.mjs#restoreBoard": "7fc5840c964a",
     "scripts/cloudflare/board-storage.mjs#resolveMark": "97ec5ef48c8e"
   },
