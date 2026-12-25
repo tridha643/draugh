@@ -396,15 +396,118 @@ function changeItems(items, upserts, deleteIds, order = []) {
     .map(({ item }) => item);
 }
 
+const itemsIn = (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : []);
+
+function withIds(items, current, prefix) {
+  const taken = new Set([...current, ...items].map((item) => item.id));
+  let next = taken.size;
+  return items.map((item) => {
+    if (item.id !== undefined) return item;
+    while (taken.has(`${prefix}${next}`)) next += 1;
+    return { ...item, id: `${prefix}${next++}` };
+  });
+}
+
+function movedItem(item, { dx = 0, dy = 0 }) {
+  const shift = (point) => ({ ...point, x: point.x + dx, y: point.y + dy });
+  const moved = { ...item };
+  for (const key of ["x", "x1", "x2"]) if (key in item) moved[key] += dx;
+  for (const key of ["y", "y1", "y2"]) if (key in item) moved[key] += dy;
+  if (item.curve) moved.curve = shift(item.curve);
+  if (item.waypoints) moved.waypoints = item.waypoints.map(shift);
+  if (item.points) moved.points = item.points.map(([x, y, ...rest]) => [x + dx, y + dy, ...rest]);
+  return moved;
+}
+
+/** Moving an end of an arrow detaches it, new text drops its old styling, and null clears a field. */
+function patchedItem(item, { id: _id, dx, dy, ...fields }) {
+  const sets = (...keys) => keys.some((key) => fields[key] !== undefined);
+  const moves = dx !== undefined || dy !== undefined;
+  const next = {
+    ...movedItem(item, { dx, dy }),
+    ...(moves || sets("x1", "y1") ? { startBinding: null } : {}),
+    ...(moves || sets("x2", "y2") ? { endBinding: null } : {}),
+    ...(sets("text", "label") ? { richText: null } : {}),
+    ...fields,
+  };
+  return Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null));
+}
+
+function patchItems(items, patches, noun) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const missing = patches.filter((patch) => !byId.has(patch.id)).map((patch) => patch.id);
+  if (missing.length) throw new StorageError(404, "not_found", `${noun} ${missing.join(", ")} not found`);
+  for (const patch of patches) byId.set(patch.id, patchedItem(byId.get(patch.id), patch));
+  return [...byId.values()];
+}
+
+/** How far the patches move each item, and each group with a moved item. */
+function patchMoves(items, patches) {
+  const byItem = new Map();
+  for (const { id, dx, dy } of patches) {
+    if (dx === undefined && dy === undefined) continue;
+    const earlier = byItem.get(id) ?? { dx: 0, dy: 0 };
+    byItem.set(id, { dx: earlier.dx + (dx ?? 0), dy: earlier.dy + (dy ?? 0) });
+  }
+  const byGroup = items.filter((item) => item.groupId && byItem.has(item.id)).map((item) => [item.groupId, byItem.get(item.id)]);
+  return { byItem, byGroup };
+}
+
+/** Moves whatever sits in a moved frame or group along with it. */
+function carryContents(frames, shapes, framePatches, shapePatches) {
+  const frameMoves = patchMoves(frames, framePatches);
+  const shapeMoves = patchMoves(shapes, shapePatches);
+  const groupMoves = new Map([...shapeMoves.byGroup, ...frameMoves.byGroup]);
+  const framesById = new Map(frames.map((frame) => [frame.id, frame]));
+  const carriedBy = (item, seen = new Set()) => {
+    if (groupMoves.has(item.groupId)) return groupMoves.get(item.groupId);
+    const parent = framesById.get(item.parentId);
+    return parent && !seen.has(parent) ? (frameMoves.byItem.get(parent.id) ?? carriedBy(parent, seen.add(parent))) : null;
+  };
+  const carry = (items, moves) => items.map((item) => {
+    const move = moves.has(item.id) ? null : carriedBy(item);
+    return move ? movedItem(item, move) : item;
+  });
+  return { frames: carry(frames, frameMoves.byItem), shapes: carry(shapes, shapeMoves.byItem) };
+}
+
+/** Moves an item out of deleted frames, into the nearest frame around them that is left. Frames can sit in a loop. */
+function liftOut(item, deletedParents) {
+  const unvisited = new Map(deletedParents);
+  let { parentId } = item;
+  while (deletedParents.has(parentId)) {
+    const outer = unvisited.get(parentId);
+    unvisited.delete(parentId);
+    parentId = outer;
+  }
+  return { ...item, parentId };
+}
+
+/** `editCanvas` in src/control/canvas.ts without its checks on locks, nesting and size. */
+function editCanvas(state, body) {
+  const edited = (items, { upserts, patches, deletes }, noun, prefix) => {
+    const upserted = upsertMapItems(items, [], withIds(itemsIn(upserts), items, prefix));
+    return upsertMapItems(patchItems(upserted, patches, noun), deletes, []);
+  };
+  // The Worker's own MCP tool used to call the lists of ids deleteShapes and deleteFrames.
+  const shapeEdits = { upserts: body.upsertShapes, patches: itemsIn(body.patchShapes), deletes: body.deleteShapeIds ?? body.deleteShapes };
+  const frameEdits = { upserts: body.upsertFrames, patches: itemsIn(body.patchFrames), deletes: body.deleteFrameIds ?? body.deleteFrames };
+  const frames = edited(state.canvasFrames, frameEdits, "frame", "fr-");
+  const shapes = edited(state.canvasShapes, shapeEdits, "shape", "sh-");
+  const kept = new Set(frames.map((frame) => frame.id));
+  const deletedParents = new Map(state.canvasFrames.filter((frame) => !kept.has(frame.id)).map((frame) => [frame.id, frame.parentId]));
+  const lift = (item) => liftOut(item, deletedParents);
+  const arranged = carryContents(frames.map(lift), shapes.map(lift), frameEdits.patches, shapeEdits.patches);
+  state.canvasFrames = arranged.frames;
+  state.canvasShapes = arranged.shapes;
+}
+
+/** `mode` is what the Worker's own MCP tool used to take. */
 function updateAgentPrimitivesList(current, rawBody) {
   const body = rawBody ?? {};
-  const incoming = Array.isArray(body.primitives) ? body.primitives : [];
-  if (body.mode === "replace") return incoming;
-  if (body.mode === "clear") {
-    const ids = new Set(Array.isArray(body.ids) ? body.ids : []);
-    return ids.size === 0 ? [] : current.filter((p) => !ids.has(p.id));
-  }
-  return upsertMapItems(current, [], incoming);
+  if (body.action === "clear" || body.mode === "clear") return body.ids === undefined ? [] : upsertMapItems(current, body.ids, []);
+  const kept = body.mode === "replace" ? [] : current;
+  return upsertMapItems(kept, [], withIds(itemsIn(body.primitives), kept, "p"));
 }
 
 function markCardId(target) {
@@ -980,8 +1083,7 @@ export function createWorkspaceStorage(storage) {
 
     mutateCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "mutate canvas", (state, nextSeq) => {
-        state.canvasShapes = upsertMapItems(state.canvasShapes, body?.deleteShapes, body?.upsertShapes);
-        state.canvasFrames = upsertMapItems(state.canvasFrames, body?.deleteFrames, body?.upsertFrames);
+        editCanvas(state, body ?? {});
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
       }),
 
