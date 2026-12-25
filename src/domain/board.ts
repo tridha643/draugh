@@ -56,7 +56,7 @@ export const BoardState = Schema.Struct({
 });
 export type BoardState = typeof BoardState.Type;
 
-type CardSummary = Omit<CardRecord, "content">;
+export type CardSummary = Omit<CardRecord, "content">;
 
 export interface BoardSummary extends Omit<BoardState, "cards"> {
   readonly cards: ReadonlyArray<CardSummary>;

@@ -182,7 +182,7 @@ export const cardWrites = (
       const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: m.seq, author };
       await upsertCardRow(m.tx, m.key, card);
       await m.commit({ upsertCards: [card], ...(await applyEdges()) }, `place ${id}`, author);
-      return loadCard(m.tx, m.key, card);
+      return cardSummary(card);
     }, eventOf),
   syncAutoFitHeight: (id, height, eventOf) =>
     mutate(async ({ seq, tx, key }) => {
@@ -196,7 +196,7 @@ export const cardWrites = (
         await tx`update draugh_boards set seq=${seq},
             uncommitted_cards=array_append(array_remove(uncommitted_cards, ${id}), ${id}) where board=${key}`;
       }
-      return { card: await loadCard(tx, key, next), changed };
+      return { card: cardSummary(next), changed };
     }, eventOf),
   deleteCard: (id, author, eventOf) =>
     mutate(async ({ currentSeq, seq, tx, key, commit }) => {

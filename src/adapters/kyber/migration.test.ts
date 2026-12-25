@@ -268,7 +268,7 @@ it("loads only new bodies across independent writes and saves replay data with t
       expect(await run(writer.commitCard(input()))).toEqual(first);
       expect((await run(reader.snapshot())).cards).toEqual([first]);
       const moved = await run(writer.placeCard(first.id, { x: 90 }, human));
-      expect((await run(reader.snapshot())).cards).toEqual([moved]);
+      expect((await run(reader.snapshot())).cards).toEqual([{ ...moved, content: first.content }]);
       const copy = await run(writer.commitCard(input({ id: cid("copy"), idempotencyKey: "copy" })));
       const edited = await run(
         writer.commitCard(input({ baseVersion: first.baseVersion, content: "edited", idempotencyKey: "edit" })),

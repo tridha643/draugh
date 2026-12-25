@@ -1,7 +1,7 @@
 import type { MarkRecord } from "./mark-record.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape } from "./canvas-shapes.ts";
 import type { BaseVersion, CardId, InstanceId } from "./board-ids.ts";
-import type { BoardSummary, CardRecord, Frame, Palette } from "./board.ts";
+import type { BoardSummary, CardRecord, CardSummary, Frame, Palette } from "./board.ts";
 import type { CardKind, CardMeta, HtmlKit } from "./card-meta.ts";
 import type { Edge } from "./card-edges.ts";
 import { PART_TEXT_CAP } from "./limits.ts";
@@ -120,7 +120,7 @@ interface CardDetailOpts {
 
 const cardUrl = (id: CardId): string => `/v1/cards/${id}`;
 
-export const cardWriteView = (card: CardRecord, userFeedback?: ReadonlyArray<MarkSummaryView>): CardWriteView => {
+export const cardWriteView = (card: CardSummary, userFeedback?: ReadonlyArray<MarkSummaryView>): CardWriteView => {
   const view: CardWriteView = {
     id: card.id,
     kind: card.kind,
