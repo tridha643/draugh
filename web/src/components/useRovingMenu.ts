@@ -7,7 +7,7 @@ export function useRovingMenu(ref: RefObject<HTMLElement | null>, initial = MENU
   useEffect(() => {
     const root = ref.current;
     const start = root?.querySelector<HTMLElement>(initial) ?? root?.querySelector<HTMLElement>(items);
-    start?.focus({ preventScroll: true });
+    start?.focus();
   }, []);
   return useCallback(
     (e: ReactKeyboardEvent) => {
