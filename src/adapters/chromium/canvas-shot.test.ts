@@ -116,7 +116,9 @@ it("clears a gap in the line behind a connector's label, and only there", () => 
   const gap = 'stroke="var(--desk-ground)" stroke-width="8" paint-order="stroke">';
   const arrow = { ...rect, kind: "arrow", x1: 0, y1: 0, x2: 0, y2: 200, label: "Go" } as const;
   expect(canvasShapeSvg(arrow)).toContain(`text-anchor="middle" fill="currentColor" ${gap}`);
-  expect(canvasShapeSvg({ ...arrow, kind: "rect" })).not.toContain("paint-order");
+  expect(canvasShapeSvg({ ...arrow, kind: "rect" })).toContain(
+    'text-anchor="middle" fill="currentColor" stroke="none">',
+  );
 });
 
 it("normalizes reversed corners, rotates outlines, and preserves connector direction", () => {
