@@ -83,6 +83,35 @@ it("draws static board geometry without interpolating card bodies, CSS or unesca
   expect(svg).not.toMatch(/<script|bad.example|undefined|NaN/);
 });
 
+it("writes a connector's label above its middle and a box's label inside it", () => {
+  const at = (shape: Partial<Parameters<typeof canvasShapeSvg>[0]> = {}): string | undefined =>
+    /<text x="[^"]+" y="[^"]+"/.exec(
+      canvasShapeSvg({
+        ...rect,
+        kind: "arrow",
+        x1: 0,
+        y1: 100,
+        x2: 200,
+        y2: 100,
+        label: "Go",
+        ...shape,
+      } as CanvasShape),
+    )?.[0];
+  expect(at()).toBe('<text x="100" y="89.6"');
+  expect(at({ kind: "line", label: "Go\nnow" })).toBe('<text x="100" y="79.2"');
+  expect(at({ curve: { x: 100, y: 0 } })).toBe('<text x="100" y="39.6"');
+  expect(at({ curve: { x: 100, y: 0 }, routing: "straight" })).toBe('<text x="100" y="89.6"');
+  const waypoints = [
+    { x: 0, y: 0 },
+    { x: 200, y: 0 },
+  ];
+  expect(at({ waypoints })).toBe('<text x="100" y="-10.4"');
+  expect(at({ waypoints, curve: { x: 900, y: 900 } })).toBe('<text x="100" y="-10.4"');
+  expect(at({ waypoints: [{ x: 0, y: 100 }] })).toBe('<text x="100" y="89.6"');
+  expect(at({ x2: 0 })).toBe('<text x="0" y="89.6"');
+  expect(at({ kind: "rect", y2: 200 })).toBe('<text x="100" y="155"');
+});
+
 it("normalizes reversed corners, rotates outlines, and preserves connector direction", () => {
   expect(canvasShapeSvg({ ...rect, rotation: Math.PI / 2, fill: true, strokeWidth: 4 })).toContain(
     'rotate(90 25 20)" stroke-width="4"><g fill="currentColor"',
