@@ -24,6 +24,7 @@ interface QueryCounter {
   subscribes: number;
   unsubscribes: number;
   nexts: number;
+  nextWaitMs: unknown;
   reads: number;
   readonly events: EventEmitter;
 }
@@ -33,6 +34,7 @@ const instrumentedDb = (max = 10, applicationName?: string) => {
     subscribes: 0,
     unsubscribes: 0,
     nexts: 0,
+    nextWaitMs: undefined,
     reads: 0,
     events: new EventEmitter(),
   };
@@ -40,7 +42,7 @@ const instrumentedDb = (max = 10, applicationName?: string) => {
     max,
     onnotice: () => {},
     ...(applicationName === undefined ? {} : { connection: { application_name: applicationName } }),
-    debug: (_, query) => {
+    debug: (_, query, parameters) => {
       if (query.includes("kyber.subscribe")) {
         counter.subscribes += 1;
         counter.events.emit("subscribe", counter.subscribes);
@@ -51,6 +53,7 @@ const instrumentedDb = (max = 10, applicationName?: string) => {
       }
       if (query.includes("kyber.next")) {
         counter.nexts += 1;
+        counter.nextWaitMs = parameters[2];
         counter.events.emit("next", counter.nexts);
       }
       if (query.includes("select event from draugh_events")) {
@@ -172,6 +175,7 @@ describe("adapters/kyber/events shared watcher", () => {
         expect(api.counter.nexts).toBe(0);
         expect(api.counter.unsubscribes).toBe(0);
         expect(watch.counter.subscribes).toBe(1);
+        expect(watch.counter.nextWaitMs).toBe(1000);
 
         await run(log.append(makeEvent(2)));
         const received = await Promise.all(subscribers);

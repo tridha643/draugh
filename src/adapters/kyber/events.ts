@@ -8,6 +8,8 @@ import { boardKey } from "./database.ts";
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
 const watch = "select seq from draugh_events where board = $1 order by seq desc limit 1";
 const STREAM_PAGE = 1000;
+// why: a change wakes kyber.next at once, but each wait holds a watch connection, so >10 Boards and close() wait up to this long
+const WATCH_WAIT_MS = 1000;
 interface Subscription {
   id: string;
   epoch: string;
@@ -38,7 +40,9 @@ const changes = async (sql: Sql, key: string): Promise<ChangeFeed> => {
   let cursor = "0";
   return {
     next: async () => {
-      const rows = await sql<{ seq: string }[]>`select seq from kyber.next(${channel},${cursor},200,${sub.epoch})`;
+      const rows = await sql<
+        { seq: string }[]
+      >`select seq from kyber.next(${channel},${cursor},${WATCH_WAIT_MS},${sub.epoch})`;
       const last = rows.at(-1);
       if (last) cursor = last.seq;
       return last !== undefined;
