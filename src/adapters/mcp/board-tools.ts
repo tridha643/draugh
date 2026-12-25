@@ -73,6 +73,20 @@ export const createBoardTool = defineTool({
   run: async (a, _h, caller, workspace) => jsonResult(await workspace.createBoard(a, caller)),
 });
 
+export const renameBoardTool = defineBoardTool({
+  name: "rename_board",
+  title: "Rename board",
+  description: "Change a board's name. Its id, link and contents stay the same.",
+  hints: LOCAL_UPDATE,
+  scope: "edit",
+  input: Schema.Struct({
+    boardId: BoardIdArg,
+    name: CreateBoardRequest.fields.name.annotate({ description: "New board name, 1-80 characters." }),
+  }),
+  run: async ({ name }, _h, caller, workspace, boardId) =>
+    jsonResult(await workspace.updateBoard(boardId, { name }, caller)),
+});
+
 export const settleBoardTool = defineBoardTool({
   name: "settle_board",
   title: "Settle board",
