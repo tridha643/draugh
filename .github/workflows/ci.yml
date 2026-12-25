@@ -241,7 +241,8 @@ jobs:
           path: .fallow/mutation/results.json
           key: ${{ needs.mutate-plan.outputs.cache }}${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ needs.mutate-plan.outputs.cache }}
-      - run: node scripts/mutation-shards.mjs --run-shard
+      # A shard that runs out of time fails but keeps its results, so a re-run or the next push continues from them.
+      - run: node scripts/mutation-shards.mjs --run-shard --time-budget ${{ inputs.full_mutations && '80m' || '15m' }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
