@@ -17,6 +17,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "user",
   "shared",
   "dry-run",
+  "once",
 ]);
 const SHORT_FLAGS: ReadonlyMap<string, string> = new Map([["-m", "message"]]);
 

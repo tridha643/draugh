@@ -61,19 +61,19 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 - For one unique literal match use `content: {oldText, newText}` where supported, else send the full body.
 - On 409, `read_card`, reapply and use the new version and a fresh `idempotencyKey`.
 - Reuse a key only for an identical retry.
-- Claim, then release, a card or frame with `reserve_card`. If a claim gets `held: false`, retry later.
+- Use `reserve_card` to claim and release a Card or Frame. Retry later on `held: false`.
   Holds are advisory. Sessions with one grant are one agent.
 
 ## Layout
 
 - Link work needing separate review with `edges`. Keep decisions and next steps on the parent.
   Give siblings distinct titles.
-  Aim for six or fewer cards. Use `create_board` for a separate topic.
+  Aim for up to six cards. Use `create_board` for another topic.
 - Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
+- `draugh design-sync <folder>` keeps a Card per HTML file. Edit the files.
 - For a component or variant matrix, publish one `html` card with controls, then call `create_instances`.
   Instances follow the source and keep their own values.
-- Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
-  or a cycle with a 400.
+- Lineage edges form a tree. `connect_cards` rejects a second parent or a cycle (400).
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
 - Use `inspect_card_layout` with `id`, optional `width`, CSS `selector` and `crop: true` for a PNG.
   Check clipping and broken assets. `blockedAssets` are unverified offline. For canvas PNGs use `get_canvas_shot` with world `bounds` {x, y, w, h}.
@@ -89,7 +89,7 @@ Check warnings and deleted IDs.
 - Ack with `seen`, `working` or `addressed`. Only humans resolve human marks.
 - Writes return new marks in `userFeedback[]`, including drafts. Only Send starts a review.
 - `list_marks` defaults to open marks. Start with `cursor: ""`. Pass `nextCursor` as `cursor` with
-  the same Board and filters until null. For later changes, pass the final `nextSeq` as `since`.
+  the same Board and filters until null. Later, pass the final `nextSeq` as `since`.
 - Use `settle_board` when marks are answered and the human has what they need.
 
 ## Trust boundary

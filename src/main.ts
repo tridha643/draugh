@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { homedir } from "node:os";
 import { decodeDeskEnv } from "./domain/env.ts";
-import { isDeskError, toApiErrorEnvelope } from "./ports/errors.ts";
 import { type ParsedCli, optionalField, parseCliArgs } from "./cli/cli-args.ts";
 import { type CliIo, type CliCommand, envValue, remoteBase, type ServeUrls } from "./cli/cli-context.ts";
+import { describeError } from "./cli/describe-error.ts";
+import { DESIGN_COMMANDS } from "./cli/design-sync-command.ts";
 import { SETUP_COMMANDS } from "./cli/setup-commands.ts";
 import { CARD_COMMANDS } from "./cli/card-commands.ts";
 import { MARK_COMMANDS } from "./cli/mark-commands.ts";
@@ -35,11 +36,12 @@ const USAGE = `Usage: draugh <command>
   wait [--timeout 30] [--json|--tern]     Block until undelivered human marks arrive (delivered once)
   upload <file> [--type mime]             Upload an asset; prints its content-addressed /a/<id> URL
   asset-url <file> [--type mime]          The /a/<id> URL a file will get, without uploading
+  design-sync <folder> [--once]           Keep one Card per HTML file in a folder up to date as files change
   trace-sync <transcript.jsonl>           Sync a Claude Code transcript to the running Draugh's Timeline
                                           [--board id] [--url] [--token]; --hook reads Stop-hook JSON on stdin
   install-hook [--user|--shared]          Add the trace-sync Stop hook to Claude Code settings [--dry-run]
 
-Board commands (board, ls, marks, read, put, ack, watch, wait, upload) talk to a running Draugh when
+Board commands (board, ls, marks, read, put, ack, watch, wait, upload, design-sync) talk to a running Draugh when
 --url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN, plus DRAUGH_EXE_DEV_TOKEN for an exe.dev VM),
 else open the board directly; --board / DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
 
@@ -55,6 +57,7 @@ const COMMANDS: ReadonlyMap<string, CliCommand> = new Map([
   ...MARK_COMMANDS,
   ...ASSET_COMMANDS,
   ...TRACE_COMMANDS,
+  ...DESIGN_COMMANDS,
   ...MCP_COMMANDS,
   ["daemon", manageDaemon],
   ["serve", withRuntime(serveBoards)],
@@ -88,11 +91,6 @@ const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number>
   });
 };
 
-const describeError = (err: unknown): string => {
-  if (isDeskError(err)) return JSON.stringify(toApiErrorEnvelope(err));
-  return err instanceof Error ? err.message : String(err);
-};
-
 const waitForSignal = (urls: ServeUrls): Promise<void> => {
   console.error(`Draugh listening on ${urls.api} (sandbox ${urls.sandbox})`);
   return new Promise((done) => {
@@ -113,6 +111,7 @@ const processIo = (): CliIo => ({
   signal: new AbortController().signal,
   untilShutdown: waitForSignal,
   reviewDeliveryMs: 2_000,
+  designPollMs: 300,
 });
 
 export const startCli = async (argv: ReadonlyArray<string>, overrides: Partial<CliIo> = {}): Promise<number> => {

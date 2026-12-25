@@ -75,6 +75,16 @@
     "scripts/cloudflare/board-storage.mjs#resolveMark": "97ec5ef48c8e",
     "models/cloudflare-marks.tla.ts": "0c28d6cd2ce4"
   },
+  "design-sync": {
+    "src/cli/design-sync-command.ts#publishPage": "7243e6561a04",
+    "src/cli/design-sync-command.ts#checkReplay": "f4a5cd199fd0",
+    "src/cli/design-sync-command.ts#writeDesign": "173b8ed704a7",
+    "models/design-sync.tla.ts": "dc064a0db113"
+  },
+  "design-sync-lock": {
+    "src/cli/design-records.ts": "411a1cc78eb8",
+    "models/design-sync-lock.tla.ts": "2af60d9fe82a"
+  },
   "event-replay": {
     "src/adapters/kyber/events.ts#replay": "c2c024ad35c0",
     "src/adapters/kyber/events.ts#subscribe": "36440c8b5c03",

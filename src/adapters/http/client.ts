@@ -5,7 +5,16 @@ import { parseLine } from "../mcp/json-rpc.ts";
 import { statelessHeaders } from "../mcp/stateless.ts";
 import { splitSseChunk } from "../../domain/sse-chunks.ts";
 import type { CreateBoardRequest } from "../../domain/workspace.ts";
-import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
+import {
+  CliAck,
+  CliAsset,
+  CliBoard,
+  CliCard,
+  CliCardWrite,
+  CliMarkPage,
+  RemoteError,
+  type BoardClient,
+} from "../../ports/client.ts";
 
 export interface HttpClientOptions {
   readonly url: string;
@@ -24,7 +33,7 @@ export const failureMessage = (status: number, payload: unknown): string =>
 
 const failure = async (res: Response): Promise<Error> => {
   const payload: unknown = await res.json().catch(() => null);
-  return new Error(failureMessage(res.status, payload));
+  return new RemoteError(res.status, failureMessage(res.status, payload));
 };
 
 const decoded = async <A>(schema: Schema.Decoder<A>, res: Response): Promise<A> => {
@@ -107,7 +116,7 @@ export const httpBoardClient = (opts: HttpClientOptions): BoardClient => {
       ),
     waitForFeedback: async (waitSeconds) => decoded(CliMarkPage, await send(`/v1/marks?wait=${waitSeconds}`)),
     getCard: async (id, raw) => unlessNotFound(CliCard, await send(`/v1/cards/${id}${raw === true ? "?raw=1" : ""}`)),
-    putCard: async (id, req) => decoded(CliRecord, await send(`/v1/cards/${id}`, jsonBody("PUT", req))),
+    putCard: async (id, req) => decoded(CliCardWrite, await send(`/v1/cards/${id}`, jsonBody("PUT", req))),
     ackMark: async (id, req) => unlessNotFound(CliAck, await send(`/v1/marks/${id}/reply`, jsonBody("POST", req))),
     uploadAsset: async ({ contentType, bytes }) =>
       decoded(
