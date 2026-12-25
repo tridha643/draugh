@@ -3,6 +3,7 @@ import { REMOTE_SCOPES, callerIdentity, hasScope } from "../../src/adapters/auth
 
 import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth } from "../../src/adapters/auth/oauth.ts";
 import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
+import { isPublicReadable } from "../../src/adapters/http/access.ts";
 import { decodeBrowserLog, writeBrowserLog } from "../../src/adapters/http/browser-log.ts";
 import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
@@ -75,12 +76,13 @@ function cardToMarkdown(card, origin, boardId) {
   return `# ${card.title}\n\n\`\`\`${fence}\n${card.content}\n\`\`\`\n`;
 }
 
-function isBoardPublicPath(method, pathname) {
-  if (method !== "GET" && method !== "HEAD") return false;
-  return (
-    ["/v1/board", "/v1/workspace", "/v1/stream", "/v1/ws"].includes(pathname) ||
-    ["/v1/cards/", "/a/", "/p/", "/s/"].some((prefix) => pathname.startsWith(prefix))
-  );
+/** The main server's rules for anonymous reads. It serves Card pages on their own, in both public modes. */
+function isPublicRead(mode, method, pathname) {
+  const verb = method === "HEAD" ? "GET" : method;
+  const [, prefix] = /^(\/v1\/cards|\/a|\/p|\/s)\/[^/]+$/.exec(pathname) ?? [];
+  const template = prefix ? `${prefix}/:id` : pathname;
+  if (template === "/s/:id") return mode !== "off" && verb === "GET";
+  return isPublicReadable(mode, verb, template);
 }
 
 function emit(ctx, res, workspaceFlag = null) {
@@ -364,9 +366,7 @@ export function createWorkspaceRouter({
   async function resolveCaller(request, pathname) {
     const caller = await resolveToken(extractRequestToken(request), pathname === "/mcp");
     if (caller || pathname.startsWith("/auth/")) return caller;
-    if (publicRead === "full" && (request.method === "GET" || request.method === "HEAD")) return PUBLIC_READER;
-    if (publicRead === "board" && isBoardPublicPath(request.method, pathname)) return PUBLIC_READER;
-    return null;
+    return isPublicRead(publicRead, request.method, pathname) ? PUBLIC_READER : null;
   }
 
   async function enrollMcp({ request, enrollment }) {
