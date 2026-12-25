@@ -206,6 +206,9 @@ describe("adapters/auth/store", () => {
     expect(approved).toMatchObject({ status: "approved", instance: "codex@vps-1", scopes: ["read", "write"] });
     expect(approved.status === "approved" && approved.token).toMatch(/^drg_[0-9a-f]{64}$/);
     expect(await run(store.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "claimed" });
+    expect(await run(Effect.flip(store.approve(ticket.userCode, ["read"], human)))).toMatchObject({
+      _tag: "NotFoundError",
+    });
   });
 
   it("keeps claim secrets out of human review and enforces denial, scope and expiry", async () => {

@@ -284,10 +284,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const grant = (instance, edit) => h.store.issueGrant({instance,edit}, "owner@cloudflare");
     const first = await grant("grok@review",false);
     const second = await grant("grok@editor",true);
-    const who = (token, args = {}) => h.req("/mcp", {
+    const who = (token) => h.req("/mcp", {
       method:"POST", headers: {authorization:"Bearer "+token,"content-type":"application/json"},
       body: JSON.stringify({id:1,jsonrpc:"2.0",method:"tools/call",params:{
-        name:"get_identity",arguments:args,_meta:{"gen_ai.conversation.id":"shared",instance:"other@bot"}
+        name:"get_identity",arguments:{},_meta:{"gen_ai.conversation.id":"shared",instance:"other@bot"}
       }}),
     });
     for(const {instance,token,scopes} of [first,second]){

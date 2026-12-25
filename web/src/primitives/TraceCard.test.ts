@@ -10,7 +10,7 @@ const kindText = (step: Partial<TraceStep>): string | undefined => {
 };
 
 describe("TraceStepRow", () => {
-  it("names a failed or running step in words, not only by dot colour", () => {
+  it("names a finished step by its kind", () => {
     expect(kindText({ status: "ok" })).toBe("Tool");
     expect(kindText({})).toBe("Tool");
   });

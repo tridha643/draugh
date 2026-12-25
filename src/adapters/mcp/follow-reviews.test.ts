@@ -277,6 +277,18 @@ describe("adapters/mcp/follow-reviews followReviews", () => {
     expect(order).toEqual(["notice", "stopped"]);
   });
 
+  it("resumes after a dropped stream from the last seq it saw", async () => {
+    const { base, server } = await draugh();
+    const follower = openFollower(base);
+    const first = await (await post(base, "/v1/marks", markBody("one", null))).json();
+    await post(base, "/v1/feedback/submit", {});
+    expect(await follower.next()).toContain(`- ${first.id} (`);
+    server.closeAllConnections();
+    const second = await (await post(base, "/v1/marks", markBody("two", null))).json();
+    await post(base, "/v1/feedback/submit", {});
+    expect(await follower.next()).toContain(`- ${second.id} (`);
+  });
+
   it("replays every page from an explicit since and still notifies when polls and lookups fail", async () => {
     let polls = 0;
     const desk = await reviewDesk({
