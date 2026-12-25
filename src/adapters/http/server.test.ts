@@ -42,6 +42,7 @@ import { makeAuthHandlers } from "../../control/handlers.ts";
 import { AuthStoreLayer, type AuthStoreOptions } from "../auth/store.ts";
 import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "../card-render/kit-assets.ts";
+import { TOOL_LIST } from "../mcp/server.ts";
 import type { CardRecord, Scope } from "../../domain/board.ts";
 import type { MarkRecord } from "../../domain/mark-record.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
@@ -2150,7 +2151,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(43);
+    expect(listed.result.tools).toHaveLength(TOOL_LIST.length);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

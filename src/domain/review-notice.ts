@@ -79,7 +79,7 @@ export const formatReview = ({ event, boardId, marks, current }: SentReview): st
     ...noteLines,
     ...(current ? ["Legacy review. Mark details reflect the current board and may have changed."] : []),
     ...itemLines,
-    `Next: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: ${JSON.stringify(safeBoard)}), then ack_mark.`,
+    `Next: ack_mark each mark as working, fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: ${JSON.stringify(safeBoard)}), then ack_mark them as addressed.`,
   ].join("\n");
 };
 

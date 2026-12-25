@@ -62,7 +62,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "Start with one idea",
       "Put the answer first",
       "Use one self-contained card for most questions",
-      "Keep the conclusion and action beside the evidence",
+      "Explain with a picture per card and at most two sentences",
       "md with Mermaid",
       "html for custom SVG",
       "For editable diagrams, use mutate_canvas with Excalidraw or tldraw shapes in a named frame",

@@ -143,6 +143,21 @@ export const cardObstacles = (board: Scene): ReadonlyArray<Bounds> => [
   ...board.agentPrimitives.map(normalizedBounds),
 ];
 
+const MAX_COLUMN_H = 1920;
+
+const openSlot = (frames: ReadonlyArray<Bounds>, x: number, top: number, size: Size): number => {
+  // why: walk the column once, because rechecking the same fractional edge after a jump can stall on rounding.
+  const column = frames
+    .filter((f) => x < f.x + f.w + CARD_GUTTER && f.x < x + size.w + CARD_GUTTER)
+    .sort((a, b) => a.y - b.y);
+  let y = top;
+  for (const f of column) {
+    if (y + size.h + CARD_GUTTER <= f.y) break;
+    y = Math.max(y, f.y + f.h + CARD_GUTTER);
+  }
+  return y;
+};
+
 export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | null, size: Size) => {
   if (frames.length === 0) return { x: 0, y: 0 };
   if (parent === null) {
@@ -151,15 +166,12 @@ export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | n
       y: Math.min(...frames.map((f) => f.y)),
     };
   }
-  const x = parent.x + parent.w + CARD_GUTTER;
-  // why: walk the column once, because rechecking the same fractional edge after a jump can stall on rounding.
-  const column = frames
-    .filter((f) => x < f.x + f.w + CARD_GUTTER && f.x < x + size.w + CARD_GUTTER)
-    .sort((a, b) => a.y - b.y);
-  let y = parent.y;
-  for (const f of column) {
-    if (y + size.h + CARD_GUTTER <= f.y) break;
-    y = Math.max(y, f.y + f.h + CARD_GUTTER);
+  const isFull = (y: number) => y !== parent.y && y + size.h > parent.y + MAX_COLUMN_H;
+  const right = parent.x + parent.w + CARD_GUTTER;
+  const step = size.w + CARD_GUTTER;
+  for (const x of [right, parent.x - step, ...frames.map((_, i) => right + step * i)]) {
+    const y = openSlot(frames, x, parent.y, size);
+    if (!isFull(y)) return { x, y };
   }
-  return { x, y };
+  return { x: right, y: openSlot(frames, right, parent.y, size) };
 };

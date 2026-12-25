@@ -106,6 +106,26 @@ jobs:
           path: ${{ env.TLA_CACHE }}
           key: tla-${{ github.run_id }}-${{ github.run_attempt }}
 
+  model-breaks:
+    name: Model breaks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: models
+        run: git diff --quiet origin/main...HEAD -- 'models/*.tla.ts' || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.models.outputs.changed == 'true'
+        uses: ./.github/actions/setup
+      # Some models import web/src, which needs web's own dependencies.
+      - if: steps.models.outputs.changed == 'true'
+        run: pnpm --dir web install --frozen-lockfile
+      - if: steps.models.outputs.changed == 'true'
+        run: node scripts/model-breaks.mjs --changed-since origin/main
+
   web-test:
     name: Web tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
