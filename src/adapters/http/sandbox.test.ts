@@ -342,8 +342,11 @@ class FakeElement {
   hasAttribute(name: string): boolean {
     return this.attributes.has(name);
   }
+  top = 30;
+  isConnected = true;
+  clientWidth = 640;
   getBoundingClientRect() {
-    return { left: 4, top: 30, width: 80, height: 20 };
+    return { left: 4, top: this.top, width: 80, height: 20 };
   }
   closest(): null {
     return null;
@@ -765,9 +768,47 @@ describe("adapters/http/sandbox bridge", () => {
         color: `${"x".repeat(159)}\u2026`,
       },
       rect: { x: 4, y: 30, w: 80, h: 20 },
+      page: { x: 0, y: 0, w: 640, h: 100 },
     });
     expect(bridge.root.style["cursor"]).toBe("");
     expect(box?.style["display"]).toBe("none");
+  });
+
+  it("measures from the element the board keeps, follows it, and picks afresh once it is gone", () => {
+    const bridge = runBridge(cid("hero"));
+    const [first, second] = [new FakeElement("H1"), new FakeElement("P")];
+    bridge.root.append(first, second);
+    const inspect = (enabled: boolean, keep: boolean) =>
+      bridge.message(bridge.parent, { type: "desk:inspect", enabled, keep });
+    const click = (el: FakeElement) => {
+      const before = bridge.messages.length;
+      bridge.fire("click", pickEvent(el).event);
+      return bridge.messages.slice(before)[0];
+    };
+    const outline = () => bridge.root.children.find((el) => el.style["cssText"]?.includes("dashed"))?.style;
+
+    inspect(true, false);
+    expect(click(first)).not.toHaveProperty("from");
+    inspect(false, true);
+    expect(outline()).toMatchObject({ display: "block", top: "30px" });
+    first.top = 12;
+    windowEvents.get("scroll")?.({});
+    expect(outline()).toMatchObject({ top: "12px" });
+
+    inspect(true, true);
+    expect(click(first)).toBeUndefined();
+    expect(click(second)).toMatchObject({
+      selector: "p",
+      from: { selector: "h1", rect: { x: 4, y: 12, w: 80, h: 20 } },
+    });
+
+    inspect(true, true);
+    first.isConnected = false;
+    expect(click(second)).not.toHaveProperty("from");
+    inspect(false, false);
+    expect(outline()).toMatchObject({ display: "none" });
+    inspect(true, false);
+    expect(click(second)).not.toHaveProperty("from");
   });
 
   it("reports every tracked computed style of a picked element", () => {

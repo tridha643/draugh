@@ -102,8 +102,27 @@ export function markCardPreviewing(cardId: string, previewing: boolean): void {
   else previewingCards.delete(cardId);
 }
 
+const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
+function dispatchFrameMessage(event: MessageEvent) {
+  if (event.source) frameMessages.get(event.source)?.(event);
+}
+
+export function hearFrame({ contentWindow: source }: HTMLIFrameElement, onMessage: (event: MessageEvent) => void): (() => void) | undefined {
+  if (!source) return undefined;
+  if (frameMessages.size === 0) window.addEventListener("message", dispatchFrameMessage);
+  frameMessages.set(source, onMessage);
+  return () => {
+    frameMessages.delete(source);
+    if (frameMessages.size === 0) window.removeEventListener("message", dispatchFrameMessage);
+  };
+}
+
 export function holdStill(frame: HTMLIFrameElement, on: boolean): void {
   frame.contentWindow?.postMessage({ type: "desk:still", on }, "*");
+}
+
+export function setInspecting(frame: HTMLIFrameElement | null, { inspecting, inspected }: { readonly inspecting: boolean; readonly inspected: boolean | undefined }): void {
+  frame?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting, keep: inspected }, "*");
 }
 
 export function giveInputToBoard(frame: HTMLIFrameElement, on: boolean): void {

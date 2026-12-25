@@ -20,13 +20,11 @@ import {
   livePalette,
   holdStill,
   giveInputToBoard,
+  setInspecting,
+  hearFrame,
 } from "./liveCardFrames";
 
 const ANSWER_MS = 1_500;
-const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
-function dispatchFrameMessage(event: MessageEvent) {
-  if (event.source) frameMessages.get(event.source)?.(event);
-}
 
 interface FrameHandlers {
   readonly onLoaded: () => void;
@@ -72,12 +70,13 @@ function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handler
 interface FrameUse {
   readonly live: boolean;
   readonly inspecting: boolean;
+  readonly inspected: boolean | undefined;
   readonly still: boolean | undefined;
   readonly mainRev: number | undefined;
 }
 
 export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUse, handlers: FrameHandlers) {
-  const { live, inspecting, still, mainRev } = use;
+  const { live, still, mainRev } = use;
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const liveVersion = useRef<string | null>(null);
@@ -140,7 +139,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       const isInDeepDive = frame.parentElement !== host;
       giveInputToBoard(frame, !isInDeepDive);
       const { inspecting: inspect, still: hold } = latestUse.current;
-      if (inspect) frame.contentWindow?.postMessage({ type: "desk:inspect", enabled: true }, "*");
+      if (inspect) setInspecting(frame, latestUse.current);
       if (hold !== undefined) holdStill(frame, hold);
       const watched = watchedAnchorsByCard.get(card.id);
       if (watched && watched.length > 0) frame.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watched }, "*");
@@ -168,8 +167,8 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
   }, [card.title, live]);
 
   useEffect(() => {
-    frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
-  }, [inspecting]);
+    setInspecting(frameRef.current, latestUse.current);
+  }, [use.inspecting, use.inspected]);
 
   useEffect(() => {
     if (frameRef.current && still !== undefined) holdStill(frameRef.current, still);
@@ -214,15 +213,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       if (msg.kind === "layers") handlersRef.current.onLayers(msg.needed);
       else routeFrameMessage(msg, frame, handlersRef.current, switching.current);
     };
-    const source = frame.contentWindow;
-    if (source) {
-      if (frameMessages.size === 0) window.addEventListener("message", dispatchFrameMessage);
-      frameMessages.set(source, onMessage);
-    }
-    return () => {
-      if (source) frameMessages.delete(source);
-      if (frameMessages.size === 0) window.removeEventListener("message", dispatchFrameMessage);
-    };
+    return hearFrame(frame, onMessage);
   }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, live]);
 
   return { hostRef, frameRef };

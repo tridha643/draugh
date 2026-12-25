@@ -28,6 +28,7 @@ interface ArtifactCardProps {
   readonly instances?: number;
   readonly engaged: boolean;
   readonly inspecting: boolean;
+  readonly inspected?: boolean;
   readonly client: DeskClient;
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
@@ -54,6 +55,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   instances = 0,
   engaged,
   inspecting,
+  inspected,
   client,
   onExpand,
   onInspect,
@@ -79,10 +81,10 @@ export const ArtifactCard = memo(function ArtifactCard({
   const { x, y, w, h } = card.frame;
   const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {
-    view: snapshots, hydrated, engaged, scrolls: takesWheel && overflows, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
+    view: snapshots, hydrated, engaged, scrolls: takesWheel && overflows, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || inspected || previewSha !== null, mainRev,
   });
   const still = isSafari() ? !(engaged || inspecting) : undefined;
-  const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still, mainRev }, {
+  const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, inspected, still, mainRev }, {
     onLoaded: png.onLiveLoaded,
     onUnloaded: () => onAnchorLayout?.(card.id, null),
     onUnanswered: onApplied,

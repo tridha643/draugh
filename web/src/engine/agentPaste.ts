@@ -14,7 +14,7 @@ export function elementBadge(selector: string): string {
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
 }
 
-function elementPasteLines({ selector, textSnippet, view }: MarkElement, cardRev: number | undefined): string[] {
+export function elementPasteLines({ selector, textSnippet, view }: MarkElement, cardRev: number | undefined): string[] {
   const lines = [`Element: ${selector}${textSnippet ? ` — “${textSnippet}”` : ""}`];
   if (!view) return lines;
   const { rev, props, component } = view;

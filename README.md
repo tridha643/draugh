@@ -44,7 +44,7 @@ draugh put rail-demo - --kind html --title "Seat reservation" <<'HTML'
 HTML
 ```
 
-1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**.
+1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**. In the panel, click **Add note**.
 2. Write “Show the fare on the button and use rail green.” Click **Send to agent** to submit the review.
 3. Run `draugh marks --open --json` in the same terminal to see the note and the element it targets.
 

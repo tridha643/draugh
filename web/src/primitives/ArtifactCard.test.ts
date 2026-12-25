@@ -476,6 +476,8 @@ describe("Card pictures in Safari", () => {
     const sent = posted();
     flushSync(() => page()!.dispatchEvent(new Event("load")));
     expect(sent("desk:inspect")).toEqual([{ type: "desk:inspect", enabled: true }]);
+    show({ ...idle, inspected: true });
+    expect(sent("desk:inspect").at(-1)).toEqual({ type: "desk:inspect", enabled: false, keep: true });
     show(idle);
     expect(page()).toBeNull();
     flushSync(() => host.querySelector<HTMLButtonElement>(".card-rev--btn")!.click());
