@@ -1148,7 +1148,7 @@ export function createWorkspaceStorage(storage) {
 
     replayEvents(boardId, since = 0, excludeInstance = null) {
       const rows = [...sql.exec("SELECT seq, event FROM board_events WHERE board_id = ? AND seq > ? ORDER BY seq ASC", boardId, Number(since) || 0)];
-      const events = rows.map((r) => readStoredEvent(r.event)).filter((ev) => !excludeInstance || ev.instance !== excludeInstance);
+      const events = rows.map((r) => readStoredEvent(r.event)).filter((ev) => ev.instance !== excludeInstance);
       return { seq: getBoardState(boardId).seq, events };
     },
 

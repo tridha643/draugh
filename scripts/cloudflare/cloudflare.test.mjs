@@ -841,7 +841,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     h.sqlStorage.sql.exec("UPDATE board_events SET event = replace(event, 'review.submitted', 'feedback.submitted')");
     const [created, review] = h.store.replayEvents("main").events;
     assert.deepEqual([created.type, review.type, review.markIds], ["mark.created", "review.submitted", [id]]);
-    assert.equal(h.store.recentFeed().items[0].type, "review.submitted");
+    const [latest] = h.store.recentFeed().items;
+    assert.deepEqual([latest.type, latest.boardId, latest.boardName], ["review.submitted", "main", h.store.workspaceView().boards[0].name]);
+    assert.deepEqual(h.store.replayEvents("main", 0, review.instance).events, []);
+    assert.equal(h.store.replayEvents("main", 0, "someone@else").events.length, 2);
     assert.match(await (await h.req("/v1/stream")).text(), /^event: review\.submitted$/m);
   });
 
