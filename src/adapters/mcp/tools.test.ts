@@ -116,6 +116,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "list_projects",
       "create_project",
       "create_board",
+      "rename_board",
       "settle_board",
       "delete_card",
       "board_feed",
@@ -1071,6 +1072,11 @@ describe("adapters/mcp/tools workspace", () => {
     await expect(call("create_board", { projectId: "auth", name: "Again", id: "rf" }, writer)).rejects.toThrow(
       "conflict: Board rf already exists. A board with that id exists. Call list_projects, then pick another id or omit id.",
     );
+    expect((await call("rename_board", { boardId: "rf", name: "Retries" }, writer)).structured).toMatchObject({
+      id: "rf",
+      name: "Retries",
+      settled: false,
+    });
     expect((await call("settle_board", { boardId: "rf" }, writer)).structured).toMatchObject({ settled: true });
     expect((await call("settle_board", { boardId: "rf", settled: false }, writer)).structured).toMatchObject({
       settled: false,

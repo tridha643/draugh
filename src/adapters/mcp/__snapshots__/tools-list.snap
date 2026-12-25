@@ -3949,6 +3949,53 @@
     }
   },
   {
+    "name": "rename_board",
+    "title": "Rename board",
+    "description": "Change a board's name. Its id, link and contents stay the same.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Target board ID from list_projects.",
+          "examples": [
+            "main"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 80
+                }
+              ],
+              "description": "New board name, 1-80 characters."
+            }
+          ]
+        }
+      },
+      "required": [
+        "boardId",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Rename board",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "settle_board",
     "title": "Settle board",
     "description": "Move the specified board to Settled and remove its cards from board_feed. Pass settled=false to reopen it. The board and its contents remain available.",

@@ -16,6 +16,7 @@ import {
   listProjectsTool,
   createProjectTool,
   createBoardTool,
+  renameBoardTool,
   settleBoardTool,
 } from "./board-tools.ts";
 import { boardFeedTool, boardHistoryTool, restoreBoardTool } from "./board-history-tools.ts";
@@ -82,6 +83,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   listProjectsTool,
   createProjectTool,
   createBoardTool,
+  renameBoardTool,
   settleBoardTool,
   deleteCardTool,
   boardFeedTool,

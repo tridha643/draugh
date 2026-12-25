@@ -1181,7 +1181,7 @@ Highlight an active path with \`strokeStyle: "flow"\` on lines and arrows in
 \`mutate_canvas\` or \`canvas_draw\`. Dashes run from start to end. A lone start marker reverses them.
 For card links use \`connect_cards({from:"a",to:"b",style:"flow"})\`. Use \`smooth\` to stop.
 
-Animate the bound arrow with \`mutate_canvas\`.
+Animate the bound arrow.
 
 \`\`\`json
 {"patchShapes":[{"id":"dispatch","strokeStyle":"flow"}]}
@@ -1379,7 +1379,7 @@ Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_sna
 \`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`create_instances\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
-\`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
+\`create_project\`, \`create_board\`, \`rename_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
 \`register_webhook\`, \`delete_webhook\`.
 CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
