@@ -2012,6 +2012,28 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.ok(store.enrollAgent(deviceRequest("claude")).userCode);
   });
 
+  it("names what is missing when it refuses to delete, connect, fork or revert", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const send = (method, path, body) => h.req(path, { method, body: JSON.stringify(body) });
+    const save = (id, body) => send("PUT", `/v1/cards/${id}`, { kind: "md", content: id, ...body });
+    const revert = (targetSha) => send("POST", "/v1/cards/revert", { cardId: "plan", targetSha });
+    await save("other", { edges: [null, {}, { from: "x" }, { to: "x" }, { from: "plan", to: "other" }] });
+    assert.deepEqual((await (await h.req("/v1/board")).json()).edges, [{ from: "plan", to: "other" }]);
+    await save("plan");
+    const [{ sha }] = h.store.cardHistory("main", "plan");
+    await failure(revert("gone"), 404, "not_found", "revision gone not found for plan");
+    assert.equal((await revert(sha)).status, 200);
+    assert.equal(h.store.cardHistory("main", "plan")[0].message, `revert plan to ${sha.slice(0, 7)}`);
+    assert.equal((await send("DELETE", "/v1/cards/plan")).status, 200);
+    await failure(revert(sha), 404, "not_found", `revision ${sha} not found for plan`);
+    await failure(send("DELETE", "/v1/cards/plan"), 404, "not_found", "card plan not found");
+    await failure(send("POST", "/v1/edges", { from: "other", to: "plan" }), 404, "not_found", "card plan not found");
+    for (const path of ["/x/v1/cards/other/fork", "/v1/cards/other/fork/x"]) {
+      await failure(send("POST", path, {}), 404, "not_found", `route not found: POST ${path}`);
+    }
+  });
+
   it("replays a retried fork after the source card changed", async () => {
     const h = makeHarness();
     try {
@@ -2022,7 +2044,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const first = await (await fork()).json();
       await save("two");
       const retried = await fork();
-      assert.equal(retried.status, 201);
+      assert.equal(retried.status, 200);
       assert.deepEqual(await retried.json(), first);
       assert.equal(h.store.getCard("main", first.id).content, "one");
       assert.equal(h.store.cardHistory("main", first.id).length, 1);

@@ -11,6 +11,7 @@ import { canvasLockProblem, canvasProblem, layoutProblem, withoutOrphans } from 
 import {
   newFrames, newPrimitives, newShapes, readableCanvas, settledShapes, strayPatchProblem, workerCanvasEdit, workerCanvasSave, workerDrawing,
 } from "../../src/adapters/cloudflare/canvas-edits.ts";
+import { edgeProblem } from "../../src/adapters/cloudflare/edges.ts";
 import { isBoardId, isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
 import { boardNotFound, listenForReviews } from "../../src/adapters/cloudflare/review-receivers.ts";
@@ -350,12 +351,17 @@ function checkPrecondition(baseVersion, existing) {
   throw new StorageError(409, "conflict", baseVersion === null ? "card already exists" : "stale baseVersion", { currentBaseVersion, currentRev: existing?.rev });
 }
 
+function checkEdges(existing, added) {
+  const problem = edgeProblem(existing, added);
+  if (problem) throw new StorageError(400, "bad_request", problem);
+}
+
 function replaceCardEdges(state, cardId, edges) {
   if (!Array.isArray(edges)) return;
+  const next = edges.filter((e) => e && typeof e.from === "string" && typeof e.to === "string");
   state.edges = state.edges.filter((e) => e.to !== cardId);
-  for (const e of edges) {
-    if (e && typeof e.from === "string" && typeof e.to === "string") state.edges.push(e);
-  }
+  checkEdges(state.edges, next);
+  state.edges.push(...next);
 }
 
 function countOpenMarksByCard(marks) {
@@ -1006,7 +1012,7 @@ export function createWorkspaceStorage(storage) {
         boardId,
         (state, nextSeq) => {
           const idx = state.cards.findIndex((c) => c.id === cardId);
-          if (idx === -1) return { __noop: true, value: { deleted: false, seq: state.seq } };
+          if (idx === -1) throw new StorageError(404, "not_found", `card ${cardId} not found`);
           state.cards.splice(idx, 1);
           state.edges = state.edges.filter((e) => e.from !== cardId && e.to !== cardId);
           detachCardMarks(state.marks, cardId, nextSeq);
@@ -1032,9 +1038,10 @@ export function createWorkspaceStorage(storage) {
     },
 
     async revertCard(boardId, { cardId, targetSha, idempotencyKey }, caller) {
-      const row = queryOne("SELECT title, kind, content FROM card_revisions WHERE board_id = ? AND card_id = ? AND sha = ?", boardId, cardId, targetSha);
-      if (!row) throw new StorageError(404, "not_found", `revision ${targetSha} not found for ${cardId}`);
-      return putCard(boardId, cardId, { title: row.title, kind: storedKind(row.kind), content: row.content, message: `revert ${cardId} to ${targetSha.slice(0, 7)}`, idempotencyKey }, caller, idempotencyKey);
+      const row = queryOne("SELECT kind, content FROM card_revisions WHERE board_id = ? AND card_id = ? AND sha = ?", boardId, cardId, targetSha);
+      const current = getCard(boardId, cardId);
+      if (!row || !current) throw new StorageError(404, "not_found", `revision ${targetSha} not found for ${cardId}`);
+      return putCard(boardId, cardId, { title: current.title, kind: storedKind(row.kind), content: row.content, message: `revert ${cardId} to ${targetSha.slice(0, 7)}`, idempotencyKey }, caller, idempotencyKey);
     },
 
     async forkCard(boardId, sourceId, rawBody, caller, idempotencyKey = "") {
@@ -1046,7 +1053,7 @@ export function createWorkspaceStorage(storage) {
       const forkId = body.id ?? workerForkId(sourceId, suffix);
       const defaults = {
         kind: source.kind,
-        title: `${source.title} (fork)`,
+        title: `${source.title} variant`,
         content: source.content,
         frame: { ...source.frame, x: source.frame.x + source.frame.w + 64 },
         kits: source.kits,
@@ -1153,11 +1160,15 @@ export function createWorkspaceStorage(storage) {
       if (!edge || typeof edge.from !== "string" || typeof edge.to !== "string") {
         throw new StorageError(400, "bad_request", "edge requires from and to");
       }
+      checkEdges([], [edge]);
       return commitBoard(
         boardId,
         (state, nextSeq) => {
+          const missing = [edge.from, edge.to].find((id) => !state.cards.some((c) => c.id === id));
+          if (missing !== undefined) throw new StorageError(404, "not_found", `card ${missing} not found`);
           const idx = state.edges.findIndex((e) => e.from === edge.from && e.to === edge.to);
           if (connect) {
+            checkEdges(state.edges, [edge]);
             if (idx === -1) state.edges.push(edge);
             else state.edges[idx] = { ...state.edges[idx], ...edge };
           } else {

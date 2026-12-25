@@ -304,7 +304,7 @@ const PATTERN_ROUTES = [
   { method: "PATCH", re: /^\/v1\/cards\/([^/]+)\/frame$/, run: async (c, id) => { requireScope(c.caller, "edit"); const card = emit(c, c.store.patchCardFrame(c.boardId, id, await readJson(c.request), c.caller)).value; return json(200, { id: card.id, frame: card.frame, seq: card.seq }); } },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/history$/, run: (c, id) => (requireScope(c.caller, "read"), json(200, { revisions: c.store.cardHistory(c.boardId, id, c.url.searchParams.get("limit")) }, NO_STORE)) },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/markdown$/, run: (c, id) => text(200, cardToMarkdown(requireCard(c, id), c.origin, c.boardId), "text/markdown; charset=utf-8") },
-  { method: "POST", re: /^\/v1\/cards\/([^/]+)\/fork$/, run: (c, id) => handleCardWrite(c, id, 201, "forkCard") },
+  { method: "POST", re: /^\/v1\/cards\/([^/]+)\/fork$/, run: (c, id) => handleCardWrite(c, id, 200, "forkCard") },
   {
     method: "GET",
     re: /^\/v1\/cards\/([^/]+)$/,
