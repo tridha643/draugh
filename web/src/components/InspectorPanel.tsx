@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactElement } from "react";
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import type { Palette } from "../../../src/domain/board-values";
 import type { PickedElement } from "../engine/bridge";
 import { writeClipboard } from "../engine/clipboard";
-import { distanceRows, edgesWithin, elementName, inspectionHandoff, measurementText, roundPx, staleReason, styleGroups, type Inspection, type RowGroup } from "../engine/inspection";
+import { distanceRows, edgesWithin, elementName, inspectionHandoff, measurementText, roundPx, styleGroups, type RowGroup } from "../engine/inspection";
+import { staleReason, type Inspection } from "../engine/staleInspection";
 import type { InspectorController } from "../hooks/useInspector";
 import { Icon } from "../primitives/icons";
 import type { Card } from "../types";
@@ -16,7 +17,6 @@ interface InspectorPanelProps {
   readonly readonly: boolean;
   readonly measuring: boolean;
   readonly inspector: InspectorController;
-  readonly onAddNote: (cardId: string, picked: PickedElement) => void;
   readonly onNotify: (text: string) => void;
 }
 
@@ -55,7 +55,7 @@ function Rows({ title, rows, onCopy }: RowGroup & { readonly onCopy: Copy }): Re
   );
 }
 
-export function InspectorPanel({ inspection, card, mainRev, board, palette, readonly, measuring, inspector, onAddNote, onNotify }: InspectorPanelProps): ReactElement {
+export function InspectorPanel({ inspection, card, mainRev, board, palette, readonly, measuring, inspector, onNotify }: InspectorPanelProps): ReactElement {
   const { cardId, picked, measured } = inspection;
   const { element } = picked;
   const { onClose } = inspector;
@@ -64,6 +64,11 @@ export function InspectorPanel({ inspection, card, mainRev, board, palette, read
 
   // why: the click that picked left the keyboard inside the Card, where Escape can't close this panel.
   useEffect(() => rootRef.current?.focus({ preventScroll: true }), [inspection]);
+  // why: old numbers remove or disable the button in use, and the keyboard would fall back to the Card selected behind the panel.
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (stale && (focused === document.body || rootRef.current?.contains(focused))) rootRef.current?.focus({ preventScroll: true });
+  }, [stale]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape" && !measuring) onClose();
@@ -75,13 +80,13 @@ export function InspectorPanel({ inspection, card, mainRev, board, palette, read
   const copy: Copy = (text, done) => {
     void writeClipboard(text, rootRef.current).then((ok) => onNotify(ok ? done : "Couldn’t copy to clipboard"));
   };
-  const addNote = (): void => {
-    onAddNote(cardId, picked);
-    onClose();
+  // why: the panel takes the keyboard, so Delete or an arrow key here must not reach the Card selected behind it.
+  const keepPlainKeys = (event: ReactKeyboardEvent): void => {
+    if (event.key !== "Escape" && !event.metaKey && !event.ctrlKey) event.stopPropagation();
   };
 
   return (
-    <aside ref={rootRef} className="inspector" aria-label="Element inspector" data-measuring={measuring || undefined} tabIndex={-1}>
+    <aside ref={rootRef} className="inspector" aria-label="Element inspector" data-measuring={measuring || undefined} tabIndex={-1} onKeyDown={keepPlainKeys}>
       <header>
         <h2 title={element.selector}>{elementName(element)}</h2>
         <button type="button" className="inspector__close" aria-label="Close inspector" onClick={onClose}>
@@ -108,7 +113,7 @@ export function InspectorPanel({ inspection, card, mainRev, board, palette, read
       <footer>
         <button type="button" className="gen-btn" onClick={() => copy(measurementText(inspection), "Copied measurements")}>Copy</button>
         <button type="button" className="gen-btn" onClick={() => copy(inspectionHandoff(inspection, card, board, stale), "Copied. Paste it to your agent")}>Copy for agent</button>
-        {!readonly && <button type="button" className="gen-btn gen-btn--primary" onClick={addNote}>Add note</button>}
+        {!readonly && <button type="button" className="gen-btn gen-btn--primary" disabled={stale !== null} onClick={inspector.onAddNote}>Add note</button>}
       </footer>
     </aside>
   );

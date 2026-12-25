@@ -255,8 +255,11 @@
     "models/web-drag.tla.ts": "5048d1b11b9e"
   },
   "web-inspector": {
-    "web/src/hooks/useInspector.ts#useInspector": "99066f84e676",
-    "models/web-inspector.tla.ts": "98ee52c9935e"
+    "web/src/hooks/useInspector.ts#useInspector": "2eb5bba5b72b",
+    "web/src/hooks/useInspector.ts#isOutOfDate": "5bdf99d13b6e",
+    "web/src/engine/staleInspection.ts#staleReason": "3a4ed470421b",
+    "web/src/primitives/ArtifactCard.tsx#onInspectCancel": "25b9928cbffe",
+    "models/web-inspector.tla.ts": "c85bdb0dccba"
   },
   "web-notes": {
     "web/src/hooks/useNoteSaves.ts#adoptCreatedNote": "e93950a7d205",

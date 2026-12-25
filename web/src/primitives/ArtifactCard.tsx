@@ -113,7 +113,9 @@ export const ArtifactCard = memo(function ArtifactCard({
       const view = shownView(rev, props?.spec, propsDrafts.get(card.id));
       onPicked(card.id, { ...picked, element: { ...picked.element, view } });
     },
-    onInspectCancel: () => onInspect(null),
+    onInspectCancel: () => {
+      if (inspecting) onInspect(null);
+    },
     onEscape: () => onEscape(card.id),
     onPrompt: (text) => onPrompt(card.id, text),
   });

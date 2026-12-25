@@ -2,7 +2,6 @@ import { lazy, Suspense, type ReactElement } from "react";
 import { mainRevOf } from "../engine/cardOrder";
 import type { useBoardState } from "../hooks/useBoardState";
 import type { InspectorController } from "../hooks/useInspector";
-import type { NoteActionsController } from "../hooks/useNoteActions";
 
 const InspectorPanel = lazy(() => import("./InspectorPanel").then((mod) => ({ default: mod.InspectorPanel })));
 
@@ -11,11 +10,10 @@ interface BoardInspectorProps {
   readonly inspector: InspectorController;
   readonly measuring: boolean;
   readonly diveId: string | null;
-  readonly onAddNote: NoteActionsController["onPicked"];
   readonly onNotify: (text: string) => void;
 }
 
-export function BoardInspector({ state, inspector, measuring, diveId, onAddNote, onNotify }: BoardInspectorProps): ReactElement | null {
+export function BoardInspector({ state, inspector, measuring, diveId, onNotify }: BoardInspectorProps): ReactElement | null {
   const { inspection } = inspector;
   const card = state.board.cards.find(({ id }) => id === inspection?.cardId);
   if (!inspection || !card || diveId !== null) return null;
@@ -30,7 +28,6 @@ export function BoardInspector({ state, inspector, measuring, diveId, onAddNote,
         readonly={state.readonly}
         measuring={measuring}
         inspector={inspector}
-        onAddNote={onAddNote}
         onNotify={onNotify}
       />
     </Suspense>

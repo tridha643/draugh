@@ -1,11 +1,14 @@
-// why: the Board and the Card's page each keep their own idea of what is being inspected, and their messages cross. Each queue keeps its order, as postMessage does. A reload stands for a new revision, whose page holds no element. Not checked: other Cards and forged messages.
+// why: the Board and the Card's page each keep their own idea of what is being inspected, and their messages cross. Each queue keeps its order, as postMessage does. A new revision loads a page that holds no element. Not checked: other Cards and forged messages.
 type Element = "a" | "b";
 type Order = { on: boolean; keep: boolean };
-type Pick = { element: Element; from: Element | null };
+type Pick = { element: Element; from: Element | null } | "cancel";
+type Measured = { from: Element; to: Element; isOld: boolean };
 
 let inspecting = false;
 let shown: Element | null = null;
-let measured: Pick | null = null;
+let measured: Measured | null = null;
+let isOld = false;
+let noted: { element: Element | null; isOld: boolean } | null = null;
 let stopped = true;
 
 let pageInspecting = false;
@@ -56,8 +59,26 @@ const click = (element: Element) => {
 export const personClicksA = () => click("a");
 export const personClicksB = () => click("b");
 
-export const pageReloads = () => {
+export const personEscapesInThePage = () => {
+  if (pageInspecting) {
+    pageInspecting = false;
+    picks = [...picks, "cancel"];
+  }
+};
+
+export const personAddsNote = () => {
+  if (shown === null || isOld) return;
+  noted = { element: shown, isOld };
+  ask(false, false);
+};
+
+export const cardIsResized = () => {
+  isOld = true;
+};
+
+export const cardIsRevised = () => {
   if (hasRoom()) {
+    isOld = true;
     held = null;
     pageInspecting = false;
     orders = [{ on: inspecting, keep: shown !== null }];
@@ -69,12 +90,15 @@ export const boardHearsPick = () => {
   if (pick === undefined) return;
   picks = picks.slice(1);
   if (!inspecting) return;
-  if (pick.from === null) {
+  if (pick === "cancel") {
+    inspecting = false;
+  } else if (pick.from === null) {
     shown = pick.element;
     measured = null;
+    isOld = false;
     inspecting = false;
   } else if (pick.from === shown) {
-    measured = pick;
+    if (!isOld) measured = { from: pick.from, to: pick.element, isOld };
     inspecting = false;
   } else {
     shown = null;
@@ -84,6 +108,9 @@ export const boardHearsPick = () => {
 };
 
 export const distanceStartsAtTheShownElement = () => measured === null || measured.from === shown;
-export const distanceEndsAtAnotherElement = () => measured === null || measured.element !== shown;
+export const distanceEndsAtAnotherElement = () => measured === null || measured.to !== shown;
+export const distanceNeverJoinsOldNumbers = () => measured === null || !measured.isOld;
+export const noteNamesAnElement = () => noted === null || noted.element !== null;
+export const noteNeverUsesOldNumbers = () => noted === null || !noted.isOld;
 export const nothingOpensAfterClosing = () => !stopped || shown === null;
 export const pageListensWheneverTheBoardWaits = () => orders.length > 0 || picks.length > 0 || pageInspecting === inspecting;

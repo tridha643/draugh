@@ -141,7 +141,7 @@ export function App({
     afterCreate,
     showToast,
   });
-  const inspector = useInspector(stateRef, selectionState);
+  const inspector = useInspector(stateRef, selectionState, noteActions.onPicked);
   const cardInsertions = useCardInsertions({
     stateRef,
     worldRef,
@@ -368,7 +368,7 @@ export function App({
         onReverted={onReverted}
       />
 
-      <BoardInspector state={state} inspector={inspector} measuring={inspectId !== null} diveId={diveId} onAddNote={noteActions.onPicked} onNotify={showToast} />
+      <BoardInspector state={state} inspector={inspector} measuring={inspectId !== null} diveId={diveId} onNotify={showToast} />
     </div>
   );
 }

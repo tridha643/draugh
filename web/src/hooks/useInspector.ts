@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { PickedElement } from "../engine/bridge";
-import type { Inspection } from "../engine/inspection";
+import { mainRevOf } from "../engine/cardOrder";
+import { staleReason, type Inspection } from "../engine/staleInspection";
 import type { BoardStateHandle } from "./boardStateHandle";
 import type { SelectionController } from "./useSelectionState";
 
@@ -10,12 +11,20 @@ export interface InspectorController {
   readonly onInspect: (cardId: string | null) => void;
   readonly onPicked: (cardId: string, picked: PickedElement) => void;
   readonly onMeasure: () => void;
+  readonly onAddNote: () => void;
   readonly onClose: () => void;
+}
+
+function isOutOfDate(shown: Inspection, { palette, present }: BoardStateHandle): boolean {
+  const { cards } = present();
+  const card = cards.find(({ id }) => id === shown.cardId);
+  return !card || staleReason(shown, card, mainRevOf(cards, card), palette) !== null;
 }
 
 export function useInspector(
   stateRef: React.RefObject<BoardStateHandle>,
   { inspectId, setInspectId }: Pick<SelectionController, "inspectId" | "setInspectId">,
+  addNote: (cardId: string, picked: PickedElement) => void,
 ): InspectorController {
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const latest = useRef({ inspectId, inspection });
@@ -33,7 +42,7 @@ export function useInspector(
     if (picked.from) {
       // why: a pick that crosses a new Inspect click can leave the page holding another element, so start over.
       if (shown?.picked.element.selector !== picked.from.selector) return setInspection(null);
-      setInspection({ ...shown, measured: { element: picked.element, rect: picked.rect, from: picked.from.rect } });
+      if (!isOutOfDate(shown, stateRef.current)) setInspection({ ...shown, measured: { element: picked.element, rect: picked.rect, from: picked.from.rect } });
     } else {
       const { palette, present } = stateRef.current;
       const card = present().cards.find((candidate) => candidate.id === cardId);
@@ -50,5 +59,13 @@ export function useInspector(
     setInspectId(null);
   }, [setInspectId]);
 
-  return { inspection, inspectedId: inspection?.cardId ?? null, onInspect, onPicked, onMeasure, onClose };
+  const onAddNote = useCallback(() => {
+    const { inspection: shown } = latest.current;
+    const state = stateRef.current;
+    if (!shown || state.readonly || isOutOfDate(shown, state)) return;
+    addNote(shown.cardId, shown.picked);
+    onClose();
+  }, [addNote, onClose, stateRef]);
+
+  return { inspection, inspectedId: inspection?.cardId ?? null, onInspect, onPicked, onMeasure, onAddNote, onClose };
 }

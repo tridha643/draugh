@@ -1,5 +1,6 @@
 import type { LineRange, Mark, MarkElement } from "../types";
 import { markRef } from "./notes";
+import type { PropView } from "./propView";
 
 export function agentBadge(author: string | undefined): string {
   return author?.split("@")[0] || "agent";
@@ -14,13 +15,18 @@ export function elementBadge(selector: string): string {
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
 }
 
+export function propsPasteLine({ rev, props }: PropView): string | null {
+  return Object.keys(props).length ? `Visible props at v${rev}: ${JSON.stringify(props)}` : null;
+}
+
 export function elementPasteLines({ selector, textSnippet, view }: MarkElement, cardRev: number | undefined): string[] {
   const lines = [`Element: ${selector}${textSnippet ? ` — “${textSnippet}”` : ""}`];
   if (!view) return lines;
-  const { rev, props, component } = view;
+  const { rev, component } = view;
   lines.push(`Picked at v${rev}${cardRev !== undefined && cardRev !== rev ? `, now v${cardRev}` : ""}`);
   if (component) lines.push(`Instance of component ${component.id} v${component.rev}`);
-  if (Object.keys(props).length) lines.push(`Visible props at v${rev}: ${JSON.stringify(props)}`);
+  const props = propsPasteLine(view);
+  if (props) lines.push(props);
   return lines;
 }
 
