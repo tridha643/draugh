@@ -77,9 +77,9 @@ describe("scripts/mutation-shards", () => {
     expect(shardCount(null, 0)).toBe(3);
   });
 
-  it("stops at the 20 jobs GitHub runs at once", () => {
+  it("leaves half of the 20 jobs GitHub runs at once to other pull requests", () => {
     const plan = makePlan(Array.from({ length: 5_000 }, (_, i) => ["src/a.ts", i + 1, 1]));
-    expect(planShards(plan)).toHaveLength(20);
+    expect(planShards(plan)).toHaveLength(10);
   });
 
   it("scopes Fallow to the shard's lines with a diff", () => {
