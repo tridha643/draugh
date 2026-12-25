@@ -25,7 +25,7 @@ const printDocument = async (cards: ReadonlyArray<CardDetailView>, palette: Pale
       `<section style="page:${name}"><iframe sandbox="allow-scripts" width="${width}" height="${height}" srcdoc="${escapeHtml(markup)}"></iframe></section>`,
     );
   }
-  const policy = `default-src 'none'; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${ASSET_ORIGIN} data: blob:; base-uri 'none'; form-action 'none'`;
+  const policy = `default-src 'none'; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src ${ASSET_ORIGIN} data: blob:; base-uri 'none'; form-action 'none'`;
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${styles.join("")}</style>${pages.join("")}`;
 };
 
@@ -36,13 +36,13 @@ const checkFrames = async (page: Page, cards: ReadonlyArray<CardDetailView>) => 
     const supported =
       frame &&
       frame.url() === "about:srcdoc" &&
-      (await frame.evaluate((imageCard) => {
-        const images = Array.from(document.images);
-        return (
-          !document.querySelector("iframe,video,audio,object,embed,script[src]") &&
-          (!imageCard || images.length > 0) &&
-          images.every((image) => image.naturalWidth > 0)
-        );
+      !(await frame.locator("iframe,video,audio,object,embed,script[src]").count()) &&
+      (await frame.locator("img").evaluateAll(async (images: HTMLImageElement[], imageCard) => {
+        if (imageCard && images.length === 0) return false;
+        for (const image of images) image.loading = "eager";
+        const decoded = await Promise.allSettled(images.map((image) => image.decode()));
+        await document.fonts.ready;
+        return decoded.every((image) => image.status === "fulfilled");
       }, card.kind === "image"));
     if (!supported)
       throw new BadRequestError({
@@ -65,7 +65,11 @@ export const renderCardPdf = async (
       const page = await browser.newPage({ offline: true, serviceWorkers: "block", acceptDownloads: false });
       await installCaptureRouteGuard(page, EMPTY_ORIGINS, assetsDir, async () => undefined);
       let remaining = MAX_ASSET_REQUESTS;
-      await page.route("**/*", (route) => (remaining-- > 0 ? route.fallback() : route.abort()));
+      await page.route("**/*", (route) => {
+        if (remaining === 0) return route.abort();
+        remaining--;
+        return route.fallback();
+      });
       await page.emulateMedia({ media: "screen", reducedMotion: "reduce" });
       await page.setContent(await printDocument(cards, palette));
       await checkFrames(page, cards);
