@@ -4,6 +4,7 @@ import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasRefs } from "../hooks/canvasGestureOptions";
 import type { CanvasGesturesController } from "../hooks/useCanvasGestures";
 import type { CardInsertionsController } from "../hooks/useCardInsertions";
+import type { InspectorController } from "../hooks/useInspector";
 import type { NoteActionsController } from "../hooks/useNoteActions";
 import type { SectionAnchorsController } from "../hooks/useSectionAnchors";
 import type { SelectionController } from "../hooks/useSelectionState";
@@ -17,6 +18,7 @@ export interface CanvasStageProps {
   readonly selection: SelectionController;
   readonly anchors: SectionAnchorsController;
   readonly notes: NoteActionsController;
+  readonly inspector: InspectorController;
   readonly insertions: CardInsertionsController;
   readonly gestures: CanvasGesturesController;
   readonly tool: Tool;

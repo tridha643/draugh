@@ -77,6 +77,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     trailing = setTimeout(settle, ${TRAILING_MEASURE_MS});
     if (!frozen) report();
     reportAnchors();
+    placePin();
   };
   const LAYER_PROPS = /^(transform|translate|scale|rotate|perspective|opacity|filter|offset|backdropFilter|[wW]ebkitBackdropFilter)/;
   const scrolls = (style, el) =>
@@ -159,7 +160,7 @@ export const BRIDGE_TEMPLATE = `(() => {
       probe.src = video.poster;
     }
   };
-  let inspecting = false, box = null, badge = null;
+  let inspecting = false, box = null, badge = null, pinned = null, pinnedSelector = "", pin = null;
   const INLINE_TAGS = new Set(["span","strong","b","em","i","a","code","small","sub","sup","mark","abbr","br","u","s","time","kbd","samp","var","path","rect","circle","line","polygon","polyline","g","text","tspan"]);
   const ANCHOR_CANDIDATES = "section,article,main,aside,header,footer,h1,h2,h3,h4,h5,h6,p,li,pre,table,tr,blockquote,figure,details,div[id],div[class]";
   const clip = (value, max) => (value.length > max ? value.slice(0, max - 1) + "\u2026" : value);
@@ -262,13 +263,21 @@ export const BRIDGE_TEMPLATE = `(() => {
     return el;
   };
   const hide = () => { if (box) { box.style.display = "none"; badge.style.display = "none"; } };
+  const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const outline = (mark, { x, y, w, h }) => Object.assign(mark.style, { display: "block", left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const placePin = () => {
+    if (pinned && !pinned.isConnected) pinned = null;
+    if (!pinned) { if (pin) pin.style.display = "none"; return; }
+    pin = pin || overlay("box-sizing:border-box;border:1px dashed ${INSPECT_COLOR};border-radius:2px");
+    outline(pin, rectOf(pinned));
+  };
   const show = (el) => {
     box = box || overlay("box-sizing:border-box;border:1px solid ${INSPECT_COLOR};background:rgba(47,60,255,0.06);border-radius:2px");
     badge = badge || overlay("font:500 10px/1 'IBM Plex Mono',ui-monospace,monospace;color:#fff;background:${INSPECT_COLOR};padding:3px 5px;border-radius:2px;white-space:nowrap");
-    const r = el.getBoundingClientRect();
-    Object.assign(box.style, { display: "block", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    const r = rectOf(el);
+    outline(box, r);
     badge.textContent = clip(labelOf(el), 60);
-    Object.assign(badge.style, { display: "block", left: Math.max(0, r.left) + "px", top: Math.max(0, r.top - 18) + "px" });
+    Object.assign(badge.style, { display: "block", left: Math.max(0, r.x) + "px", top: Math.max(0, r.y - 18) + "px" });
   };
   const setInspect = (on) => {
     inspecting = on;
@@ -294,16 +303,23 @@ export const BRIDGE_TEMPLATE = `(() => {
     event.stopImmediatePropagation();
     if (!isPickable(event.target)) return;
     const el = semantic(event.target);
-    const r = el.getBoundingClientRect();
+    placePin();
+    if (el === pinned) return;
     setInspect(false);
+    const selector = selectorOf(el);
+    const from = pinned && { selector: pinnedSelector, rect: rectOf(pinned) };
+    if (!from) { pinned = el; pinnedSelector = selector; placePin(); }
+    const page = document.documentElement;
     post({
       type: "desk:element-picked",
-      selector: selectorOf(el),
+      selector,
       tag: clip(el.tagName.toLowerCase(), ${MAX_TAG_CHARS}),
       textSnippet: clip((el.textContent || "").replace(/\\s+/g, " ").trim(), ${MAX_TEXT_SNIPPET_CHARS}),
       outerHtmlSnippet: clip(el.outerHTML, ${MAX_OUTER_HTML_CHARS}),
       styles: stylesOf(el),
-      rect: { x: r.left, y: r.top, w: r.width, h: r.height },
+      rect: rectOf(el),
+      page: { x: 0 - (window.scrollX || 0), y: 0 - (window.scrollY || 0), w: page.clientWidth, h: page.scrollHeight },
+      ...(from ? { from } : {}),
     });
   }, true);
   const boardStep = (event) => {
@@ -342,6 +358,7 @@ export const BRIDGE_TEMPLATE = `(() => {
   const reportScroll = () => {
     const max = Math.max(0, Math.ceil(document.documentElement.scrollHeight - (window.innerHeight || 0)));
     post({ type: "desk:scroll-state", top: Math.round(window.scrollY || 0), max });
+    placePin();
     reportAnchors(false);
   };
   const scrollsInside = (el, horizontal, delta) => {
@@ -427,7 +444,11 @@ export const BRIDGE_TEMPLATE = `(() => {
     if (data.type === "desk:props" && declaration && data.declaration === declaration) applyProps(data.values);
     if (data.type === "desk:asset" && data.blob) receiveAsset(data.path, data.blob);
     if (data.type === "desk:still") setStill(Boolean(data.on));
-    if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
+    if (data.type === "desk:inspect") {
+      if (!data.keep) pinned = null;
+      placePin();
+      setInspect(Boolean(data.enabled));
+    }
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       // Safari drops the fraction of a pixel, so a slow scroll would stand still. Carry it into the next step.
       const top = scrollRest + data.dy, wanted = window.scrollY + top;

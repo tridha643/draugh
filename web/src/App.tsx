@@ -4,6 +4,7 @@ import type { HudRefs } from "./components/boardHudProps";
 import { loadCommandPalette } from "./components/panelLoaders";
 import { usePanelPreload } from "./components/usePanelPreload";
 import { CanvasStage } from "./components/CanvasStage";
+import { BoardInspector } from "./components/BoardInspector";
 import type { LaserOverlayHandle, MinimapHandle, RiggingBoxHandle, SelectionOverlayHandle } from "./hooks/canvasHandles";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
 import type { ToastStore } from "./engine/toasts";
@@ -16,6 +17,7 @@ import { useCameraController } from "./hooks/useCameraController";
 import type { CanvasRefs } from "./hooks/canvasGestureOptions";
 import { useCanvasGestures } from "./hooks/useCanvasGestures";
 import { useCardInsertions } from "./hooks/useCardInsertions";
+import { useInspector } from "./hooks/useInspector";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useNoteActions } from "./hooks/useNoteActions";
 import { useSectionAnchors } from "./hooks/useSectionAnchors";
@@ -139,6 +141,7 @@ export function App({
     afterCreate,
     showToast,
   });
+  const inspector = useInspector(stateRef, selectionState, noteActions.onPicked);
   const cardInsertions = useCardInsertions({
     stateRef,
     worldRef,
@@ -312,6 +315,7 @@ export function App({
         selection={selectionState}
         anchors={sectionAnchors}
         notes={noteActions}
+        inspector={inspector}
         insertions={cardInsertions}
         gestures={gestures}
         tool={tool}
@@ -367,6 +371,8 @@ export function App({
         onNotify={showToast}
         onReverted={onReverted}
       />
+
+      <BoardInspector state={state} inspector={inspector} measuring={inspectId !== null} diveId={diveId} onNotify={showToast} />
     </div>
   );
 }
