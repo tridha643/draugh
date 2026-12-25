@@ -193,8 +193,9 @@ export function renderSandboxHtml(card, palette, mainOrigin) {
     return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}${palStyle}<style>${HTML_KIT_CSS}${TRACE_CARD_CSS}</style></head><body>${traceHtml}${bridge}</body></html>`;
   }
   if (card.kind === "html") {
-    const kit = kitAssets(card.kits ?? []);
-    return injectHtmlCard(String(card.content ?? ""), pal, `${palStyle}<style>${HTML_KIT_CSS}${kit.css}</style>${kit.head}`, bridge);
+    const kit = kitAssets(card.kits);
+    const kitScript = kit.js && `<script>${kit.js}</script>`;
+    return injectHtmlCard(String(card.content ?? ""), pal, `${palStyle}<style>${HTML_KIT_CSS}${kit.css}</style>${kitScript}`, bridge);
   }
   const bodyHtml = card.kind === "md" ? renderMarkdownLite(card.content) : card.kind === "diff" ? renderDiffLite(card.content) : renderPreCard(card.content, card.kind);
   return `<!doctype html><html data-palette="${pal}"><head><meta charset="utf-8">${CARD_FONT_LINK}${palStyle}<style>${HTML_KIT_CSS}${RICH_CSS}</style></head><body>${bodyHtml}${bridge}</body></html>`;
