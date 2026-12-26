@@ -1,16 +1,18 @@
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { publish } from "./projections-card.mjs";
 
-const usage = `draugh projections --board <id> --card <id> --file <saved-comparison.json>
+const usage = `draugh projections --board <id> --card <id> --file <saved-comparison.json, or - for stdin>
 draugh projections --board <id> --card <id> --repo <dir> --projection <id> [--before HEAD] [--after working-tree] [--watch]
 
 Use --url or DRAUGH_URL (default http://127.0.0.1:4242) and DRAUGH_TOKEN.
-Requires GitHub Next Projections 0.7.0 on PATH or PROJECTIONS_BIN.
-Uploads the full comparison as a workspace asset and refreshes one HTML Card.`;
+Requires GitHub Next Projections 0.12.0 or newer on PATH or PROJECTIONS_BIN.
+Uploads the interactive Projections page as a workspace asset and refreshes one HTML Card.`;
 
 function options(args) {
   const string = { type: "string" };
@@ -59,13 +61,29 @@ function comparison(doc) {
 }
 
 function saved(file, bin, env) {
-  if (statSync(file).size > 16_777_216) throw Error("Comparison exceeds the 16 MiB asset limit");
-  const input = readFileSync(file);
+  const input = readFileSync(file === "-" ? 0 : file);
+  if (input.length > 16_777_216) throw Error("Comparison exceeds the 16 MiB asset limit");
   const doc = comparison(JSON.parse(input));
   const validation = spawnSync(bin, ["validate", "-", "--quiet"], { input, env, encoding: "utf8", timeout: 30000 });
   if (validation.error) throw validation.error;
   if (validation.status !== 0) throw Error("Invalid saved comparison: " + validation.stderr.trim());
   return doc;
+}
+
+// The CLI draws the page with the projection's real renderer, for a sandboxed frame without network access.
+function drawPage(doc, bin, env) {
+  const dir = mkdtempSync(join(tmpdir(), "draugh-projection-"));
+  try {
+    const page = join(dir, "page.html");
+    writeFileSync(join(dir, "comparison.json"), JSON.stringify(doc));
+    const args = ["show", "--from", join(dir, "comparison.json"), "--pr-artifact", page];
+    const result = spawnSync(bin, args, { env, encoding: "utf8", timeout: 60000, stdio: ["ignore", "ignore", "pipe"] });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw Error("Projections could not draw the page: " + result.stderr.trim());
+    return readFileSync(page, "utf8");
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 }
 
 function service(repo, bin, env) {
@@ -189,6 +207,7 @@ export async function projections(args) {
   const env = { ...process.env };
   delete env.DRAUGH_TOKEN;
   delete env.DRAUGH_EXE_DEV_TOKEN;
+  o.draw = (doc) => drawPage(doc, bin, env);
   if (o.file) return publish(o, saved(o.file, bin, env));
   o.repo = realpathSync(o.repo);
   for (;;) {

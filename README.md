@@ -129,16 +129,19 @@ Card IDs come from the folder’s path and the file name, so moving or renaming 
 <details>
 <summary>Watch a GitHub Next Projection</summary>
 
-Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. Use `pnpm projections` from a checkout.
+Install the [Projections CLI](https://github.com/githubnext/projections/releases) 0.12.0 or newer as `projections` or set `PROJECTIONS_BIN`.
 
 ```sh
 draugh projections --board main --card deps --repo /path/to/project \
   --projection workspace-dependencies --before HEAD --after working-tree --watch
 
-draugh projections --board main --card snapshot --file /path/to/comparison.json
+projections compare main --projection prisma-schema --json | \
+  draugh projections --board main --card schema --file -
 ```
 
-The watcher refreshes one Card as files change and keeps the last good view if extraction fails. It runs locally over stdio without `--trust`. Each side shows up to 180 rows, changes first. The Board stores the full JSON as a workspace asset (16 MiB limit). Review it before sharing. Comments and approvals stay on GitHub.
+The Card holds the projection’s own UI. Double-click to use it. To mark an item, select it, then use **Inspect element**. Custom renderers use a built-in one.
+
+The watcher never runs repository code. For those that do, pipe in `projections compare … --trust --json`. The Board stores the full comparison (16 MiB limit). Review it first. Comments and approvals stay on GitHub.
 
 </details>
 

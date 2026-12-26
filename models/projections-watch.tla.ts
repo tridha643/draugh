@@ -1,16 +1,18 @@
-// why: `publish` reads the Card and then writes it with `If-Match`, so the human can save in between. Not checked: the comparison, generations, cancelled jobs, a second watcher and a Board that is down.
+// why: `publish` reads the Card and then writes it with `If-Match`, so a person can save in between, by restoring an older revision. An edited Card stops the watcher. Not checked: the comparison, generations, cancelled jobs, a second watcher and a Board that is down.
 let version = 0;
-let cardValues = 0;
-let appliedValues = 0;
+let restores = 0;
+let hasUnreadSave = false;
+let replacedUnreadSave = false;
 let cardIsStale = false;
 let watcher: "waiting" | "refreshing" | "marking stale" | "exited" = "waiting";
-let read: { version: number; values: number } | null = null;
+let read: { version: number } | null = null;
 let runnerFailures = 0;
 
-export const humanApplies = () => {
-  if (appliedValues === 3) return;
-  appliedValues += 1;
-  cardValues = appliedValues;
+export const humanRestoresStaleRevision = () => {
+  if (restores === 3) return;
+  restores += 1;
+  hasUnreadSave = true;
+  cardIsStale = true;
   version += 1;
 };
 
@@ -29,7 +31,8 @@ export const comparisonFails = () => {
 /** @fair */
 export const readCard = () => {
   if ((watcher !== "refreshing" && watcher !== "marking stale") || read !== null) return;
-  read = { version, values: cardValues };
+  read = { version };
+  hasUnreadSave = false;
 };
 
 /** @fair */
@@ -44,14 +47,14 @@ export const writeCard = () => {
   }
   watcher = "waiting";
   if (cardIsStale === stale) return;
-  cardValues = before.values;
+  if (hasUnreadSave) replacedUnreadSave = true;
   cardIsStale = stale;
   version += 1;
 };
 
 export const watcherKeepsRunning = () => watcher !== "exited";
 
-export const appliedValuesAreKept = () => cardValues === appliedValues;
+export const unreadSavesAreKept = () => !replacedUnreadSave;
 
 /** @alwaysEventually */
 export const cardBecomesFreshAgain = () => !cardIsStale;

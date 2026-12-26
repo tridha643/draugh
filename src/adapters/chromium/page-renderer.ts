@@ -70,13 +70,20 @@ export interface CaptureBrowser {
   readonly once: (event: "disconnected", listener: () => void) => void;
 }
 
-const localImage = async (dir: string, name: string) => {
+// why: a Card such as a Projection keeps its page in a text asset, because the page is over the Card limit.
+const isReadable = (contentType: string, resourceType: string): boolean =>
+  resourceType === "fetch"
+    ? contentType === "text/plain"
+    : resourceType === "image" && contentType.startsWith("image/") && isSafeInlineMime(contentType);
+
+const localAsset = async (dir: string, name: string, resourceType: string) => {
   const contentType = assetMimeForFilename(name);
-  if (!isAssetName(name) || !contentType?.startsWith("image/") || !isSafeInlineMime(contentType)) return;
+  if (!isAssetName(name) || contentType === null || !isReadable(contentType, resourceType)) return;
   await using file = await open(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   const stat = await file.stat();
   if (!stat.isFile() || stat.size > MAX_BODY_BYTES) return;
-  return { contentType, body: await file.readFile() };
+  const headers = resourceType === "fetch" ? { headers: { "Access-Control-Allow-Origin": "*" } } : {};
+  return { contentType, body: await file.readFile(), ...headers };
 };
 
 const sharedFonts = createCardFonts();
@@ -96,12 +103,26 @@ export const installCaptureRouteGuard = async (
     if (!isAllowedCaptureUrl(url, origins)) return route.abort("blockedbyclient");
     const { protocol, pathname } = new URL(url);
     if (protocol !== "http:" && protocol !== "https:") return route.continue();
-    if (assetsDir && request.resourceType() === "image" && pathname.startsWith("/a/")) {
-      const image = await localImage(assetsDir, pathname.slice(3)).catch(() => undefined);
-      if (image) return route.fulfill(image);
+    if (assetsDir && pathname.startsWith("/a/")) {
+      const asset = await localAsset(assetsDir, pathname.slice(3), request.resourceType()).catch(() => undefined);
+      if (asset) return route.fulfill(asset);
     }
     return route.abort("blockedbyclient");
   });
+};
+
+const LOADING_ATTRIBUTE = "data-draugh-loading";
+
+// why: such a Card draws after the load event. A page that never finishes is captured as it stands.
+const waitUntilDrawn = async (page: PlaywrightPage): Promise<void> => {
+  const drawn = (selector: string) => document.querySelector(selector) === null;
+  await Promise.all(
+    page
+      .frames()
+      .map((frame) =>
+        frame.waitForFunction(drawn, `[${LOADING_ATTRIBUTE}]`, { timeout: 10_000 }).catch(() => undefined),
+      ),
+  );
 };
 
 export const createPooledPageRenderer = (
@@ -179,6 +200,7 @@ export const createPooledPageRenderer = (
       slot.fonts.left = MAX_FONTS_PER_RENDER;
       try {
         await slot.page.setContent(job.html, { waitUntil: "load" });
+        if (job.html.includes(LOADING_ATTRIBUTE) && isPlaywrightPage(slot.page)) await waitUntilDrawn(slot.page);
         const png = new Uint8Array(await slot.page.screenshot({ type: "png" }));
         await recycleOrClose(slot);
         return png;

@@ -49,7 +49,7 @@ Use one artifact per card.
 
 For HTML use theme tokens. Declare controls with `draugh-props` and listen for `draugh:props`.
 Keep stable `data-draugh-target` IDs. A picked view includes the revision and visible props.
-Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `kits: ["issues"]` (trees, badges, status boards) or `kits: ["slides"]` (deck).
+Never edit Projection Cards. Annotate or fork. Their `data` asset lists every item. Opt into `kits: ["issues"]` (trees, badges, status boards) or `kits: ["slides"]` (deck).
 
 ## Concurrency
 

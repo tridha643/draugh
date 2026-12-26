@@ -145,10 +145,10 @@
     "models/pi-active-board.tla.ts": "9a0dde3f1ffc"
   },
   "projections-watch": {
-    "scripts/projections-card.mjs#publish": "ac433a7f8062",
+    "scripts/projections-card.mjs#publish": "aaa3d82d6a51",
     "scripts/projections-runner.mjs#markStale": "7266e7c384de",
-    "scripts/projections-runner.mjs#projections": "2a6a3721b04c",
-    "models/projections-watch.tla.ts": "8887dcdc6e90"
+    "scripts/projections-runner.mjs#projections": "a3c77ec63dd1",
+    "models/projections-watch.tla.ts": "77b82d41da70"
   },
   "reservations": {
     "src/control/reservations.ts#updateReservation": "b2d57b11e501",
