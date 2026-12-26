@@ -144,6 +144,6 @@ export function runBridgeMessage(msg: BridgeMessage, frame: HTMLIFrameElement | 
 
 export async function sendCardAsset(card: Window | null, path: string): Promise<void> {
   const res = await fetch(`${apiBase()}${path}`).catch(() => null);
-  if (!res?.ok || !/^(?:image|video)\//.test(res.headers.get("content-type") ?? "")) return;
+  if (!res?.ok || !/^(?:image\/|video\/|text\/plain)/.test(res.headers.get("content-type") ?? "")) return;
   card?.postMessage({ type: "desk:asset", path, blob: await res.blob() }, "*");
 }

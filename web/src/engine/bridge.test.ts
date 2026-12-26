@@ -133,9 +133,10 @@ describe("card asset handoff", () => {
     }
   });
 
-  it("posts an image or video back to the card, and nothing for other files or failures", async () => {
+  it("posts an image, video or text file back to the card, and nothing for other files or failures", async () => {
     const replies: Record<string, () => Promise<Response>> = {
       "/a/clip.mp4": async () => new Response("clip", { headers: { "content-type": "video/mp4" } }),
+      "/a/page.txt": async () => new Response("page", { headers: { "content-type": "text/plain; charset=utf-8" } }),
       "/a/notes.json": async () => new Response("{}", { headers: { "content-type": "application/json" } }),
       "/a/gone.png": async () => new Response("", { status: 404, headers: { "content-type": "image/png" } }),
       "/a/offline.png": async () => Promise.reject(new TypeError("offline")),
@@ -143,7 +144,9 @@ describe("card asset handoff", () => {
     vi.stubGlobal("fetch", (path: string) => replies[path]!());
     const postMessage = vi.fn();
     for (const path of Object.keys(replies)) await sendCardAsset({ postMessage } as unknown as Window, path);
-    expect(postMessage.mock.calls).toEqual([[{ type: "desk:asset", path: "/a/clip.mp4", blob: expect.any(Blob) }, "*"]]);
+    expect(postMessage.mock.calls).toEqual(
+      ["/a/clip.mp4", "/a/page.txt"].map((path) => [{ type: "desk:asset", path, blob: expect.any(Blob) }, "*"]),
+    );
     expect(await postMessage.mock.calls[0]![0].blob.text()).toBe("clip");
   });
 });

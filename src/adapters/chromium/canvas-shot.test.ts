@@ -265,7 +265,7 @@ it("serves only local raster image requests without hitting any origin or follow
   const dir = mkdtempSync(join(tmpdir(), "draugh-crop-"));
   const local = "http://127.0.0.1:4242";
   try {
-    for (const file of ["ok.png", "x.svg", "video.mp4", "unknown", "large.png"])
+    for (const file of ["ok.png", "page.txt", "data.json", "x.svg", "video.mp4", "unknown", "large.png"])
       writeFileSync(join(dir, file), "example");
     symlinkSync("ok.png", join(dir, "link.png"));
     mkdirSync(join(dir, "sub"));
@@ -289,7 +289,8 @@ it("serves only local raster image requests without hitting any origin or follow
         request: () => ({ url: () => url, resourceType: () => resourceType }),
         abort: async (code) => void actions.push(code ?? "abort"),
         continue: async () => void actions.push("network"),
-        fulfill: async ({ body, contentType }) => void actions.push(`${contentType}:${body.length}`),
+        fulfill: async ({ body, contentType, headers }) =>
+          void actions.push(`${contentType}:${body.length}${headers ? JSON.stringify(headers) : ""}`),
       });
       return actions.pop();
     };
@@ -297,6 +298,13 @@ it("serves only local raster image requests without hitting any origin or follow
     expect(await fire("https://capture.invalid/a/ok.png")).toBe("image/png:7");
     expect(await fire(local + "/a/ok.png", "fetch")).toBe("blockedbyclient");
     expect(await fire("https://outside.invalid/a/ok.png")).toBe("blockedbyclient");
+    expect(await fire("https://capture.invalid/a/page.txt", "fetch")).toBe(
+      'text/plain:7{"Access-Control-Allow-Origin":"*"}',
+    );
+    expect(await fire(local + "/a/ok.png", "document")).toBe("blockedbyclient");
+    expect(await fire(local + "/a/page.txt", "document")).toBe("blockedbyclient");
+    expect(await fire(local + "/a/page.txt")).toBe("blockedbyclient");
+    expect(await fire(local + "/a/data.json", "fetch")).toBe("blockedbyclient");
     for (const path of [
       "/v1/marks",
       "/b/ok.png",

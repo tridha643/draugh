@@ -294,6 +294,22 @@ describe("Card layout in Chromium", () => {
     expect(empty.png).toBeUndefined();
     expect(empty.cropOmitted).toBe("no visible area");
   });
+
+  it("takes a picture once a Card that draws after loading says it is done", async () => {
+    const drawsLater = (mark: string) =>
+      `<body style="margin:0"><p ${mark}></p><script>setTimeout(() => {
+        document.body.style.background = "red";
+        document.querySelector("p").removeAttribute("data-draugh-loading");
+      }, 400)</script>`;
+    const shot = (html: string) => renderer.render({ html, width: 40, height: 40 });
+    const nested = (html: string) => `<iframe srcdoc='${html.replaceAll("'", "&#39;")}'></iframe>`;
+    const red = await shot(`<body style="background:red">`);
+    expect(await shot(drawsLater("data-draugh-loading"))).toEqual(red);
+    expect(await shot(drawsLater(""))).not.toEqual(red);
+    expect(await shot(nested(drawsLater("data-draugh-loading")))).toEqual(
+      await shot(nested(`<body style="margin:0;background:red"><p></p>`)),
+    );
+  });
 });
 
 it("includes the last allowed byte of the PNG and rejects the first byte over budget", async () => {

@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -10,6 +10,10 @@ import { publish } from "./projections-card.mjs";
 import { projections } from "./projections-runner.mjs";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original();
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) };
+});
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
 vi.mock("./projections-card.mjs", () => ({ publish: vi.fn() }));
 
@@ -163,12 +167,42 @@ test("accepts exactly 16 MiB and rejects larger comparisons before validation", 
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
+test("reads a comparison from standard input", async () => {
+  spawnSync.mockReturnValue({ status: 0 });
+  readFileSync.mockReturnValueOnce(Buffer.from(JSON.stringify(doc)));
+  await projections([...ids, "--file", "-"]);
+  expect(readFileSync).toHaveBeenLastCalledWith(0);
+  expect(publish).toHaveBeenCalledWith(expect.anything(), doc);
+});
+
 test("surfaces startup errors and diagnostics from the saved comparison validator", async () => {
   const args = file();
   spawnSync.mockReturnValueOnce({ error: missing }).mockReturnValueOnce({ status: 1, stderr: "bad digest\n" });
   await expect(projections(args)).rejects.toBe(missing);
   await expect(projections(args)).rejects.toThrow("Invalid saved comparison: bad digest");
   expect(publish).not.toHaveBeenCalled();
+});
+
+test("draws the page from the comparison with the CLI and removes its temporary files", async () => {
+  let dir;
+  spawnSync.mockReturnValueOnce({ status: 0 }).mockImplementationOnce((bin, args, options) => {
+    expect(bin).toBe("projections");
+    expect(args).toEqual(["show", "--from", expect.any(String), "--pr-artifact", expect.any(String)]);
+    expect(options.env).not.toHaveProperty("DRAUGH_TOKEN");
+    expect(JSON.parse(readFileSync(args[2], "utf8"))).toEqual(doc);
+    expect(options).toMatchObject({ encoding: "utf8", timeout: 60000, stdio: ["ignore", "ignore", "pipe"] });
+    dir = dirname(args[4]);
+    expect(basename(dir)).toMatch(/^draugh-projection-/);
+    writeFileSync(args[4], "<p>page</p>");
+    return { status: 0 };
+  });
+  await projections(file());
+  const { draw } = publish.mock.calls[0][0];
+  expect(draw(doc)).toBe("<p>page</p>");
+  expect(existsSync(dir)).toBe(false);
+  spawnSync.mockReturnValueOnce({ error: missing }).mockReturnValueOnce({ status: 2, stderr: "unexpected argument\n" });
+  expect(() => draw(doc)).toThrow(missing);
+  expect(() => draw(doc)).toThrow("Projections could not draw the page: unexpected argument");
 });
 
 test("uses untrusted stdio, polls the job and verifies the working tree before publishing", async () => {
