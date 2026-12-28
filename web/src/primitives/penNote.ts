@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from "../engine/device";
+import { isSafari, prefersReducedMotion } from "../engine/device";
 import type { AnchorRect } from "../engine/elementCaps";
 import type { LiveZoom } from "../engine/liveZoom";
 import type { InkPoint } from "../types";
@@ -13,16 +13,25 @@ const START_MS = 280;
 const LIFT_MS = 50;
 const RING_MS = 420;
 const FADE_MS = 240;
+const FOLLOW_MS = 100;
+
+interface CircledElement {
+  readonly at: AnchorRect;
+  readonly follow: () => Promise<AnchorRect | null>;
+  readonly holdsNote: boolean;
+}
 
 export interface PenNote {
   readonly lines: readonly string[];
   readonly spoken: string;
-  readonly circled?: AnchorRect | null;
+  readonly circled?: CircledElement | null;
 }
 
 export const penNoteHeight = (lineCount: number): number => TEXT_TOP_PX + LINE_PX * lineCount;
 
 const FRAMES_TO_WAIT = 120;
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 // why: a new Card can reach the page some frames after the server has saved it.
 export async function cardElement(world: Element | null, cardId: string): Promise<Element | null> {
@@ -95,29 +104,64 @@ function writeLines(svg: SVGElement, lines: readonly string[]): PenMove[] {
 }
 
 const RING_STEPS = 48;
+const RING_GAP = 4;
+const RING_DRIFT = 0.08;
+const RING_WIDEST = 1.12;
 
 function ringPath({ x, y, w, h }: AnchorRect): string {
   const squircle = (value: number) => Math.sign(value) * Math.sqrt(Math.abs(value));
   const points = Array.from({ length: RING_STEPS + 1 }, (_, i) => {
     const turn = i / RING_STEPS;
     const angle = -2 + turn * 6.7;
-    const drift = 1.04 + turn * 0.08;
-    const px = x + w / 2 + squircle(Math.cos(angle)) * (w / 2 + 4) * drift;
-    const py = y + h / 2 + squircle(Math.sin(angle)) * (h / 2 + 4) * drift;
+    const drift = RING_WIDEST - (1 - turn) * RING_DRIFT;
+    const px = x + w / 2 + squircle(Math.cos(angle)) * (w / 2 + RING_GAP) * drift;
+    const py = y + h / 2 + squircle(Math.sin(angle)) * (h / 2 + RING_GAP) * drift;
     return `${px.toFixed(1)} ${py.toFixed(1)}`;
   });
   return `M${points.join("L")}`;
 }
 
-function drawRing(card: Element, circled: AnchorRect, isStill: boolean): SVGElement {
+function drawRing(card: Element, { at, follow }: CircledElement, isStill: boolean): SVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", "pen-ring");
   svg.setAttribute("aria-hidden", "true");
   card.append(svg);
   // why: the gap is longer than the path, or the round cap leaves a dot before the pen lands.
-  const path = svgChild(svg, "path", { d: ringPath(circled), pathLength: 1, "stroke-dasharray": "1 1.2" });
+  const path = svgChild(svg, "path", { d: ringPath(at), pathLength: 1, "stroke-dasharray": "1 1.2" });
   if (!isStill) path.animate([{ strokeDashoffset: 1.05 }, { strokeDashoffset: 0 }], { delay: START_MS, duration: RING_MS, easing: "ease-in-out", fill: "both" });
+  void followElement(svg, follow);
   return svg;
+}
+
+async function followElement(ring: SVGElement, follow: CircledElement["follow"]): Promise<void> {
+  while (ring.isConnected) {
+    await wait(FOLLOW_MS);
+    const at = await follow();
+    ring.style.visibility = at ? "" : "hidden";
+    if (at) ring.firstElementChild?.setAttribute("d", ringPath(at));
+  }
+}
+
+function putUnderRing(note: HTMLElement, { x, y, w, h }: AnchorRect): void {
+  note.setAttribute("data-under-ring", "");
+  note.style.setProperty("--ring-middle", `${x + w / 2}px`);
+  note.style.top = `${y + h / 2 + (h / 2 + RING_GAP) * RING_WIDEST + RING_GAP}px`;
+}
+
+function writeInTurn(svg: SVGElement, lines: readonly string[], maskId: string, startMs: number, isStill: boolean): number {
+  let delay = startMs;
+  for (const [i, { ink, route, ms }] of writeLines(svg, lines).entries()) {
+    if (!isStill) revealAlongRoute(ink, route, `${maskId}-${i}`, { delay, duration: ms });
+    delay += ms;
+  }
+  return delay;
+}
+
+async function fadeOut(parts: readonly Element[], isStill: boolean): Promise<void> {
+  // why: in Safari one fade inside the Board can run the tab out of memory.
+  if (isStill || isSafari()) return;
+  const fades = parts.map((part) => part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, easing: "ease-out" }).finished);
+  await Promise.all(fades).catch(() => undefined);
 }
 
 export async function writePenNote(card: Element, zoom: LiveZoom, { lines, spoken, circled }: PenNote): Promise<void> {
@@ -142,17 +186,14 @@ export async function writePenNote(card: Element, zoom: LiveZoom, { lines, spoke
   };
   keepSize();
   const stopKeepingSize = zoom.subscribe(keepSize);
+  if (circled?.holdsNote) putUnderRing(note, circled.at);
   card.append(note);
   note.append(said, svg);
 
-  let delay = START_MS + (ring ? RING_MS : 0);
-  for (const [i, { ink, route, ms }] of writeLines(svg, lines).entries()) {
-    if (!isStill) revealAlongRoute(ink, route, `pen-note-${card.getAttribute("data-card-id")}-${i}`, { delay, duration: ms });
-    delay += ms;
-  }
-  const holdMs = 2400 + 40 * letters.length;
-  const fades = parts.map((part) => part.animate([{ opacity: 1 }, { opacity: isStill ? 1 : 0 }], { delay: delay + holdMs, duration: FADE_MS, easing: "ease-out" }).finished);
-  await Promise.all(fades).catch(() => undefined);
+  const writtenMs = writeInTurn(svg, lines, `pen-note-${card.getAttribute("data-card-id")}`, START_MS + (ring ? RING_MS : 0), isStill);
+  note.style.setProperty("--note-w", `${note.offsetWidth}px`);
+  await wait(writtenMs + 2400 + 40 * letters.length);
+  await fadeOut(parts, isStill);
   stopKeepingSize();
   for (const part of parts) part.remove();
 }

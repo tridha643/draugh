@@ -1,7 +1,7 @@
 import { isObj } from "../loose";
 import { readString, toArray } from "./wireFields";
 
-interface PenStep {
+export interface PenStep {
   readonly cardId: string;
   readonly text: string;
   readonly selector: string;
