@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { edgeLookFromPrefs } from "../engine/arrowPrefs";
+import { phoneInsets } from "../engine/camera";
 import { GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
 import { edgeId } from "../engine/edgeGeometry";
 import { bringToFront } from "../engine/cardMoves";
@@ -16,6 +17,9 @@ import { useFileDrops, type FileDrops } from "./useFileDrops";
 import { useMediaCards } from "./useMediaCards";
 import { useSelectionClipboard } from "./useSelectionClipboard";
 import { useTextCards } from "./useTextCards";
+
+// why: the Card props panel opens on the right and would cover the forked Card.
+const PROPS_PANEL_ROOM = 240;
 
 export interface CardInsertionsController extends AgentRequests, FileDrops {
   readonly connectCards: (from: string, to: string) => void;
@@ -86,7 +90,8 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
           showToast("Couldn’t fork that card");
           return;
         }
-        const pair = unionBoundsOrNull([source.frame, fork.frame]);
+        const panelRoom = draft && !phoneInsets(cameraController.viewport) ? PROPS_PANEL_ROOM : 0;
+        const pair = unionBoundsOrNull([source.frame, { ...fork.frame, w: fork.frame.w + panelRoom }]);
         const view = cameraController.viewportWorld();
         const isInView = pair && containsPoint(view, pair) && containsPoint(view, { x: pair.x + pair.w, y: pair.y + pair.h });
         if (pair && !isInView) cameraController.glideToBounds(pair, undefined, GLIDE_OMEGA_AUTO);
