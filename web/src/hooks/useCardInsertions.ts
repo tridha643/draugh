@@ -20,6 +20,8 @@ import { useTextCards } from "./useTextCards";
 
 // why: the Card props panel opens on the right and would cover the forked Card.
 const PROPS_PANEL_ROOM = 240;
+// why: the note is written below the copy, and near the top edge its toolbar would drop down onto the note.
+const FORK_NOTE_ROOM = 120;
 
 export interface CardInsertionsController extends AgentRequests, FileDrops {
   readonly connectCards: (from: string, to: string) => void;
@@ -30,7 +32,7 @@ export interface CardInsertionsController extends AgentRequests, FileDrops {
 }
 
 export function useCardInsertions(options: CardInsertionOptions): CardInsertionsController {
-  const { stateRef, cameraController, selectionState, arrowPrefsRef, showToast } = options;
+  const { stateRef, worldRef, cameraController, selectionState, arrowPrefsRef, showToast } = options;
   const { setSelection } = selectionState;
 
   const addLocalCard = useCallback(
@@ -85,20 +87,26 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
       const source = boardState.present().cards.find((card) => card.id === cardId);
       if (!source) return;
       const draft = propsDrafts.get(cardId);
-      void boardState.client.forkCard(cardId, draft?.rev === source.rev ? draft : undefined).then((fork) => {
+      const tried = draft?.rev === source.rev ? draft : undefined;
+      void boardState.client.forkCard(cardId, tried).then((fork) => {
         if (!fork) {
           showToast("Couldn’t fork that card");
           return;
         }
         const panelRoom = draft && !phoneInsets(cameraController.viewport) ? PROPS_PANEL_ROOM : 0;
-        const pair = unionBoundsOrNull([source.frame, { ...fork.frame, w: fork.frame.w + panelRoom }]);
+        const noteRoom = tried ? FORK_NOTE_ROOM : 0;
+        const { x, y, w, h } = fork.frame;
+        const pair = unionBoundsOrNull([source.frame, { x, y: y - noteRoom, w: w + panelRoom, h: h + 2 * noteRoom }]);
         const view = cameraController.viewportWorld();
         const isInView = pair && containsPoint(view, pair) && containsPoint(view, { x: pair.x + pair.w, y: pair.y + pair.h });
         if (pair && !isInView) cameraController.glideToBounds(pair, undefined, GLIDE_OMEGA_AUTO);
-        void boardState.refresh().then(() => setSelection(new Set([fork.id])));
+        void boardState.refresh().then(async () => {
+          setSelection(new Set([fork.id]));
+          if (tried) await (await import("../primitives/forkNote")).showForkNote(worldRef.current, cameraController.liveZoom, fork.id, tried.declaration, tried.values);
+        });
       });
     },
-    [cameraController, setSelection, showToast, stateRef],
+    [cameraController, setSelection, showToast, stateRef, worldRef],
   );
 
   const fileDrops = useFileDrops(options, mediaCards, textCards);
