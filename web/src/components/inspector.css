@@ -16,7 +16,12 @@
   font: 400 13px/1.4 var(--sans);
   outline: none;
 }
-.app:has(> .inspector) .card-props {
+.inspector[data-aside] {
+  right: auto;
+  left: calc(var(--stage-left) + 8px);
+}
+.app:has(> .inspector) .card-props,
+.app:has(> .inspector[data-aside]) .rig-tb-host {
   display: none;
 }
 .inspector :is(h2, h3, p, figure) {
@@ -24,7 +29,7 @@
 }
 .inspector header {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr auto auto;
   align-items: center;
   gap: 2px 8px;
   padding: 10px 8px 10px 14px;
@@ -187,7 +192,13 @@
     left: 8px;
     width: auto;
     max-width: none;
-    max-height: 45dvh;
+    max-height: 40dvh;
+  }
+  .inspector[data-aside] {
+    top: calc(58px + env(safe-area-inset-top));
+    right: 8px;
+    bottom: auto;
+    left: 8px;
   }
   /* why: the panel would cover the element to measure to. */
   .inspector[data-measuring] :is(.inspector__space, section, footer) {

@@ -160,6 +160,9 @@ export const RiggingBox = memo(
   const cy = b.y + b.h / 2;
   const rotatable = shownShapes.length > 0;
   const stemTop = b.y - sizes.stemPx / z;
+  // why: a finger-sized top handle covers the buttons above a Card, and the corners still resize it.
+  const hidesTop = sizes === TOUCH_HANDLES && shownCards.length === 1 && shownShapes.length === 0;
+  const boxHandles = shownBoxHandles(b.w * z, b.h * z, sizes).filter((h) => h !== "n" || !hidesTop);
   const deg = (rotation * 180) / Math.PI;
   const flat = { bounds: b, rotation: 0 };
   const handle = (h: BoxHandle): ReactElement => {
@@ -174,7 +177,7 @@ export const RiggingBox = memo(
       <g transform={rotation === 0 ? undefined : `rotate(${deg} ${cx} ${cy})`}>
         <rect className="rig-box" x={b.x} y={b.y} width={b.w} height={b.h} rx={3 / z} />
         {rotatable && <line className="rig-stem" x1={cx} y1={b.y} x2={cx} y2={stemTop} />}
-        {shownBoxHandles(b.w * z, b.h * z, sizes).map(handle)}
+        {boxHandles.map(handle)}
         {rotatable && <Handle handle="rotate" x={cx} y={stemTop} z={z} sizes={sizes} round rotation={rotation} onPointerDown={onHandlePointerDown} />}
       </g>
       {readoutText &&

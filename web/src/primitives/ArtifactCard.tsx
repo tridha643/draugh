@@ -14,7 +14,7 @@ import { IconButton } from "./icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
 import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
-import { useTextEdit } from "./useTextEdit";
+import { useElementTools } from "./useElementTools";
 import { useShownProps } from "./useShownProps";
 
 const CardPropsPanel = lazy(() => import("./CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
@@ -81,7 +81,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
   const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
-  const edit = useTextEdit(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onMark, onApplied, onNotify });
+  const tools = useElementTools(card, { client, inspecting, previewing: !!past, onInspect, onPicked, onMark, onApplied, onNotify });
   const { x, y, w, h } = card.frame;
   const overflows = isOverflowing(h, measuredH);
   const png = useCardSnapshot(card, {
@@ -113,9 +113,9 @@ export const ArtifactCard = memo(function ArtifactCard({
     },
     onPicked: (picked, switching) => {
       const rev = past ? past.rev : card.rev;
-      if (switching || !rev) return edit.pick(picked, switching);
+      if (switching || !rev) return tools.pick(picked, switching);
       const view = shownView(rev, props?.spec, propsDrafts.get(card.id));
-      edit.pick({ ...picked, element: { ...picked.element, view } }, switching);
+      tools.pick({ ...picked, element: { ...picked.element, view } }, switching);
     },
     onInspectCancel: () => {
       if (inspecting) onInspect(null);
@@ -125,7 +125,6 @@ export const ArtifactCard = memo(function ArtifactCard({
   });
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
   const orphaned = card.component !== undefined && mainRev === undefined;
-  const canInspect = card.kind === "html";
 
   // why: a page reports its scroll position only once it scrolls, so a page that opens again needs its range set here.
   useEffect(() => {
@@ -161,7 +160,7 @@ export const ArtifactCard = memo(function ArtifactCard({
         </Suspense>,
         panelHost,
       )}
-      {edit.editor}
+      {tools.editor}
       <div className="card-chrome">
         <span className="card-ident">
           <span className="card-label">
@@ -180,15 +179,7 @@ export const ArtifactCard = memo(function ArtifactCard({
               onClick={png.toggle}
             />
           )}
-          {edit.button}
-          {canInspect && (
-            <IconButton
-              icon="inspect"
-              label={inspecting ? "Stop inspecting" : "Inspect element"}
-              active={inspecting}
-              onClick={() => onInspect(inspecting ? null : card.id)}
-            />
-          )}
+          {tools.buttons}
           <ShareMenu card={card} client={client} getShareUrl={() => sandboxUrl(card, livePalette(), previewSha ?? undefined)} png={png.available} onNotify={onNotify} />
           <IconButton icon="fork" label="Fork variant" onClick={() => onFork(card.id)} />
           <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />

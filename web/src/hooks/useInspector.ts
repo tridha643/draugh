@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { PickedElement } from "../engine/bridge";
 import { mainRevOf } from "../engine/cardOrder";
+import { findNote } from "../engine/notes";
 import { staleReason, type Inspection } from "../engine/staleInspection";
 import type { BoardStateHandle } from "./boardStateHandle";
 import type { SelectionController } from "./useSelectionState";
@@ -23,7 +24,7 @@ function isOutOfDate(shown: Inspection, { palette, present }: BoardStateHandle):
 
 export function useInspector(
   stateRef: React.RefObject<BoardStateHandle>,
-  { inspectId, setInspectId }: Pick<SelectionController, "inspectId" | "setInspectId">,
+  { inspectId, setInspectId, editingNote, focusMark }: Pick<SelectionController, "inspectId" | "setInspectId" | "editingNote" | "focusMark">,
   addNote: (cardId: string, picked: PickedElement) => void,
 ): InspectorController {
   const [inspection, setInspection] = useState<Inspection | null>(null);
@@ -67,5 +68,9 @@ export function useInspector(
     onClose();
   }, [addNote, onClose, stateRef]);
 
-  return { inspection, inspectedId: inspection?.cardId ?? null, onInspect, onPicked, onMeasure, onAddNote, onClose };
+  const openNote = findNote(stateRef.current.board.marks, editingNote ?? focusMark ?? "");
+  // why: the page outlines the picked element only while its Card counts as inspected, and a new pick must start without one.
+  const commentedId = inspectId === null && openNote?.element ? openNote.cardId : null;
+
+  return { inspection, inspectedId: inspection?.cardId ?? commentedId, onInspect, onPicked, onMeasure, onAddNote, onClose };
 }

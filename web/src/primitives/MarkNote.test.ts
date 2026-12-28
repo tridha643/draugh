@@ -315,3 +315,12 @@ describe("sticky note replies", () => {
     expect(more()?.textContent).toBe("Show less");
   });
 });
+
+it.each([
+  ["Reserve seat", "Comment on “Reserve seat”"],
+  ["Reserve two seats on the first train out", "Comment on “Reserve two seats on the fi…”"],
+  ["", "Comment on <button>"],
+])("says which element an empty note is about: %s", (textSnippet, prompt) => {
+  const element = { selector: "#buy", tag: "button", textSnippet, outerHtmlSnippet: "" };
+  expect(mount({ ...FRESH, element }).text.placeholder).toBe(prompt);
+});

@@ -235,6 +235,31 @@ it("uses the left margin when another card blocks the right margin", () => {
   expect((find(".mark-note") as HTMLElement).style.transform).toBe("translate(-140px, 150px)");
 });
 
+it("puts a comment on an element in the free margin, outlines that element while writing, and stops picking on a click elsewhere", async () => {
+  server = { ...server, seq: 2, cards: server.cards.map((c) => ({ ...c, kind: "html" })) };
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => find('[aria-label="Comment on an element"]'));
+  const comment = () => flushSync(() => find('.card[data-card-id="a"] [aria-label="Comment on an element"]').dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const orders = () => source.postMessage.mock.calls.map(([message]) => message).filter(({ type }) => type === "desk:inspect");
+  document.body.append(host);
+  await vi.waitFor(() => expect(host.querySelector('iframe[title="a"]')).not.toBeNull());
+  comment();
+  expect(orders().at(-1)).toMatchObject({ enabled: true, keep: false });
+  point(".canvas", "pointerdown", 700, 600);
+  point(".canvas", "pointerup", 700, 600);
+  expect(orders().at(-1)).toMatchObject({ enabled: false, keep: false });
+  comment();
+  const picked = { type: "desk:element-picked", selector: "#buy", tag: "button", textSnippet: "Reserve seat", rect: { x: 10, y: 40, w: 80, h: 30 } };
+  flushSync(() => window.dispatchEvent(new MessageEvent("message", { data: picked, source: source as unknown as Window, origin: "null" })));
+  const text = find(".mark-note textarea") as HTMLTextAreaElement;
+  expect((find(".mark-note") as HTMLElement).style.transform).toBe("translate(-140px, 140px)");
+  expect([document.activeElement, text.placeholder]).toEqual([text, "Comment on “Reserve seat”"]);
+  expect(orders().at(-1)).toMatchObject({ enabled: false, keep: true });
+  flushSync(() => text.blur());
+  expect(orders().at(-1)).toMatchObject({ enabled: false, keep: false });
+  host.remove();
+});
+
 it.each([false, true])("keeps a highlighted section and note in place after resize (include card: %s)", async (includeCard) => {
   const sectionAnchor = { selector: "body", offsetX: 20, offsetY: 20, fallbackDocX: 20, fallbackDocY: 20 };
   const shape = { ...box("highlight", 120), x1: 120, x2: 220, cardId: "a", sectionAnchor };

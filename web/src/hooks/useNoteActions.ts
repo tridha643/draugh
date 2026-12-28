@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
-import { clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
+import { NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
 import { findNote, isLocalNoteId } from "../engine/notes";
 import { isUnsentNote } from "../engine/sentNotes";
 import { toneField } from "../engine/noteTone";
@@ -12,7 +12,7 @@ import type { Board, InkShape, Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { queryNoteEl } from "./canvasElements";
 import { NO_NOTES } from "./emptyCollections";
-import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, newNoteSpot, PICKED_NOTE_DX } from "./newNotes";
+import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, newNoteSpot, noteSpotBeside } from "./newNotes";
 import type { SelectionController } from "./useSelectionState";
 import type { BoardStateHandle } from "./boardStateHandle";
 import { useNoteTone, type NoteToneController } from "./useNoteTone";
@@ -138,8 +138,9 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         if (editing) return key;
         return previous === key ? null : previous;
       });
+      if (!editing) setFocusMark((current) => (current === key ? null : current));
     },
-    [setEditingNote],
+    [setEditingNote, setFocusMark],
   );
 
   const onResolve = useCallback(
@@ -172,10 +173,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       const card = present.cards.find((candidate) => candidate.id === cardId);
       if (!card) return;
       const offsetY = Math.min(Math.max(0, picked.rect.y), Math.max(0, card.frame.h - 40));
-      const spot = clearNoteSpot(
-        { x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y + offsetY },
-        noteObstacles(present),
-      );
+      const spot = noteSpotBeside(card.frame, { x: card.frame.x, y: card.frame.y + offsetY }, noteObstacles(present));
       const mark: Mark = {
         ...openNoteMark(present.marks, cardId, { text: "", ...noteOffsetAt(card.frame, spot) }),
         element: picked.element,

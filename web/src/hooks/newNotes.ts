@@ -27,7 +27,7 @@ export function newNoteSpot(board: Board, world: Point, shape: InkShape | undefi
   return noteSpotBeside(host?.frame ?? target, world, taken);
 }
 
-function noteSpotBeside(box: Bounds, world: Point, taken: readonly Bounds[]): Point {
+export function noteSpotBeside(box: Bounds, world: Point, taken: readonly Bounds[]): Point {
   const onObject = (box.w === 0 && box.h === 0) || containsPoint(box, world);
   if (!onObject) return world;
   const y =
