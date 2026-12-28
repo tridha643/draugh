@@ -113,6 +113,8 @@ export function startSelectGesture(
     return;
   }
   if (sel.selectedFrame !== null) sel.setSelectedFrame(null);
+  const cardId = cardIdAt(target);
+  if (sel.inspectId !== null && sel.inspectId !== cardId) sel.setInspectId(null);
 
   const zoom = ctx.camera.z;
   const { anchored, resolvedBoard } = ctx.sectionAnchors;
@@ -122,7 +124,6 @@ export function startSelectGesture(
     handleSelectInk(ctx, event, hitInk, world);
     return;
   }
-  const cardId = cardIdAt(target);
   if (cardId) {
     handleSelectCard(ctx, event, cardId, world);
     return;

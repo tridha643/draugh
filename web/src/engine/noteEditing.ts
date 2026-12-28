@@ -29,6 +29,7 @@ export function noteEditOutcome(e: {
   readonly touched: boolean;
 }): NoteEditOutcome {
   if (e.via === "cancel") return e.committed || !e.fresh ? { kind: "keep", text: e.committed } : { kind: "discard" };
+  if (!e.text && e.fresh) return { kind: "discard" };
   if (e.text || e.saved) return { kind: "keep", text: e.text };
   return e.via === "blur" && e.touched ? { kind: "keep", text: "" } : { kind: "discard" };
 }

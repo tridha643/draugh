@@ -2,9 +2,10 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLiveZoom } from "../engine/liveZoom";
 import type { RigShape } from "../engine/rigShapes";
+import type { Card } from "../types";
 import { RiggingBox } from "./RiggingBox";
 import { SelectionOverlay } from "./WorldOverlays";
 
@@ -62,4 +63,18 @@ describe("live-zoom selection chrome", () => {
     expect(calls).toBe(1);
     expect(zoom.get()).toBe(3);
   });
+});
+
+it("leaves out the top handle over one Card on a touch screen, where it would cover the Card's buttons", () => {
+  const handles = (count: number) => {
+    const cards = Array.from({ length: count }, (_, i): Card => ({ id: `c${i}`, kind: "html", title: "", rev: 1, order: i, frame: { x: 0, y: 0, w: 400, h: 200 } }));
+    const el = mount(createElement(RiggingBox, { cards, shapes: [], zoom: createLiveZoom(1) }));
+    return [...el.querySelectorAll("[data-rig-handle]")].map((handle) => handle.getAttribute("data-rig-handle"));
+  };
+  expect(handles(1)).toContain("n");
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  expect(handles(1)).not.toContain("n");
+  expect(handles(1)).toContain("nw");
+  expect(handles(2)).toContain("n");
+  vi.unstubAllGlobals();
 });

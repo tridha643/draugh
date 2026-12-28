@@ -136,12 +136,13 @@ export const MarkNote = memo(function MarkNote({
           onSend={onSend}
           onPointerDown={onHeadPointerDown}
         />
+        {mark.element && <div className="mark-note__element" title={mark.element.selector}>{mark.element.textSnippet || `<${mark.element.tag}>`}</div>}
         <textarea
           ref={textRef}
           className="mark-note__text"
           rows={1}
           defaultValue={text}
-          placeholder="write a note…"
+          placeholder={mark.element ? "write a comment…" : "write a note…"}
           aria-label={`${mark.label} note`}
           spellCheck={false}
           onInput={(e) => {

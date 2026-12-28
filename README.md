@@ -44,7 +44,7 @@ draugh put rail-demo - --kind html --title "Seat reservation" <<'HTML'
 HTML
 ```
 
-1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**. In the panel, click **Add note**.
+1. Hover over **Seat reservation**, choose **Comment on an element**, and click **Reserve seat**.
 2. Write “Show the fare on the button and use rail green.” Click **Send to agent** to submit the review.
 3. Run `draugh marks --open --json` in the same terminal to see the note and the element it targets.
 
@@ -139,7 +139,7 @@ projections compare main --projection prisma-schema --json | \
   draugh projections --board main --card schema --file -
 ```
 
-The Card holds the projection’s own UI. Double-click to use it. To mark an item, select it, then use **Inspect element**. Custom renderers use a built-in one.
+The Card holds the projection’s own UI. Double-click to use it. To mark an item, select it, then use **Comment on an element**. Custom renderers use a built-in one.
 
 The watcher never runs repository code. For those that do, pipe in `projections compare … --trust --json`. The Board stores the full comparison (16 MiB limit). Review it first. Comments and approvals stay on GitHub.
 

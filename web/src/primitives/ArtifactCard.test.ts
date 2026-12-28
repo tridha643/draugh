@@ -825,4 +825,45 @@ describe("editing static text", () => {
     await client.replay();
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it("comments on the clicked element without opening the inspector, and saves one note for two quick picks", () => {
+    const { client, mark, inspect } = setup();
+    mark.mockImplementation(() => root.render(createElement(ArtifactCard, renderCard(client, "plan", 1).props)));
+    click("Comment on an element");
+    expect(button("Cancel comment")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Inspect element")?.getAttribute("aria-pressed")).toBeNull();
+    const { contentWindow: source } = host.querySelector("iframe")!;
+    for (const selector of ["h1", "h2"]) window.dispatchEvent(new MessageEvent("message", { source, origin: "null", data: { ...pick, selector } }));
+    expect(mark).toHaveBeenCalledExactlyOnceWith("plan", expect.objectContaining({ element: expect.objectContaining({ selector: "h1" }) }));
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
+  it("cancels a comment, or turns it into an inspection, without leaving a note", () => {
+    const { mark, inspect } = setup();
+    click("Comment on an element");
+    click("Cancel comment");
+    bridge(pick);
+    click("Comment on an element");
+    click("Inspect element");
+    bridge(pick);
+    expect(mark).not.toHaveBeenCalled();
+    expect(inspect).toHaveBeenCalledOnce();
+  });
+
+  it("leaves no note for a click on a page that is being replaced", () => {
+    const { mark, show } = setup();
+    host.querySelector("iframe")!.dispatchEvent(new Event("load"));
+    click("Comment on an element");
+    show(true, 2);
+    bridge(pick);
+    expect(mark).not.toHaveBeenCalled();
+    expect(button("Comment on an element")).toBeDefined();
+  });
+
+  it("offers Inspect but no comment on a read-only Board", () => {
+    const { client, show } = setup();
+    client.readonly = true;
+    show();
+    expect([button("Comment on an element"), button("Inspect element") !== undefined]).toEqual([undefined, true]);
+  });
 });

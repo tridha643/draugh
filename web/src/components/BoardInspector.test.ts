@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PickedElement } from "../engine/bridge";
 import type { BoardStateHandle } from "../hooks/boardStateHandle";
 import { useInspector, type InspectorController } from "../hooks/useInspector";
-import type { Board, Card } from "../types";
+import type { Board, Card, Tool } from "../types";
 import type { UseKeyboardShortcutsOptions } from "../hooks/keyboardShortcutOptions";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { BoardInspector } from "./BoardInspector";
@@ -21,6 +21,9 @@ let root: Root;
 let inspector: InspectorController;
 let inspecting: string | null;
 let state: BoardStateHandle;
+let tool: Tool;
+let focusMark: string | null;
+let setFocusMark: (id: string | null) => void;
 const stateRef = { get current() { return state; } };
 const addNote = vi.fn();
 const deleteSelection = vi.fn(() => true);
@@ -30,7 +33,10 @@ const writeText = vi.fn(async (_text: string) => undefined);
 function Probe({ diveId }: { readonly diveId: string | null }) {
   const [inspectId, setInspectId] = useState<string | null>(null);
   inspecting = inspectId;
-  inspector = useInspector(stateRef, { inspectId, setInspectId }, addNote);
+  const focus = useState<string | null>(null);
+  [focusMark] = focus;
+  setFocusMark = focus[1];
+  inspector = useInspector(stateRef, { inspectId, setInspectId, focusMark, setFocusMark: focus[1] }, addNote, tool);
   useKeyboardShortcuts({
     diveId, readonlyRef: { current: false }, abortGestureRef: { current: () => false }, gestureRef: { current: null },
     chrome: { searchOpen: false, setPopover: vi.fn(), setSearchQuery: vi.fn() }, setSpaceHeld: vi.fn(), setHoverCardId: vi.fn(), setToolFromKeyboard: vi.fn(),
@@ -57,6 +63,7 @@ const open = async (selector = "h1") => {
 };
 
 beforeEach(() => {
+  tool = "select";
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   show();
@@ -89,7 +96,7 @@ it("keeps Delete and other plain keys from the Card selected behind the panel", 
   await vi.waitFor(() => expect(panel()).toBeNull());
 });
 
-it.each(["Measure to another element", "Add note"])("keeps the keyboard when the Card changes while %s has it", async (name) => {
+it.each(["Measure to another element", "Comment"])("keeps the keyboard when the Card changes while %s has it", async (name) => {
   await open();
   await vi.waitFor(() => expect(document.activeElement).toBe(panel()));
   button(name)!.focus();
@@ -125,14 +132,14 @@ it.each([
 ])("adds no note when the Card was %s just before the click", async (_, change, readonly) => {
   await open();
   changeBoard(change, readonly);
-  act(() => button("Add note")!.click());
+  act(() => button("Comment")!.click());
   expect(addNote).not.toHaveBeenCalled();
 });
 
 it("adds a note only when asked, with the element that was picked", async () => {
   await open();
   expect(addNote).not.toHaveBeenCalled();
-  act(() => button("Add note")!.click());
+  act(() => button("Comment")!.click());
   expect(addNote).toHaveBeenCalledExactlyOnceWith("plan", pick("h1"));
   expect(panel()).toBeNull();
 });
@@ -154,7 +161,7 @@ it("offers a new pick instead of measuring once the Card has a new revision", as
   show({ cards: [{ ...card("plan"), rev: 2 }] });
   expect(panel()!.querySelector('[role="status"]')!.textContent).toContain("This Card is now v2.");
   expect(button("Measure to another element")).toBeUndefined();
-  expect(button("Add note")).toHaveProperty("disabled", true);
+  expect(button("Comment")).toHaveProperty("disabled", true);
   act(() => button("Pick again")!.click());
   expect([inspecting, panel()]).toEqual(["plan", null]);
 });
@@ -186,9 +193,52 @@ it("closes on Escape, but first stops a measurement", async () => {
 it("hides for a deleted Card or a deep dive, and offers no note to someone who can only read", async () => {
   await open();
   show({}, true);
-  expect([button("Add note"), button("Copy for agent") !== undefined]).toEqual([undefined, true]);
+  expect([button("Comment"), button("Copy for agent") !== undefined]).toEqual([undefined, true]);
   show({}, false, "plan");
   expect(panel()).toBeNull();
   show({ cards: [card("other")] });
   expect(panel()).toBeNull();
+});
+
+it("keeps the commented element outlined while its new note is being written, until the next pick", () => {
+  const { element } = pick("h1");
+  const note = { text: "", dx: 0, dy: 0 };
+  show({ marks: [
+    { id: "m1", label: "#m1", cardId: "plan", status: "open", note, element },
+    { id: "m2", label: "#m2", cardId: "plan", status: "open", note },
+  ] });
+  act(() => setFocusMark("m1"));
+  expect(inspector.inspectedId).toBe("plan");
+  act(() => inspector.onInspect("plan", true));
+  expect([inspector.inspectedId, focusMark, inspector.commenting]).toEqual([null, null, true]);
+  act(() => inspector.onInspect("plan"));
+  expect(inspector.commenting).toBe(false);
+  act(() => inspector.onInspect(null));
+  expect(inspector.inspectedId).toBeNull();
+  act(() => setFocusMark("m2"));
+  expect(inspector.inspectedId).toBeNull();
+});
+
+it("stops picking when another drawing tool is chosen", async () => {
+  act(() => inspector.onInspect("plan", true));
+  expect(inspecting).toBe("plan");
+  tool = "note";
+  show();
+  await vi.waitFor(() => expect(inspecting).toBeNull());
+});
+
+it.each([
+  ["moves off the picked element", 900, "true"],
+  ["stays put when the element is clear of it", 100, null],
+])("%s", async (_, x, aside) => {
+  const canvas = document.querySelector("div")!.appendChild(document.createElement("div"));
+  canvas.innerHTML = '<div class="card" data-card-id="plan"><iframe></iframe></div>';
+  const size = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".inspector") ? new DOMRect(800, 0, 280, 500) : new DOMRect(x, 0, 320, 150);
+  });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(640);
+  await open();
+  expect(panel()!.getAttribute("data-aside")).toBe(aside);
+  size.mockRestore();
+  width.mockRestore();
 });

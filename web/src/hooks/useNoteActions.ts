@@ -1,8 +1,8 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
-import { clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
-import { findNote, isLocalNoteId } from "../engine/notes";
+import { NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
+import { findNote, isLocalNoteId, noteKey } from "../engine/notes";
 import { isUnsentNote } from "../engine/sentNotes";
 import { toneField } from "../engine/noteTone";
 import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
@@ -12,7 +12,7 @@ import type { Board, InkShape, Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { queryNoteEl } from "./canvasElements";
 import { NO_NOTES } from "./emptyCollections";
-import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, newNoteSpot, PICKED_NOTE_DX } from "./newNotes";
+import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, newNoteSpot, noteSpotBeside } from "./newNotes";
 import type { SelectionController } from "./useSelectionState";
 import type { BoardStateHandle } from "./boardStateHandle";
 import { useNoteTone, type NoteToneController } from "./useNoteTone";
@@ -84,6 +84,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [stateRef],
   );
 
+  const writtenRef = useRef(new Set<string>());
   const onNoteCommit = useCallback(
     (id: string, raw: string, via: NoteCommitVia, touched: boolean) => {
       const boardState = stateRef.current;
@@ -97,7 +98,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         text: raw.trim(),
         committed: mark.note.text,
         saved,
-        fresh: !saved || mark.clientKey !== undefined,
+        fresh: isNeverWritten(mark, writtenRef.current),
         touched,
       });
 
@@ -138,8 +139,9 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         if (editing) return key;
         return previous === key ? null : previous;
       });
+      if (!editing) setFocusMark((current) => (current === key ? null : current));
     },
-    [setEditingNote],
+    [setEditingNote, setFocusMark],
   );
 
   const onResolve = useCallback(
@@ -172,10 +174,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       const card = present.cards.find((candidate) => candidate.id === cardId);
       if (!card) return;
       const offsetY = Math.min(Math.max(0, picked.rect.y), Math.max(0, card.frame.h - 40));
-      const spot = clearNoteSpot(
-        { x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y + offsetY },
-        noteObstacles(present),
-      );
+      const spot = noteSpotBeside(card.frame, { x: card.frame.x, y: card.frame.y + offsetY }, noteObstacles(present));
       const mark: Mark = {
         ...openNoteMark(present.marks, cardId, { text: "", ...noteOffsetAt(card.frame, spot) }),
         element: picked.element,
@@ -199,6 +198,12 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     onResolveSelectedNote,
     onPicked,
   };
+}
+
+function isNeverWritten(mark: Mark, written: Set<string>): boolean {
+  const key = noteKey(mark);
+  if (mark.note?.text) written.add(key);
+  return !written.has(key) && (isLocalNoteId(mark.id) || mark.clientKey !== undefined);
 }
 
 function spawnTabFollowerNote(

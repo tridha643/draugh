@@ -1,5 +1,5 @@
 import type { Card, MarkElement } from "../types";
-import { elementBadge, elementPasteLines, propsPasteLine } from "./agentPaste";
+import { elementPasteLines, propsPasteLine } from "./agentPaste";
 import type { PickedElement } from "./bridge";
 import type { AnchorRect } from "./elementCaps";
 import type { Inspection } from "./staleInspection";
@@ -28,6 +28,11 @@ const CUT_SHORT = "… (cut short)";
 
 export const roundPx = (n: number): number => Math.round(n * 10) / 10 || 0;
 const px = (n: number): string => `${roundPx(n)}px`;
+
+export function elementBadge(selector: string): string {
+  const last = selector.split(">").at(-1)?.trim() ?? selector;
+  return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
+}
 
 export const elementName = ({ selector, tag }: MarkElement): string => (selector.startsWith("[") ? `<${tag}>` : elementBadge(selector));
 

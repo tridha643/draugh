@@ -10,11 +10,6 @@ export function lineRangeLabel({ start, end }: LineRange): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
-export function elementBadge(selector: string): string {
-  const last = selector.split(">").at(-1)?.trim() ?? selector;
-  return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
-}
-
 export function propsPasteLine({ rev, props }: PropView): string | null {
   return Object.keys(props).length ? `Visible props at v${rev}: ${JSON.stringify(props)}` : null;
 }

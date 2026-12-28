@@ -273,7 +273,7 @@ export const BRIDGE_TEMPLATE = `(() => {
   const placePin = () => {
     if (pinned && !pinned.isConnected) pinned = null;
     if (!pinned) { if (pin) pin.style.display = "none"; return; }
-    pin = pin || overlay("box-sizing:border-box;border:1px dashed ${INSPECT_COLOR};border-radius:2px");
+    pin = pin || overlay("box-sizing:border-box;border:2px solid ${INSPECT_COLOR};border-radius:2px;box-shadow:0 0 0 1px #fff");
     outline(pin, rectOf(pinned));
   };
   const show = (el) => {

@@ -44,3 +44,38 @@ it("keeps the typed text before it sends, and only sends when asked", () => {
   expect(sent).toEqual(["sent"]);
   root.unmount();
 });
+
+it.each([
+  { how: "before its save is answered", id: "local-a", left: [], resolved: [] },
+  { how: "after it is saved", id: "m1", left: ["resolved"], resolved: ["m1"] },
+])("discards a new note left blank $how, and keeps one whose text was cleared", ({ id, left, resolved }) => {
+  const mark = { id, clientKey: "local-a", label: "#m1", cardId: null, status: "open", note: { text: "", dx: 0, dy: 0 } } as const;
+  let board: Board = { cards: [], frames: [], ink: [], edges: [], seq: 1, marks: [mark] };
+  const resolveMark = vi.fn();
+  const stateRef = {
+    current: { client: { resolveMark }, present: () => board, commitBoard: (next: Board) => { board = next; }, endNoteEdit: vi.fn() } as unknown as BoardStateHandle,
+  };
+  let actions: NoteActionsController | undefined;
+  const options = {
+    board, stateRef, worldRef: { current: null }, cameraRef: { current: { x: 0, y: 0, z: 1 } },
+    selectionState: { setFocusMark: vi.fn(), selectionRef: { current: { selectedNotes: new Set() } } },
+    afterCreate: () => true, showToast: vi.fn(),
+  } as unknown as UseNoteActionsOptions;
+  const Probe = () => {
+    actions = useNoteActions(options);
+    return null;
+  };
+  const root = createRoot(document.createElement("div"));
+  flushSync(() => root.render(createElement(Probe)));
+
+  actions!.onNoteCommit(id, "", "blur", false);
+  expect(board.marks.map(({ status }) => status)).toEqual(left);
+  expect(resolveMark.mock.calls.flat()).toEqual(resolved);
+
+  board = { ...board, marks: [mark] };
+  resolveMark.mockClear();
+  for (const text of ["typed", "", ""]) actions!.onNoteCommit(id, text, "blur", true);
+  expect(board.marks).toMatchObject([{ status: "open", note: { text: "" } }]);
+  expect(resolveMark).not.toHaveBeenCalled();
+  root.unmount();
+});

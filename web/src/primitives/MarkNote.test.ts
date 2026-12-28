@@ -315,3 +315,12 @@ describe("sticky note replies", () => {
     expect(more()?.textContent).toBe("Show less");
   });
 });
+
+it.each([
+  ["Reserve seat", "Reserve seat"],
+  ["", "<button>"],
+])("names the element a note is about: %s", (textSnippet, name) => {
+  const element = { selector: "#buy", tag: "button", textSnippet, outerHtmlSnippet: "" };
+  expect(mount({ ...FRESH, element }).text.placeholder).toBe("write a comment…");
+  expect(document.querySelector(".mark-note__element")?.textContent).toBe(name);
+});

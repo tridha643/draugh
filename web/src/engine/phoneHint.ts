@@ -11,6 +11,6 @@ const PHONE_HINTS: Partial<Record<Tool, string>> = {
 const NEEDS_KEYBOARD = /\b(?:Esc|Alt|Shift)\b/;
 
 export function phoneHint(tool: Tool, hint: string | null): string | null {
-  const parts = (SHAPES.includes(tool) ? HOLD_FOR_SHAPES : (PHONE_HINTS[tool] ?? hint ?? "")).split(" · ").filter((part) => !NEEDS_KEYBOARD.test(part));
+  const parts = (SHAPES.includes(tool) ? HOLD_FOR_SHAPES : (PHONE_HINTS[tool] ?? hint ?? "")).replace("Click", "Tap").replace("Esc to cancel", "tap away to cancel").split(" · ").filter((part) => !NEEDS_KEYBOARD.test(part));
   return parts.join(" · ") || null;
 }
