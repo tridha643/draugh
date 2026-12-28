@@ -64,6 +64,8 @@ describe("agent canvas over the wire", () => {
     expect(focusTargetOf(ev({ cardId: "flat" }))).toEqual({ cardId: "flat", bounds: null });
     expect(focusTargetOf(ev({ focus: { bounds: { x: 0, y: 0, w: 0, h: 4 } } }))).toBeNull();
     expect(focusTargetOf(ev({ cardId: "hero" }, "card.written"))).toBeNull();
+    const steps = [{ cardId: "hero", text: "New" }];
+    expect(focusTargetOf(ev({ steps }, "pen.explain"))).toEqual({ cardId: null, bounds: null, steps });
   });
 });
 

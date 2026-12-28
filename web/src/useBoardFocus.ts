@@ -17,6 +17,7 @@ const isSameCamera = (a: Camera, b: Camera): boolean => Math.hypot(a.x - b.x, a.
 
 export function useBoardFocus({
   stateRef,
+  worldRef,
   cameraController,
   selectionState,
   gestureRef,
@@ -31,6 +32,7 @@ export function useBoardFocus({
   onCardRevealed,
 }: {
   readonly stateRef: RefObject<ReturnType<typeof useBoardState>>;
+  readonly worldRef: RefObject<HTMLDivElement | null>;
   readonly cameraController: CameraController;
   readonly selectionState: SelectionController;
   readonly gestureRef: RefObject<Gesture | null>;
@@ -101,11 +103,18 @@ export function useBoardFocus({
   );
   focusFrameRef.current = focusFrame;
 
+  const isCameraFreeRef = useRef<() => boolean>(() => true);
+  isCameraFreeRef.current = () => !gestureRef.current && !diveId && !textDraft;
   focusHandlerRef.current = (target: FocusTarget): void => {
-    if (gestureRef.current || diveId || textDraft) return;
-    const frame = target.cardId
-      ? state.present().cards.find((card) => card.id === target.cardId)?.frame
-      : undefined;
+    const cardFrame = (cardId: string) => stateRef.current.present().cards.find((card) => card.id === cardId)?.frame;
+    const { steps } = target;
+    if (steps) {
+      const stage = { world: worldRef.current, camera: cameraController, cardFrame, isCameraFree: () => isCameraFreeRef.current() };
+      void import("./hooks/penExplain").then(({ explainWithPen }) => explainWithPen(steps, stage));
+      return;
+    }
+    if (!isCameraFreeRef.current()) return;
+    const frame = target.cardId ? cardFrame(target.cardId) : undefined;
     const bounds = frame ?? target.bounds;
     if (bounds) cameraController.glideToBounds(bounds, undefined, GLIDE_OMEGA_AUTO);
   };

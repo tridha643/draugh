@@ -8,7 +8,7 @@ const POLL_MS = 2_000
 const RETRY_MS = 30_000
 const FOLLOWING = { plugin: 'draugh', key: 'following' } as const
 const BOARD_CHANGE =
-  /^mcp__(.*draugh.*)__(?:write_card|place_card|fork_card|create_instances|connect_cards|mutate_canvas|canvas_draw|create_note|update_note|add_callout|add_highlight|ack_mark|focus_viewport)$/i
+  /^mcp__(.*draugh.*)__(?:write_card|place_card|fork_card|create_instances|connect_cards|mutate_canvas|canvas_draw|create_note|update_note|add_callout|add_highlight|ack_mark|focus_viewport|explain_with_pen)$/i
 
 type Reviews = { reviews: string[]; cursors: Record<string, string> }
 

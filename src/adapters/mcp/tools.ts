@@ -36,6 +36,7 @@ import {
   connectCardsTool,
   mutateCanvasTool,
   canvasDrawTool,
+  explainWithPenTool,
   focusViewportTool,
   setPaletteTool,
 } from "./canvas-tools.ts";
@@ -82,6 +83,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   addHighlightTool,
   canvasDrawTool,
   focusViewportTool,
+  explainWithPenTool,
   uploadAssetTool,
   getIdentityTool,
   listProjectsTool,

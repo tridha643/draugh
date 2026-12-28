@@ -18,6 +18,7 @@ import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
+import { explainWithPen } from "./pen.ts";
 import { deleteCard, editCard, forkCard, placeCard, revertCard, sendTestCard, setPalette, writeCard } from "./cards.ts";
 import {
   getBoardSnapshot,
@@ -131,6 +132,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       connectCards: (req, caller) => run(connectCards(req, caller)),
       drawCanvas: (req, caller) => run(drawCanvas(req, caller)),
       focusViewport: (req, caller) => run(focusViewport(req, caller)),
+      explainWithPen: (req, caller) => run(explainWithPen(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
       waitForFeedback: (waitSeconds, caller, signal) => run(waitForFeedback(waitSeconds, caller), { signal }),
       getCanvasShot: (bounds, caller) => run(getCanvasShot(bounds, caller)),

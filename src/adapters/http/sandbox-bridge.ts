@@ -216,6 +216,11 @@ export const BRIDGE_TEMPLATE = `(() => {
     }
     return document.body || null;
   };
+  const anchorTargetAt = (x, y) => {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit) return document.body || null;
+    return hit.closest("[data-draugh-target]") || anchorTargetOf(hit, x, y);
+  };
   let watchedAnchors = [];
   let lastAnchorPayload = "";
   const findWatched = (item) => {
@@ -457,9 +462,10 @@ export const BRIDGE_TEMPLATE = `(() => {
       scrollRest = Math.abs(missed) < 1 ? missed : 0;
       reportScroll();
     }
-    if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && typeof data.x === "number" && typeof data.y === "number") {
-      const hit = document.elementFromPoint(data.x, data.y);
-      const target = hit ? hit.closest("[data-draugh-target]") || anchorTargetOf(hit, data.x, data.y) : (document.body || null);
+    const isNamed = typeof data.selector === "string";
+    const isPoint = typeof data.x === "number" && typeof data.y === "number";
+    if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && (isNamed || isPoint)) {
+      const target = isNamed ? findWatched(data) : anchorTargetAt(data.x, data.y);
       const scrollTop = Math.round(window.scrollY || 0);
       if (target) {
         const r = target.getBoundingClientRect();

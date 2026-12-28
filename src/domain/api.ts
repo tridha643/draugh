@@ -58,6 +58,7 @@ import type {
   CardWriteView,
   EdgesView,
   FocusView,
+  PenView,
 } from "./views.ts";
 import type { MarkSummaryView, SubmitFeedbackView } from "./mark-views.ts";
 
@@ -220,6 +221,17 @@ export const FocusViewportRequest = Schema.Struct({
   bounds: Schema.optionalKey(FocusBounds),
 });
 type FocusViewportRequest = typeof FocusViewportRequest.Type;
+
+const PenStep = Schema.Struct({
+  cardId: CardId,
+  text: Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 90))),
+  selector: Schema.optionalKey(SectionAnchor.fields.selector),
+});
+
+export const ExplainWithPenRequest = Schema.Struct({
+  steps: Schema.Array(PenStep).pipe(Schema.check(Schema.isBetweenLength(1, 6))),
+});
+type ExplainWithPenRequest = typeof ExplainWithPenRequest.Type;
 
 export const LIST_MARK_STATUSES = ["open", "resolved", "all"] as const;
 
@@ -501,7 +513,12 @@ export type IssueGrantRequest = typeof IssueGrantRequest.Type;
 export const RevokeRequest = Schema.Struct({ instance: InstanceId });
 type RevokeRequest = typeof RevokeRequest.Type;
 
-const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set(["viewport.focus", "trace.updated", "reservation.updated"]);
+const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set([
+  "viewport.focus",
+  "pen.explain",
+  "trace.updated",
+  "reservation.updated",
+]);
 
 export const isEphemeralEvent = (event: { readonly type: string }): boolean => EPHEMERAL_EVENTS.has(event.type);
 
@@ -533,6 +550,7 @@ export const DeskEvent = Schema.Struct({
   marks: Schema.optionalKey(Schema.Array(EventMark)),
   message: Schema.optionalKey(Schema.String),
   focus: Schema.optionalKey(FocusTarget),
+  steps: Schema.optionalKey(ExplainWithPenRequest.fields.steps),
   boardId: Schema.optionalKey(BoardId),
   marksOnly: Schema.optionalKey(Schema.Boolean),
 });
@@ -680,6 +698,7 @@ export interface DeskApiHandlers {
   readonly connectCards: (req: ConnectCardsRequest, caller: Caller) => Promise<EdgesView>;
   readonly drawCanvas: (req: CanvasDrawRequest, caller: Caller) => Promise<CanvasView>;
   readonly focusViewport: (req: FocusViewportRequest, caller: Caller) => Promise<FocusView>;
+  readonly explainWithPen: (req: ExplainWithPenRequest, caller: Caller) => Promise<PenView>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
   readonly waitForFeedback: (waitSeconds: number, caller: Caller, signal?: AbortSignal) => Promise<MarkPage>;
   readonly getCanvasShot: (bounds: typeof FocusBounds.Type, caller: Caller) => Promise<CanvasShot>;
@@ -898,6 +917,7 @@ export const API_ROUTES = [
   route("DELETE", "/v1/edges", "edit", "Remove the lineage edge between two cards"),
   route("POST", "/v1/canvas/primitives", "edit", "Add or clear agent canvas primitives (frames, shapes, labels)"),
   route("POST", "/v1/viewport/focus", "read", "Ask connected browsers to focus the camera on a card or region"),
+  route("POST", "/v1/pen/explain", "write", "Write short notes by hand beside cards in connected browsers, then fade"),
   route(
     "GET",
     "/v1/marks",
@@ -1038,10 +1058,11 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
 - POST /v1/cards/{id}/instances {instances:[{values}],columns?,idempotencyKey} places a grid.
 - GET /v1/annotations?cardId=&includeResolved= lists marks, edges, shapes with bounds, frames with contents and agent primitives.
-- POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards as a tree edge (at most one parent per card, no cycles/backlinks; violations return 400); bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
+- POST /v1/edges {from,to,style?,routing?,color?,bend?} connects or restyles a tree edge (one parent, no cycles; else 400); bend {dx,dy} bends it, null clears it; DELETE {from,to} disconnects.
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId|bounds} pans the view.
+- POST /v1/pen/explain {steps:[{cardId,text,selector?}]} writes fading notes.
 
 ## Reservations
 - GET /v1/reservations: advisory. POST {action:"claim"|"renew"|"release",target:{kind:"card"|"frame",id},minutes?,note?}. If a claim gets held:false, wait. People release with holder:{instance,since}.
@@ -1405,7 +1426,7 @@ Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_sna
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`list_marks\`,
 \`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`inspect_card_layout\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`create_instances\`, \`reserve_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
-\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
+\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`explain_with_pen\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`rename_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
 \`register_webhook\`, \`delete_webhook\`.

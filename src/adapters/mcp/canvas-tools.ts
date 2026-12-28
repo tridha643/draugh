@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import {
   CanvasDrawRequest,
   ConnectCardsRequest,
+  ExplainWithPenRequest,
   FocusViewportRequest,
   MutateCanvasRequest,
   SetPaletteRequest,
@@ -113,6 +114,23 @@ export const focusViewportTool = defineBoardTool({
     bounds: FocusViewportRequest.fields.bounds.annotate({ description: "World-space region to frame instead." }),
   }),
   run: async (a, h, caller) => jsonResult(await h.focusViewport(a, caller)),
+});
+
+export const explainWithPenTool = defineBoardTool({
+  name: "explain_with_pen",
+  title: "Explain with a pen",
+  description:
+    "Explain cards to someone watching the board. Each step writes a short note by hand under its card, with an arrow to it, and can circle one element. Steps play one after another and the camera follows. Nothing is saved: each note fades after a few seconds, and nobody sees it unless the board is open. Use add_callout for a label that stays.",
+  hints: LOCAL_CREATE,
+  scope: "write",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    steps: ExplainWithPenRequest.fields.steps.annotate({
+      description:
+        "1-6 notes in reading order: {cardId, text, selector?}. text is one plain phrase, up to 90 characters. selector is a CSS selector for the element to circle inside the card; without a match the note still appears.",
+    }),
+  }),
+  run: async (a, h, caller) => jsonResult(await h.explainWithPen(a, caller)),
 });
 
 export const setPaletteTool = defineBoardTool({

@@ -12,6 +12,7 @@ export const DESK_EVENT_TYPES = [
   "canvas.updated",
   "board.restored",
   "viewport.focus",
+  "pen.explain",
   "workspace.updated",
   "trace.updated",
   "reservation.updated",

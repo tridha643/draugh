@@ -1844,6 +1844,9 @@ describe("adapters/http/server palette, marks, webhooks", () => {
     const token = await enrollAgent(base, ["read"]);
     const focused = await call(base, "/v1/viewport/focus", { method: "POST", token, json: { cardId: "b" } });
     expect(await body(focused)).toEqual({ focused: true, cardId: "b", bounds: null });
+    const steps = [{ cardId: "b", text: "This one is new" }];
+    expect(await body(await call(base, "/v1/pen/explain", { method: "POST", json: { steps } }))).toEqual({ sent: 1 });
+    expect((await call(base, "/v1/pen/explain", { method: "POST", token, json: { steps } })).status).toBe(403);
     expect((await call(base, "/v1/edges", { method: "POST", token, json: { from: "a", to: "b" } })).status).toBe(403);
     expect(bus.log.map((e) => e.type)).toEqual([
       "card.written",
@@ -1851,6 +1854,7 @@ describe("adapters/http/server palette, marks, webhooks", () => {
       "card.placed",
       "canvas.updated",
       "viewport.focus",
+      "pen.explain",
     ]);
   });
 

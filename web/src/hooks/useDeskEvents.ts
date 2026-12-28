@@ -9,6 +9,8 @@ import type { Board, ConnectionStatus } from "../types";
 import { PALETTES, type Palette } from "../../../src/domain/board-values";
 import type { BoardSession } from "./boardSession";
 
+const VIEWER_HINTS: ReadonlySet<string> = new Set(["viewport.focus", "pen.explain"]);
+
 const agentWrittenCard = (ev: DeskEvent): string | null => {
   if (!CARD_EVENTS.has(ev.type) || !isAgentEvent(ev)) return null;
   const id = ev.data.cardId ?? ev.data.id;
@@ -83,7 +85,7 @@ export function useDeskEvents(session: BoardSession, {
       setRev((n) => n + 1);
       return;
     }
-    if (ev.type === "viewport.focus") {
+    if (VIEWER_HINTS.has(ev.type)) {
       const target = focusTargetOf(ev);
       if (target) focusRef.current?.(target);
       return;

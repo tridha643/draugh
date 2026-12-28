@@ -3,6 +3,7 @@ import {
   AnnotateRequest,
   CanvasDrawRequest,
   ConnectCardsRequest,
+  ExplainWithPenRequest,
   FocusViewportRequest,
   MutateCanvasRequest,
   ReadAnnotationsQuery,
@@ -58,5 +59,8 @@ export const canvasRoutes = {
   ),
   "POST /v1/viewport/focus": jsonBodyRoute(200, FocusViewportRequest, (req, ctx) =>
     ctx.handlers.focusViewport(req, ctx.caller),
+  ),
+  "POST /v1/pen/explain": jsonBodyRoute(200, ExplainWithPenRequest, (req, ctx) =>
+    ctx.handlers.explainWithPen(req, ctx.caller),
   ),
 } satisfies AuthedRouteHandlers;

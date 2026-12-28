@@ -22,6 +22,7 @@ import type {
   CardWriteView,
   EdgesView,
   FocusView,
+  PenView,
 } from "../../domain/views.ts";
 import type { MarkSummaryView } from "../../domain/mark-views.ts";
 import {
@@ -93,6 +94,7 @@ type StructuredResult =
   | AnnotationView
   | AnnotationsView
   | FocusView
+  | PenView
   | WorkspaceView
   | ProjectRecord
   | BoardSummaryView

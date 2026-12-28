@@ -380,6 +380,7 @@ describe("domain/api", () => {
       "canvas.updated",
       "board.restored",
       "viewport.focus",
+      "pen.explain",
       "workspace.updated",
       "trace.updated",
       "reservation.updated",
@@ -387,6 +388,7 @@ describe("domain/api", () => {
     expect(LIST_MARK_STATUSES).toEqual(["open", "resolved", "all"]);
     expect(DESK_EVENT_TYPES.filter((type) => isEphemeralEvent({ type }))).toEqual([
       "viewport.focus",
+      "pen.explain",
       "trace.updated",
       "reservation.updated",
     ]);
@@ -457,6 +459,7 @@ describe("domain/api", () => {
       "DELETE /v1/edges edit",
       "POST /v1/canvas/primitives edit",
       "POST /v1/viewport/focus read",
+      "POST /v1/pen/explain write",
       "GET /v1/marks read",
       "POST /v1/marks write",
       "PATCH /v1/marks/{id} edit",

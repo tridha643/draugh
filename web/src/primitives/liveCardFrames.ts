@@ -50,7 +50,7 @@ export const cardScrollState = (cardId: string): { readonly top: number; readonl
 
 export const maxCardScroll = (cardId: string): number => scrollStates.get(cardId)?.max ?? 0;
 
-export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
+export function resolveCardAnchor(cardId: string, at: Point | { readonly selector: string }, timeoutMs = 400): Promise<ResolvedAnchor | null> {
   const frame = liveFrames.get(cardId);
   const win = frame?.contentWindow;
   if (!win) return Promise.resolve(null);
@@ -64,7 +64,7 @@ export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400)
       clearTimeout(timer);
       resolve(res);
     });
-    win.postMessage({ type: "desk:resolve-anchor", requestId, x: point.x, y: point.y }, "*");
+    win.postMessage({ type: "desk:resolve-anchor", requestId, ...at }, "*");
   });
 }
 

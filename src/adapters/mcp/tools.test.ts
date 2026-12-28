@@ -114,6 +114,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "add_highlight",
       "canvas_draw",
       "focus_viewport",
+      "explain_with_pen",
       "upload_asset",
       "get_identity",
       "list_projects",
@@ -1076,6 +1077,26 @@ describe("adapters/mcp/tools canvas control", () => {
       bounds: null,
     });
     await expect(call("focus_viewport", {}, reader)).rejects.toThrow(/^bad_request: pass cardId or bounds/);
+  });
+
+  it("explain_with_pen takes 1 to 6 short steps", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const step = { cardId: "a", text: "t".repeat(90), selector: "#pay" };
+    expect(
+      (await call("explain_with_pen", { steps: Array.from({ length: 6 }, () => step) }, writer)).structured,
+    ).toEqual({
+      sent: 6,
+    });
+    for (const steps of [
+      [],
+      Array.from({ length: 7 }, () => step),
+      [{ ...step, text: "" }],
+      [{ ...step, text: "t".repeat(91) }],
+    ]) {
+      await expect(call("explain_with_pen", { steps }, writer)).rejects.toThrow(
+        "Invalid arguments for explain_with_pen",
+      );
+    }
   });
 });
 

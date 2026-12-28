@@ -14,7 +14,8 @@
 - **Variant (fork)**: `fork_card` adds a `source -> fork` edge and places the new card beside its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
 - **Component / Component Instance**: An HTML Card with `draugh-props` controls. Instances store only `{source, values}` to render it. `create_instances` places a grid.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.
-- **Viewport Focus**: `focus_viewport` sends `viewport.focus` to pan live browsers to a card or region. No log, replay or `seq` change.
+- **Viewport Focus**: `focus_viewport` pans browsers. No log, replay or `seq` change.
+- **Pen Note**: Unsaved handwriting from `explain_with_pen` or a fork.
 - **Reservation**: `reserve_card` temporarily holds a Card or Frame for one agent, with one waiter. Humans can clear it. No write lock or `seq` change.
 - **Picked Element**: `MarkTarget.element` (selector, tag, text and HTML snippets) captured by the element picker inside a live card.
 - **Trace Step**: One unit of agent work (`prompt | message | reasoning | tool`) with a one-line `title` and an expandable `detail`.

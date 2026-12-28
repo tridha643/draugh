@@ -3651,6 +3651,64 @@
     }
   },
   {
+    "name": "explain_with_pen",
+    "title": "Explain with a pen",
+    "description": "Explain cards to someone watching the board. Each step writes a short note by hand under its card, with an arrow to it, and can circle one element. Steps play one after another and the camera follows. Nothing is saved: each note fades after a few seconds, and nobody sees it unless the board is open. Use add_callout for a label that stays.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cardId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 90
+              },
+              "selector": {
+                "type": "string",
+                "maxLength": 240
+              }
+            },
+            "required": [
+              "cardId",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 6,
+          "description": "1-6 notes in reading order: {cardId, text, selector?}. text is one plain phrase, up to 90 characters. selector is a CSS selector for the element to circle inside the card; without a match the note still appears."
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Explain with a pen",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "upload_asset",
     "title": "Upload asset",
     "description": "Upload a workspace asset as base64 with contentType or filename. Reference the returned URL from cards. Raster images and videos display inline. SVG and document files download separately. Identical bytes reuse the asset ID.",

@@ -167,6 +167,7 @@ export function App({
 
   const { fitSelection, focusCard, focusCardRef, focusFrame, focusFrameRef } = useBoardFocus({
     stateRef,
+    worldRef,
     cameraController,
     selectionState,
     gestureRef,
