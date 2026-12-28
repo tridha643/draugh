@@ -633,6 +633,29 @@ button {
   pointer-events: none;
 }
 
+.fork-note {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  min-width: calc(100% * var(--z, 1));
+  transform: scale(calc(1 / var(--z, 1)));
+  transform-origin: 100% 0;
+  color: var(--accent);
+  pointer-events: none;
+}
+.fork-note svg {
+  display: block;
+  overflow: visible;
+  fill: currentColor;
+  font: 400 20px/1 "Shantell Sans Informal", var(--font-excalidraw);
+}
+.fork-note text {
+  paint-order: stroke;
+  stroke: var(--ground);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+
 .card-label {
   display: inline-flex;
   gap: 8px;

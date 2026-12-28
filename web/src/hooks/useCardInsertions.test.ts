@@ -21,6 +21,7 @@ async function forkCard(viewWidth: number) {
   function Harness() {
     ({ onFork } = useCardInsertions({
       stateRef: { current: { client: { forkCard }, present: () => ({ cards: [source] }), refresh: async () => undefined } },
+      worldRef: { current: null },
       selectionState: { setSelection },
       cameraController: { viewportWorld: () => ({ x: 0, y: 0, w: viewWidth, h: 600 }), glideToBounds, viewport: { w: viewWidth, h: 600 } },
     } as unknown as CardInsertionOptions));
@@ -41,10 +42,10 @@ it("forks the values being tried, but not ones left over from an older revision"
   propsDrafts.clear();
 });
 
-it("moves the camera to both Cards only when the pair does not fit the view", async () => {
+it("moves the camera to both Cards only when the pair, the panel and the note do not fit the view", async () => {
   expect((await forkCard(1000)).glideToBounds).not.toHaveBeenCalled();
   expect((await forkCard(700)).glideToBounds).toHaveBeenCalledWith({ x: 0, y: 0, w: 880, h: 245 }, undefined, expect.any(Number));
   propsDrafts.set("a", draft);
-  expect((await forkCard(1000)).glideToBounds).toHaveBeenCalledWith({ x: 0, y: 0, w: 1120, h: 245 }, undefined, expect.any(Number));
+  expect((await forkCard(1000)).glideToBounds).toHaveBeenCalledWith({ x: 0, y: -120, w: 1120, h: 485 }, undefined, expect.any(Number));
   propsDrafts.clear();
 });
