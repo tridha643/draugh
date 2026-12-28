@@ -333,7 +333,7 @@
   "web-section-anchors": {
     "web/src/hooks/useSectionAnchors.ts#resolveAndPatchAnchor": "05470945ef92",
     "web/src/hooks/useBoardEdits.ts#patchShapeAnchor": "0ac5584dfb4a",
-    "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "5f122d939f52",
+    "web/src/primitives/liveCardFrames.ts#resolveCardAnchor": "74c2ba80490c",
     "models/web-section-anchors.tla.ts": "fa9138d5665a"
   },
   "web-text-edit": {
@@ -381,7 +381,7 @@
   },
   "react/BoardLoad": {
     "web/src/hooks/useBoardRefresh.ts#resetBoard": "65ed5c4f69aa",
-    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "d107a140d6b0",
+    "web/src/hooks/useDeskEvents.ts#useDeskEvents": "34fbb366993c",
     "web/src/hooks/useBoardRefresh.ts#reload": "235d9fd413e0",
     "models/react/BoardLoad.tla": "e27e4a97712e"
   },

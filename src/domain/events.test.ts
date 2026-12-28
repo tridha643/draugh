@@ -71,6 +71,7 @@ describe("domain/events", () => {
       "trace.updated": null,
       "reservation.updated": null,
       "viewport.focus": null,
+      "pen.explain": null,
       "workspace.updated": null,
     });
   });

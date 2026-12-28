@@ -29,7 +29,7 @@ import { BoardStore, readBoardMeta, type CanvasEdit } from "../ports/board-store
 import { changeItems, editFrames, editShapes } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
-const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFoundError> =>
+export const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFoundError> =>
   board.cards.some((card) => card.id === id)
     ? Effect.void
     : Effect.fail(new NotFoundError({ message: `card ${id} not found` }));

@@ -171,18 +171,18 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 44 tools share one handler contract with the HTTP API.
+The 45 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `inspect_card_layout`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `connect_thread`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
-| Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |
-| Working beside other agents | `reserve_card` |
+| Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport`, `explain_with_pen` |
+| Other agents | `reserve_card` |
 | Assets | `upload_asset` |
 | Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `rename_board`, `settle_board` |
-| History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |
+| History, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |
 | Webhooks | `register_webhook`, `delete_webhook` |
 
 Every write returns a response. Check `userFeedback[]` for unseen human Marks, including drafts. A submitted review names its Board and Mark IDs.

@@ -15,6 +15,7 @@ import type { CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
 import { AGENT_COLOR } from "../domain/board-values.ts";
 import { shapeSeed } from "../domain/canvas.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
+import { explainWithPen } from "./pen.ts";
 
 const harness = (
   canvas: { canvasShapes?: ReadonlyArray<CanvasShape>; canvasFrames?: ReadonlyArray<CanvasFrame> } = {},
@@ -363,6 +364,29 @@ describe("control/canvas focusViewport", () => {
     });
     expect((await fail(focusViewport({ cardId: cid("zz") }, readOnly))).message).toBe("card zz not found");
     expect((await fail(focusViewport({ cardId: cid("a") }, noScopes))).message).toContain(`"read"`);
+    expect(bus.log).toEqual([]);
+  });
+});
+
+describe("control/canvas explainWithPen", () => {
+  const steps = [
+    { cardId: cid("b"), text: "We charge here", selector: "#pay" },
+    { cardId: cid("a"), text: "Then we email" },
+  ];
+
+  it("publishes the steps to live browsers without a new seq", async () => {
+    const { run, bus } = harness();
+    expect(await run(explainWithPen({ steps }, agentCaller))).toEqual({ sent: 2 });
+    expect(bus.log).toEqual([
+      expect.objectContaining({ seq: 3, type: "pen.explain", instance: agentCaller.instance, cardId: null, steps }),
+    ]);
+  });
+
+  it("sends nothing when a card is unknown or the caller can only read", async () => {
+    const { fail, bus } = harness();
+    const unknown = { steps: [...steps, { cardId: cid("zz"), text: "Gone" }] };
+    expect((await fail(explainWithPen(unknown, agentCaller))).message).toBe("card zz not found");
+    expect((await fail(explainWithPen({ steps }, readOnly))).message).toContain(`"write"`);
     expect(bus.log).toEqual([]);
   });
 });

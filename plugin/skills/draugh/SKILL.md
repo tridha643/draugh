@@ -21,7 +21,7 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
    diagrams, use `mutate_canvas` with Excalidraw or tldraw shapes in a named frame. Skip the
    duplicate card. Create with `write_card`, `baseVersion: null` and a fresh `idempotencyKey`.
    Omit `frame` for auto-layout.
-4. **Show it.** Call `focus_viewport` with the main card id or frame `bounds`.
+4. **Show it.** Call `focus_viewport`, or `explain_with_pen` for notes that fade.
 5. **Review the submitted batch.** Use its boardId, Mark IDs and message. Before editing, fetch every crop with one
    `get_mark_crop` call (`ids`, up to 6) and check `read_annotations`. A crop shows the current Card, so read the
    note when it says the Card changed after the mark was drawn.

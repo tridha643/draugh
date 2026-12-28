@@ -72,6 +72,10 @@ export interface FocusView {
   readonly bounds: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null;
 }
 
+export interface PenView {
+  readonly sent: number;
+}
+
 export interface CanvasMutationView {
   readonly deletedShapeIds?: ReadonlyArray<string>;
   readonly deletedFrameIds?: ReadonlyArray<string>;

@@ -633,7 +633,7 @@ button {
   pointer-events: none;
 }
 
-.fork-note {
+.pen-note {
   position: absolute;
   top: 100%;
   right: 0;
@@ -643,17 +643,28 @@ button {
   color: var(--accent);
   pointer-events: none;
 }
-.fork-note svg {
+.pen-note svg {
   display: block;
   overflow: visible;
   fill: currentColor;
   font: 400 20px/1 "Shantell Sans Informal", var(--font-excalidraw);
 }
-.fork-note text {
+.pen-note text {
   paint-order: stroke;
   stroke: var(--ground);
   stroke-width: 5px;
   stroke-linejoin: round;
+}
+.pen-ring {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: calc(3px / var(--z, 1));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 
 .card-label {

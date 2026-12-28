@@ -12,6 +12,7 @@ export interface DeskEvent {
 export interface FocusTarget {
   readonly cardId: string | null;
   readonly bounds: Bounds | null;
+  readonly steps?: unknown;
 }
 
 export const CARD_EVENTS: ReadonlySet<string> = new Set([
@@ -39,6 +40,7 @@ export const STREAM_EVENT_TYPES = [
 ];
 
 export function focusTargetOf(event: DeskEvent): FocusTarget | null {
+  if (event.type === "pen.explain") return { cardId: null, bounds: null, steps: event.data.steps };
   if (event.type !== "viewport.focus") return null;
   const focus = isObj(event.data.focus) ? event.data.focus : event.data;
   const cardId = readString(focus.cardId, "") || null;
