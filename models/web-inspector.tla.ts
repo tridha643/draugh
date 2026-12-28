@@ -67,12 +67,12 @@ export const personPicksAgain = () => {
 };
 
 export const personMeasures = () => {
-  // skip check: this cap only keeps the queues short enough to check.
-  if (!hasRoom()) return;
-  if (shown === null || isOld) return;
-  inspecting = true;
-  tool = "inspect";
-  tellPage();
+  if (hasRoom()) {
+    if (shown === null || isOld) return;
+    inspecting = true;
+    tool = "inspect";
+    tellPage();
+  }
 };
 
 export const personCancels = () => {
@@ -80,14 +80,12 @@ export const personCancels = () => {
 };
 
 export const personCloses = () => {
-  // skip check: this cap only keeps the queues short enough to check.
-  if (!hasRoom()) return;
-  // skip check: closing nothing is harmless, and the Close button only shows with the Inspector.
-  if (shown === null) return;
-  stopped = true;
-  shown = null;
-  measured = null;
-  stopPick();
+  if (hasRoom()) {
+    stopped = true;
+    shown = null;
+    measured = null;
+    stopPick();
+  }
 };
 
 const openNote = (element: Element, isOldElement: boolean) => {
@@ -97,32 +95,32 @@ const openNote = (element: Element, isOldElement: boolean) => {
 };
 
 export const personAddsNote = () => {
-  // skip check: this cap only keeps the queues short enough to check.
-  if (!hasRoom()) return;
-  if (shown === null || isOld) return;
-  openNote(shown, isOld);
-  stopped = true;
-  shown = null;
-  measured = null;
-  stopPick();
+  if (hasRoom()) {
+    if (shown === null || isOld) return;
+    openNote(shown, isOld);
+    stopped = true;
+    shown = null;
+    measured = null;
+    stopPick();
+  }
 };
 
 const reopenNote = (element: Element) => {
-  // skip check: this cap only keeps the queues short enough to check.
-  if (!hasRoom()) return;
-  writing = element;
-  isFresh = false;
-  tellPage();
+  if (hasRoom()) {
+    writing = element;
+    isFresh = false;
+    tellPage();
+  }
 };
 export const personReopensNoteOnA = () => reopenNote("a");
 export const personReopensNoteOnB = () => reopenNote("b");
 
 export const personFinishesNote = () => {
-  // skip check: this cap only keeps the queues short enough to check.
-  if (!hasRoom()) return;
-  writing = null;
-  isFresh = false;
-  tellPage();
+  if (hasRoom()) {
+    writing = null;
+    isFresh = false;
+    tellPage();
+  }
 };
 
 export const pageHearsOrder = () => {
