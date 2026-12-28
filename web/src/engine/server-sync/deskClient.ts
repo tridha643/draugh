@@ -10,10 +10,11 @@ import type { CardProps, PropValues } from "../../../../src/domain/card-props";
 import type { PropView } from "../propView";
 import { isObj } from "../loose";
 import type { TraceStep } from "../trace";
-import { readNumber } from "./wireFields";
+import { readNumber, savedId } from "./wireFields";
 import { edgeWire } from "./edgeDecode";
 import type { DeskEvent } from "./deskEvents";
 import { normalizeBoard } from "./boardDecode";
+import { toCard } from "./cardDecode";
 import { type Revision, revisionHistory } from "./cardRevisions";
 import { boardPath, cardApiPath, cardPermalink, fetchCardMarkdown } from "./cardUrls";
 import { createIdempotencyKey, DeniedError, requestJson, uploadBoardAsset } from "./deskRequest";
@@ -22,7 +23,7 @@ import { WriteOutbox } from "./writeOutbox";
 import { FrameWriteQueue } from "./frameWriteQueue";
 import { openLiveFeed } from "./liveFeed";
 import type { CardTextChange } from "./cardText";
-import { CardPropsWriter } from "./cardPropsWriter";
+import type { PropsDraft } from "./cardPropsWriter";
 import { NoteWriteQueue } from "./noteWriteQueue";
 import { ReservationRequests } from "./reservationRequests";
 import { ReviewSubmitter } from "./reviewSubmitter";
@@ -30,10 +31,6 @@ import { ReviewSubmitter } from "./reviewSubmitter";
 export interface SubmitFeedbackRequest {
   readonly markIds?: readonly string[];
   readonly message?: string;
-}
-
-function savedId(output: unknown): string | null {
-  return isObj(output) && typeof output.id === "string" ? output.id : null;
 }
 
 export class DeskClient {
@@ -50,7 +47,6 @@ export class DeskClient {
   readonly reservations = new ReservationRequests(this.#outbox);
   readonly #frames = new FrameWriteQueue(this.#outbox);
   readonly #notes = new NoteWriteQueue(this.#outbox);
-  readonly #props = new CardPropsWriter(this.#outbox);
   readonly #reviews = new ReviewSubmitter(this.#outbox);
 
   constructor(
@@ -135,19 +131,22 @@ export class DeskClient {
     return (await import("./cardText")).writeCardText(this.#outbox, change);
   }
 
-  applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
-    return this.#mayRequest("PUT") ? this.#props.apply(card, spec, values) : Promise.resolve(false);
+  async #props() {
+    return new (await import("./cardPropsWriter")).CardPropsWriter(this.#outbox);
   }
 
-  detachInstance(card: Card, component: NonNullable<CardProps["component"]>, values: PropValues): Promise<boolean> {
-    return this.#mayRequest("PUT") ? this.#props.detach(card, component, values) : Promise.resolve(false);
+  async applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
+    return this.#mayRequest("PUT") && (await this.#props()).apply(card, spec, values);
   }
 
-  async forkCard(id: string): Promise<string | null> {
-    const output = await this.#outbox.send(`${cardApiPath(id)}/fork`, "POST", {
-      idempotencyKey: createIdempotencyKey(),
-    });
-    return savedId(output);
+  async detachInstance(card: Card, component: NonNullable<CardProps["component"]>, values: PropValues): Promise<boolean> {
+    return this.#mayRequest("PUT") && (await this.#props()).detach(card, component, values);
+  }
+
+  async forkCard(id: string, draft?: PropsDraft): Promise<Card | null> {
+    const content = draft && (await (await this.#props()).draftContent(id, draft));
+    if (content === null) return null;
+    return toCard(await this.#outbox.send(`${cardApiPath(id)}/fork`, "POST", { content, idempotencyKey: createIdempotencyKey() }));
   }
 
   uploadAsset(file: Blob, mimeType = file.type): Promise<string | null> {

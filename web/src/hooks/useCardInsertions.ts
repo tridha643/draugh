@@ -1,8 +1,11 @@
 import { useCallback } from "react";
 import { edgeLookFromPrefs } from "../engine/arrowPrefs";
+import { GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
 import { edgeId } from "../engine/edgeGeometry";
 import { bringToFront } from "../engine/cardMoves";
 import type { DiagramGraph } from "../engine/mermaid";
+import { containsPoint, unionBoundsOrNull } from "../engine/planeGeometry";
+import { propsDrafts } from "../primitives/liveCardFrames";
 import type { Card } from "../types";
 import type { CardInsertionOptions } from "./cardInsertionOptions";
 import { useAgentRequests, type AgentRequests } from "./useAgentRequests";
@@ -23,7 +26,7 @@ export interface CardInsertionsController extends AgentRequests, FileDrops {
 }
 
 export function useCardInsertions(options: CardInsertionOptions): CardInsertionsController {
-  const { stateRef, selectionState, arrowPrefsRef, showToast } = options;
+  const { stateRef, cameraController, selectionState, arrowPrefsRef, showToast } = options;
   const { setSelection } = selectionState;
 
   const addLocalCard = useCallback(
@@ -75,15 +78,22 @@ export function useCardInsertions(options: CardInsertionOptions): CardInsertions
   const onFork = useCallback(
     (cardId: string) => {
       const boardState = stateRef.current;
-      void boardState.client.forkCard(cardId).then((newCardId) => {
-        if (!newCardId) {
+      const source = boardState.present().cards.find((card) => card.id === cardId);
+      if (!source) return;
+      const draft = propsDrafts.get(cardId);
+      void boardState.client.forkCard(cardId, draft?.rev === source.rev ? draft : undefined).then((fork) => {
+        if (!fork) {
           showToast("Couldn’t fork that card");
           return;
         }
-        void boardState.refresh().then(() => setSelection(new Set([newCardId])));
+        const pair = unionBoundsOrNull([source.frame, fork.frame]);
+        const view = cameraController.viewportWorld();
+        const isInView = pair && containsPoint(view, pair) && containsPoint(view, { x: pair.x + pair.w, y: pair.y + pair.h });
+        if (pair && !isInView) cameraController.glideToBounds(pair, undefined, GLIDE_OMEGA_AUTO);
+        void boardState.refresh().then(() => setSelection(new Set([fork.id])));
       });
     },
-    [setSelection, showToast, stateRef],
+    [cameraController, setSelection, showToast, stateRef],
   );
 
   const fileDrops = useFileDrops(options, mediaCards, textCards);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseBridgeMessage } from "./bridge";
-import { instanceContent, parseCardProps, updateProps } from "../../../src/domain/card-props";
+import { instanceContent, parseCardProps, updateProps, type PropValues } from "../../../src/domain/card-props";
 import { noteView, propsDrafts } from "../primitives/liveCardFrames";
 import { shownView } from "./propView";
 import { DeskClient } from "./server-sync/deskClient";
@@ -126,6 +126,33 @@ describe("Card props", () => {
     ]);
     expect(await client.applyCardProps(instance, linked, {})).toBe(false);
     expect(sent()).toHaveLength(3);
+  });
+
+  it("forks a Card with the values being tried and leaves the original alone", async () => {
+    const card = { id: "test", kind: "html", rev: 2, content: source(declaration) };
+    const { client, sent } = online(card, { id: "fork", kind: "html", frame: { x: 500, y: 0, w: 380, h: 245 } });
+    const values = { ...spec.values, gap: 3 };
+    expect(await client.forkCard("test", { rev: 2, declaration, values })).toMatchObject({ id: "fork", frame: { x: 500, w: 380 } });
+    expect(sent()).toEqual([
+      ["GET", "/v1/cards/test?raw=1&board=demo", undefined],
+      ["POST", "/v1/cards/test/fork?board=demo", { content: source(JSON.stringify({ controls, values })), idempotencyKey: expect.any(String) }],
+    ]);
+  });
+
+  it("forks an instance with only its own values, so it still follows the main component", async () => {
+    const { client, sent } = online(saved, { id: "fork" }, saved, { id: "fork" });
+    const shown = JSON.stringify({ controls, values: { ...spec.values, gap: 3 }, component: link });
+    await client.forkCard("copy", { rev: 1, declaration: shown, values: { ...spec.values, gap: 3, side: "before" } });
+    await client.forkCard("copy", { rev: 1, declaration: shown, values: { ...spec.values, side: "before" } });
+    const forkedWith = (values: PropValues) => expect.arrayContaining([expect.objectContaining({ content: instanceContent({ source: "main", values }) })]);
+    expect(sent()[1]).toEqual(forkedWith({ gap: 3, side: "before" }));
+    expect(sent()[3]).toEqual(forkedWith({ side: "before" }));
+  });
+
+  it("does not fork a preview of a revision that is no longer saved", async () => {
+    const { client, sent } = online({ id: "test", kind: "html", rev: 3, content: source(declaration) });
+    expect(await client.forkCard("test", { rev: 2, declaration, values: spec.values })).toBeNull();
+    expect(sent()).toHaveLength(1);
   });
 
   it("does not replace saved values the panel never showed", async () => {

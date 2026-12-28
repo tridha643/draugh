@@ -41,3 +41,7 @@ export function optionalStringField<K extends string>(key: K, value: unknown): P
 export function optionalNumberField<K extends string>(key: K, value: unknown): Partial<Record<K, number>> {
   return isFiniteNumber(value) ? ({ [key]: value } as Record<K, number>) : {};
 }
+
+export function savedId(output: unknown): string | null {
+  return isObj(output) && typeof output.id === "string" ? output.id : null;
+}

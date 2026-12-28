@@ -1,9 +1,24 @@
-import { cardPropsIn, instanceContent, parseInstance, updateProps, type CardProps, type PropValues } from "../../../../src/domain/card-props";
+import { cardPropsIn, instanceContent, parseCardProps, parseInstance, updateProps, type CardProps, type PropValues } from "../../../../src/domain/card-props";
 import type { Card } from "../../types";
 import { isObj } from "../loose";
 import { cardApiPath } from "./cardUrls";
 import { createIdempotencyKey } from "./deskRequest";
 import type { WriteOutbox } from "./writeOutbox";
+
+export interface PropsDraft {
+  readonly rev: number;
+  readonly declaration: string;
+  readonly values: PropValues;
+}
+
+function withValues(content: string, spec: CardProps, values: PropValues): string | null {
+  const { component } = spec;
+  if (component === undefined) return updateProps(content, spec, values);
+  const { id: source, overrides } = component;
+  const next = instanceContent({ source, values });
+  const isShown = JSON.stringify(parseInstance(content)) === JSON.stringify({ source, values: overrides });
+  return isShown && parseInstance(next) ? next : null;
+}
 
 export class CardPropsWriter {
   readonly #outbox: WriteOutbox;
@@ -13,14 +28,19 @@ export class CardPropsWriter {
   }
 
   apply(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
+    return this.#rewrite(card, (content) => withValues(content, spec, values));
+  }
+
+  async draftContent(cardId: string, { rev, declaration, values }: PropsDraft): Promise<string | null> {
+    const spec = parseCardProps(declaration);
+    const current = await this.#read(cardId);
+    if (!spec || current?.rev !== rev) return null;
     const { component } = spec;
-    return this.#rewrite(card, (content) => {
-      if (component === undefined) return updateProps(content, spec, values);
-      const { id: source, overrides } = component;
-      const next = instanceContent({ source, values });
-      const isShown = JSON.stringify(parseInstance(content)) === JSON.stringify({ source, values: overrides });
-      return isShown && parseInstance(next) ? next : null;
-    });
+    // why: a value that matches the main component stays unset, so the copy still follows later changes to it.
+    const own = component
+      ? Object.fromEntries(Object.entries(values).filter(([key, value]) => value === component.overrides[key] || value !== component.values[key]))
+      : values;
+    return withValues(current.content, spec, own);
   }
 
   async detach(card: Card, { id: source, rev }: NonNullable<CardProps["component"]>, values: PropValues): Promise<boolean> {
