@@ -32,7 +32,7 @@ interface ArtifactCardProps {
   readonly inspected?: boolean;
   readonly client: DeskClient;
   readonly onExpand: (id: string) => void;
-  readonly onInspect: (id: string | null) => void;
+  readonly onInspect: (id: string | null, commenting?: boolean) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
   readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;

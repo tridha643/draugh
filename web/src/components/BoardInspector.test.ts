@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PickedElement } from "../engine/bridge";
 import type { BoardStateHandle } from "../hooks/boardStateHandle";
 import { useInspector, type InspectorController } from "../hooks/useInspector";
-import type { Board, Card } from "../types";
+import type { Board, Card, Tool } from "../types";
 import type { UseKeyboardShortcutsOptions } from "../hooks/keyboardShortcutOptions";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { BoardInspector } from "./BoardInspector";
@@ -21,7 +21,9 @@ let root: Root;
 let inspector: InspectorController;
 let inspecting: string | null;
 let state: BoardStateHandle;
-let editingNote: string | null = null;
+let tool: Tool;
+let focusMark: string | null;
+let setFocusMark: (id: string | null) => void;
 const stateRef = { get current() { return state; } };
 const addNote = vi.fn();
 const deleteSelection = vi.fn(() => true);
@@ -31,7 +33,10 @@ const writeText = vi.fn(async (_text: string) => undefined);
 function Probe({ diveId }: { readonly diveId: string | null }) {
   const [inspectId, setInspectId] = useState<string | null>(null);
   inspecting = inspectId;
-  inspector = useInspector(stateRef, { inspectId, setInspectId, editingNote, focusMark: null }, addNote);
+  const focus = useState<string | null>(null);
+  [focusMark] = focus;
+  setFocusMark = focus[1];
+  inspector = useInspector(stateRef, { inspectId, setInspectId, focusMark, setFocusMark: focus[1] }, addNote, tool);
   useKeyboardShortcuts({
     diveId, readonlyRef: { current: false }, abortGestureRef: { current: () => false }, gestureRef: { current: null },
     chrome: { searchOpen: false, setPopover: vi.fn(), setSearchQuery: vi.fn() }, setSpaceHeld: vi.fn(), setHoverCardId: vi.fn(), setToolFromKeyboard: vi.fn(),
@@ -58,13 +63,13 @@ const open = async (selector = "h1") => {
 };
 
 beforeEach(() => {
+  tool = "select";
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   show();
 });
 afterEach(() => {
   flushSync(() => root.unmount());
-  editingNote = null;
   document.body.replaceChildren();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -195,22 +200,31 @@ it("hides for a deleted Card or a deep dive, and offers no note to someone who c
   expect(panel()).toBeNull();
 });
 
-it("keeps the commented element outlined while its note is being written, until the next pick", () => {
+it("keeps the commented element outlined while its new note is being written, until the next pick", () => {
   const { element } = pick("h1");
   const note = { text: "", dx: 0, dy: 0 };
-  const marks: Board["marks"] = [
+  show({ marks: [
     { id: "m1", label: "#m1", cardId: "plan", status: "open", note, element },
     { id: "m2", label: "#m2", cardId: "plan", status: "open", note },
-  ];
-  editingNote = "m1";
-  show({ marks });
+  ] });
+  act(() => setFocusMark("m1"));
   expect(inspector.inspectedId).toBe("plan");
+  act(() => inspector.onInspect("plan", true));
+  expect([inspector.inspectedId, focusMark, inspector.commenting]).toEqual([null, null, true]);
   act(() => inspector.onInspect("plan"));
-  expect(inspector.inspectedId).toBeNull();
+  expect(inspector.commenting).toBe(false);
   act(() => inspector.onInspect(null));
-  editingNote = "m2";
-  show({ marks });
   expect(inspector.inspectedId).toBeNull();
+  act(() => setFocusMark("m2"));
+  expect(inspector.inspectedId).toBeNull();
+});
+
+it("stops picking when another drawing tool is chosen", async () => {
+  act(() => inspector.onInspect("plan", true));
+  expect(inspecting).toBe("plan");
+  tool = "note";
+  show();
+  await vi.waitFor(() => expect(inspecting).toBeNull());
 });
 
 it.each([

@@ -718,7 +718,7 @@ describe("adapters/http/sandbox bridge", () => {
       bridge.fire("click", pickEvent(el).event);
       return bridge.messages.slice(before)[0];
     };
-    const outline = () => bridge.root.children.find((el) => el.style["cssText"]?.includes("dashed"))?.style;
+    const outline = () => bridge.root.children.find((el) => el.style["cssText"]?.includes("border:2px solid"))?.style;
 
     inspect(true, false);
     expect(click(first)).not.toHaveProperty("from");

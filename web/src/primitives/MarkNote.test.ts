@@ -317,10 +317,10 @@ describe("sticky note replies", () => {
 });
 
 it.each([
-  ["Reserve seat", "Comment on “Reserve seat”"],
-  ["Reserve two seats on the first train out", "Comment on “Reserve two seats on the fi…”"],
-  ["", "Comment on <button>"],
-])("says which element an empty note is about: %s", (textSnippet, prompt) => {
+  ["Reserve seat", "Reserve seat"],
+  ["", "<button>"],
+])("names the element a note is about: %s", (textSnippet, name) => {
   const element = { selector: "#buy", tag: "button", textSnippet, outerHtmlSnippet: "" };
-  expect(mount({ ...FRESH, element }).text.placeholder).toBe(prompt);
+  expect(mount({ ...FRESH, element }).text.placeholder).toBe("write a comment…");
+  expect(document.querySelector(".mark-note__element")?.textContent).toBe(name);
 });

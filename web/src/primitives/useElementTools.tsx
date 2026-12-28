@@ -29,7 +29,7 @@ interface ElementToolOptions {
   readonly client: DeskClient;
   readonly inspecting: boolean;
   readonly previewing: boolean;
-  readonly onInspect: (id: string | null) => void;
+  readonly onInspect: (id: string | null, commenting?: boolean) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
   readonly onMark: (id: string, picked: PickedElement) => void;
   readonly onApplied: () => void;
@@ -54,7 +54,7 @@ export function useElementTools(card: Card, options: ElementToolOptions) {
   const toggle = (tool: PickTool) => {
     const starts = active !== tool;
     setArmed(starts ? { tool, card } : null);
-    onInspect(starts ? card.id : null);
+    onInspect(starts ? card.id : null, tool === "comment");
     if (starts && tool === "text") onNotify("Click the text you want to edit");
   };
   const comment = (picked: PickedElement, stale: boolean) => {

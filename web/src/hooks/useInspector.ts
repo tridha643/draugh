@@ -1,15 +1,17 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PickedElement } from "../engine/bridge";
 import { mainRevOf } from "../engine/cardOrder";
 import { findNote } from "../engine/notes";
 import { staleReason, type Inspection } from "../engine/staleInspection";
+import type { Tool } from "../types";
 import type { BoardStateHandle } from "./boardStateHandle";
 import type { SelectionController } from "./useSelectionState";
 
 export interface InspectorController {
   readonly inspection: Inspection | null;
   readonly inspectedId: string | null;
-  readonly onInspect: (cardId: string | null) => void;
+  readonly commenting: boolean;
+  readonly onInspect: (cardId: string | null, commenting?: boolean) => void;
   readonly onPicked: (cardId: string, picked: PickedElement) => void;
   readonly onMeasure: () => void;
   readonly onAddNote: () => void;
@@ -24,17 +26,26 @@ function isOutOfDate(shown: Inspection, { palette, present }: BoardStateHandle):
 
 export function useInspector(
   stateRef: React.RefObject<BoardStateHandle>,
-  { inspectId, setInspectId, editingNote, focusMark }: Pick<SelectionController, "inspectId" | "setInspectId" | "editingNote" | "focusMark">,
+  { inspectId, setInspectId, focusMark, setFocusMark }: Pick<SelectionController, "inspectId" | "setInspectId" | "focusMark" | "setFocusMark">,
   addNote: (cardId: string, picked: PickedElement) => void,
+  tool: Tool,
 ): InspectorController {
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [commenting, setCommenting] = useState(false);
   const latest = useRef({ inspectId, inspection });
   latest.current = { inspectId, inspection };
 
-  const onInspect = useCallback((cardId: string | null) => {
-    if (cardId !== null) setInspection(null);
+  useEffect(() => setInspectId(null), [setInspectId, tool]);
+
+  const onInspect = useCallback((cardId: string | null, forComment = false) => {
+    if (cardId !== null) {
+      setInspection(null);
+      // why: a new pick must start without the last comment's outline, and a touch screen can leave that note focused.
+      setFocusMark(null);
+      setCommenting(forComment);
+    }
     setInspectId(cardId);
-  }, [setInspectId]);
+  }, [setFocusMark, setInspectId]);
 
   const onPicked = useCallback((cardId: string, picked: PickedElement) => {
     const { inspectId: asked, inspection: shown } = latest.current;
@@ -68,9 +79,9 @@ export function useInspector(
     onClose();
   }, [addNote, onClose, stateRef]);
 
-  const openNote = findNote(stateRef.current.board.marks, editingNote ?? focusMark ?? "");
-  // why: the page outlines the picked element only while its Card counts as inspected, and a new pick must start without one.
-  const commentedId = inspectId === null && openNote?.element ? openNote.cardId : null;
+  // why: the page outlines the element of its last pick, so only the note that pick made may keep the outline.
+  const newNote = findNote(stateRef.current.board.marks, focusMark ?? "");
+  const commentedId = newNote?.element ? newNote.cardId : null;
 
-  return { inspection, inspectedId: inspection?.cardId ?? commentedId, onInspect, onPicked, onMeasure, onAddNote, onClose };
+  return { inspection, inspectedId: inspection?.cardId ?? commentedId, commenting, onInspect, onPicked, onMeasure, onAddNote, onClose };
 }

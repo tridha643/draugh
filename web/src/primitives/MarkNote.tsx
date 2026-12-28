@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import type { Mark, MarkElement } from "../types";
+import type { Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { zoomShortcut } from "../engine/shortcuts";
 import { isLocalNoteId, markRef, noteKey } from "../engine/notes";
@@ -34,13 +34,6 @@ export function autoGrow(el: HTMLTextAreaElement): void {
   if (nativeSizing) return;
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
-}
-
-const MAX_PROMPT_CHARS = 28;
-function commentPrompt({ textSnippet, tag }: MarkElement): string {
-  if (!textSnippet) return `Comment on <${tag}>`;
-  const text = textSnippet.length > MAX_PROMPT_CHARS ? `${textSnippet.slice(0, MAX_PROMPT_CHARS - 1).trimEnd()}…` : textSnippet;
-  return `Comment on “${text}”`;
 }
 
 function markNotePropsEqual(a: MarkNoteProps, b: MarkNoteProps): boolean {
@@ -143,12 +136,13 @@ export const MarkNote = memo(function MarkNote({
           onSend={onSend}
           onPointerDown={onHeadPointerDown}
         />
+        {mark.element && <div className="mark-note__element" title={mark.element.selector}>{mark.element.textSnippet || `<${mark.element.tag}>`}</div>}
         <textarea
           ref={textRef}
           className="mark-note__text"
           rows={1}
           defaultValue={text}
-          placeholder={mark.element ? commentPrompt(mark.element) : "write a note…"}
+          placeholder={mark.element ? "write a comment…" : "write a note…"}
           aria-label={`${mark.label} note`}
           spellCheck={false}
           onInput={(e) => {

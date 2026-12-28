@@ -273,11 +273,14 @@
     "models/web-drag.tla.ts": "5048d1b11b9e"
   },
   "web-inspector": {
-    "web/src/hooks/useInspector.ts#useInspector": "2eb5bba5b72b",
+    "web/src/hooks/useInspector.ts#useInspector": "61e573a88d20",
     "web/src/hooks/useInspector.ts#isOutOfDate": "5bdf99d13b6e",
     "web/src/engine/staleInspection.ts#staleReason": "3a4ed470421b",
     "web/src/primitives/ArtifactCard.tsx#onInspectCancel": "25b9928cbffe",
-    "models/web-inspector.tla.ts": "c85bdb0dccba"
+    "web/src/primitives/useElementTools.tsx#useElementTools": "dc8937b70873",
+    "web/src/hooks/useNoteActions.ts#onPicked": "26a4a5837a31",
+    "web/src/hooks/useNoteActions.ts#onNoteEditing": "88bf37149a19",
+    "models/web-inspector.tla.ts": "45cdadb93a7c"
   },
   "web-layout-recovery": {
     "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
@@ -306,7 +309,7 @@
     "web/src/hooks/useNoteSaves.ts#createNote": "61973a5ba0a2",
     "web/src/hooks/useNoteSaves.ts#noteToSave": "c07ce3bf9979",
     "web/src/hooks/useNoteSaves.ts#persistNote": "9062b81ebd27",
-    "web/src/hooks/useNoteActions.ts#onNoteCommit": "40175ea2688e",
+    "web/src/hooks/useNoteActions.ts#onNoteCommit": "7429cc4caef9",
     "web/src/engine/server-sync/noteWriteQueue.ts#updateNote": "e6655329eb11",
     "models/web-notes.tla.ts": "b9dcd05c398f"
   },
@@ -337,14 +340,14 @@
     "models/web-section-anchors.tla.ts": "fa9138d5665a"
   },
   "web-text-edit": {
-    "web/src/primitives/useTextEdit.tsx#useTextEdit": "38015468a9ee",
+    "web/src/primitives/useElementTools.tsx#useElementTools": "dc8937b70873",
     "web/src/primitives/TextEditor.tsx#readTarget": "d29e46fa59f1",
     "web/src/primitives/TextEditor.tsx#TextEditor": "1100bb14d30f",
     "web/src/primitives/TextEditor.tsx#EditorBody": "f1a821e66959",
     "web/src/primitives/TextEditor.tsx#TextDraft": "75a59b5a0458",
     "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
     "src/control/cards.ts#editCard": "5e3fd2d7f4a0",
-    "models/web-text-edit.tla.ts": "6641dcd84bc2"
+    "models/web-text-edit.tla.ts": "8e75bc444aef"
   },
   "web-workspace-delete": {
     "web/src/useWorkspaceEdits.ts#deleteLater": "8f48a723ac05",

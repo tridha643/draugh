@@ -1,4 +1,4 @@
-// why: one Card, one verified pick, save, undo and one competing revision. DOM events, parsing, transport failures and Board refresh are outside the model.
+// why: one Card, one verified pick, another tool that takes the same pick (Comment or Inspect, where text edit is idle), save, undo and one competing revision. DOM events, parsing, transport failures and Board refresh are outside the model.
 type Phase = "idle" | "armed" | "reading" | "preview" | "saving" | "saved" | "undoing" | "closed";
 let phase: Phase = "idle";
 let version = 1;
@@ -12,6 +12,10 @@ let writes = 0;
 
 export const startEdit = () => {
   if (phase === "idle") phase = "armed";
+};
+
+export const chooseOtherTool = () => {
+  if (phase === "armed") phase = "idle";
 };
 
 export const sandboxPicks = () => {

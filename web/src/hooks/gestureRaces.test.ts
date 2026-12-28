@@ -253,7 +253,7 @@ it("puts a comment on an element in the free margin, outlines that element while
   flushSync(() => window.dispatchEvent(new MessageEvent("message", { data: picked, source: source as unknown as Window, origin: "null" })));
   const text = find(".mark-note textarea") as HTMLTextAreaElement;
   expect((find(".mark-note") as HTMLElement).style.transform).toBe("translate(-140px, 140px)");
-  expect([document.activeElement, text.placeholder]).toEqual([text, "Comment on “Reserve seat”"]);
+  expect([document.activeElement, text.placeholder]).toEqual([text, "write a comment…"]);
   expect(orders().at(-1)).toMatchObject({ enabled: false, keep: true });
   flushSync(() => text.blur());
   expect(orders().at(-1)).toMatchObject({ enabled: false, keep: false });

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import type { Mark, MarkDisplayStatus } from "../types";
-import { agentBadge, elementBadge, lineRangeLabel } from "../engine/agentPaste";
+import { agentBadge, lineRangeLabel } from "../engine/agentPaste";
 import type { NoteSendState } from "../engine/sentNotes";
 
 const NOTE_STATUS_TEXT: Record<MarkDisplayStatus, string> = {
@@ -39,11 +39,6 @@ export function MarkNoteBadges({ mark, send }: { readonly mark: Mark; readonly s
       {mark.lineRange && (
         <span className="mark-note__lines" title={`Source lines ${mark.lineRange.start} to ${mark.lineRange.end}`}>
           {lineRangeLabel(mark.lineRange)}
-        </span>
-      )}
-      {mark.element && (
-        <span className="mark-note__element" title={mark.element.selector}>
-          {elementBadge(mark.element.selector)}
         </span>
       )}
     </>

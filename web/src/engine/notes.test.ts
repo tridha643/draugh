@@ -109,19 +109,20 @@ describe("ending a sticky-note edit", () => {
     expect(noteEditOutcome({ via: "cancel", text: "x", committed: "", saved: true, fresh: false, touched: true })).toEqual({ kind: "keep", text: "" });
   });
 
-  it("a blur keeps a note that was typed into, even emptied, and drops only one nobody touched", () => {
-    const blank = { via: "blur", text: "", committed: "", saved: false, fresh: true } as const;
-    expect(noteEditOutcome({ ...blank, touched: true })).toEqual({ kind: "keep", text: "" });
-    expect(noteEditOutcome({ ...blank, touched: false })).toEqual({ kind: "discard" });
-    expect(noteEditOutcome({ ...blank, text: "draft", touched: true })).toEqual({ kind: "keep", text: "draft" });
+  it.each(["blur", "save", "tab"] as const)("%s discards a new note that never had text, saved or not", (via) => {
+    const blank = { via, text: "", committed: "", fresh: true } as const;
+    for (const saved of [true, false])
+      for (const touched of [true, false]) expect(noteEditOutcome({ ...blank, saved, touched })).toEqual({ kind: "discard" });
+    expect(noteEditOutcome({ ...blank, text: "draft", saved: true, touched: true })).toEqual({ kind: "keep", text: "draft" });
   });
 
-  it("an explicit save or Tab on an empty unsaved note removes it; a saved note just goes empty", () => {
-    const blank = { text: "", committed: "", fresh: true, touched: true } as const;
-    expect(noteEditOutcome({ ...blank, via: "save", saved: false })).toEqual({ kind: "discard" });
-    expect(noteEditOutcome({ ...blank, via: "tab", saved: false })).toEqual({ kind: "discard" });
-    expect(noteEditOutcome({ ...blank, via: "save", saved: true })).toEqual({ kind: "keep", text: "" });
-    expect(noteEditOutcome({ ...blank, via: "blur", saved: true, touched: false })).toEqual({ kind: "keep", text: "" });
+  it("a note whose text someone cleared stays, except for an explicit save before the server has it", () => {
+    const cleared = { text: "", committed: "", fresh: false, touched: true } as const;
+    expect(noteEditOutcome({ ...cleared, via: "blur", saved: true })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...cleared, via: "save", saved: true })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...cleared, via: "cancel", saved: true })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...cleared, via: "blur", saved: false })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...cleared, via: "save", saved: false })).toEqual({ kind: "discard" });
   });
 });
 

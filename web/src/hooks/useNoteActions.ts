@@ -1,8 +1,8 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
 import { NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
-import { findNote, isLocalNoteId } from "../engine/notes";
+import { findNote, isLocalNoteId, noteKey } from "../engine/notes";
 import { isUnsentNote } from "../engine/sentNotes";
 import { toneField } from "../engine/noteTone";
 import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
@@ -84,6 +84,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [stateRef],
   );
 
+  const writtenRef = useRef(new Set<string>());
   const onNoteCommit = useCallback(
     (id: string, raw: string, via: NoteCommitVia, touched: boolean) => {
       const boardState = stateRef.current;
@@ -97,7 +98,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         text: raw.trim(),
         committed: mark.note.text,
         saved,
-        fresh: !saved || mark.clientKey !== undefined,
+        fresh: isNeverWritten(mark, writtenRef.current),
         touched,
       });
 
@@ -197,6 +198,12 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     onResolveSelectedNote,
     onPicked,
   };
+}
+
+function isNeverWritten(mark: Mark, written: Set<string>): boolean {
+  const key = noteKey(mark);
+  if (mark.note?.text) written.add(key);
+  return !written.has(key) && (isLocalNoteId(mark.id) || mark.clientKey !== undefined);
 }
 
 function spawnTabFollowerNote(

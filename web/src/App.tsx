@@ -141,7 +141,7 @@ export function App({
     afterCreate,
     showToast,
   });
-  const inspector = useInspector(stateRef, selectionState, noteActions.onPicked);
+  const inspector = useInspector(stateRef, selectionState, noteActions.onPicked, tool);
   const cardInsertions = useCardInsertions({
     stateRef,
     worldRef,
@@ -297,7 +297,7 @@ export function App({
     !textDraft &&
     engaged === null &&
     (selectedCards.length > 0 || selectedShapes.length > 0);
-  const dockHint = resolveDockHint(inspectId, engaged, gestures.rigActive, tool);
+  const dockHint = resolveDockHint(inspectId, inspector.commenting, engaged, gestures.rigActive, tool);
   const aboveDock =
     chrome.popover !== null || (chrome.stageFree && (tool === "note" || dockHint !== null));
 

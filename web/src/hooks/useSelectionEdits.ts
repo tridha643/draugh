@@ -1,7 +1,7 @@
 import { editableInk } from "../engine/structure";
 import { useCallback } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
-import { alignSelection, distributeSelection, type AlignMode, type DistributeAxis } from "../engine/alignSelection";
+import type { AlignMode, DistributeAxis } from "../engine/alignSelection";
 import { nudgeSelection } from "../engine/translateSelection";
 import { reorderInkShapes, type ReorderDirection } from "../engine/reorderInkShapes";
 import { isLineShape } from "../engine/rigShapes";
@@ -14,10 +14,13 @@ import { patchEdge } from "./edgePatch";
 import type { BoardStateHandle } from "./boardStateHandle";
 import type { SelectionPicks } from "./selectionSnapshot";
 
+// why: the selection toolbar that calls these loads the same module, so it is already here by the first click.
+const loadAlignment = () => import("../engine/alignSelection");
+
 export interface SelectionEdits {
   readonly onStyle: (patch: RigStylePatch) => void;
-  readonly onAlign: (mode: AlignMode) => void;
-  readonly onDistribute: (axis: DistributeAxis) => void;
+  readonly onAlign: (mode: AlignMode) => Promise<void>;
+  readonly onDistribute: (axis: DistributeAxis) => Promise<void>;
   readonly onReorder: (direction: ReorderDirection) => void;
   readonly onRouting: (routing: LineRouting) => void;
   readonly onArrowStyle: (strokeStyle: ArrowStyle) => void;
@@ -60,18 +63,22 @@ export function useSelectionEdits(
   );
 
   const onAlign = useCallback(
-    (mode: AlignMode) =>
+    async (mode: AlignMode) => {
+      const { alignSelection } = await loadAlignment();
       commitRig((board, cardIds, inkIds) =>
         withRig(board, alignSelection(board.cards, board.ink, cardIds, inkIds, mode)),
-      ),
+      );
+    },
     [commitRig],
   );
 
   const onDistribute = useCallback(
-    (axis: DistributeAxis) =>
+    async (axis: DistributeAxis) => {
+      const { distributeSelection } = await loadAlignment();
       commitRig((board, cardIds, inkIds) =>
         withRig(board, distributeSelection(board.cards, board.ink, cardIds, inkIds, axis)),
-      ),
+      );
+    },
     [commitRig],
   );
 
