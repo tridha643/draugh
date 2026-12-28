@@ -643,8 +643,21 @@ button {
   color: var(--accent);
   pointer-events: none;
 }
+.pen-note[data-under-ring] {
+  right: clamp(0px, 100% - var(--ring-middle) - var(--note-w) / var(--z, 1) / 2, 100% - var(--note-w) / var(--z, 1));
+  min-width: 0;
+  padding: 0 10px 8px;
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+}
+/* why: the note hangs below its Card, where the next Card would cover it. The Card sets its own z-index inline. */
+.card:has(> .pen-note) {
+  z-index: 99999 !important;
+}
 .pen-note svg {
   display: block;
+  border-radius: var(--frame-radius);
+  background: var(--ground);
   overflow: visible;
   fill: currentColor;
   font: 400 20px/1 "Shantell Sans Informal", var(--font-excalidraw);
