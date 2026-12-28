@@ -67,7 +67,9 @@ export const personPicksAgain = () => {
 };
 
 export const personMeasures = () => {
-  if (!hasRoom() || shown === null || isOld) return;
+  // skip check: this cap only keeps the queues short enough to check.
+  if (!hasRoom()) return;
+  if (shown === null || isOld) return;
   inspecting = true;
   tool = "inspect";
   tellPage();
@@ -78,7 +80,10 @@ export const personCancels = () => {
 };
 
 export const personCloses = () => {
-  if (!hasRoom() || shown === null) return;
+  // skip check: this cap only keeps the queues short enough to check.
+  if (!hasRoom()) return;
+  // skip check: closing nothing is harmless, and the Close button only shows with the Inspector.
+  if (shown === null) return;
   stopped = true;
   shown = null;
   measured = null;
@@ -92,7 +97,9 @@ const openNote = (element: Element, isOldElement: boolean) => {
 };
 
 export const personAddsNote = () => {
-  if (!hasRoom() || shown === null || isOld) return;
+  // skip check: this cap only keeps the queues short enough to check.
+  if (!hasRoom()) return;
+  if (shown === null || isOld) return;
   openNote(shown, isOld);
   stopped = true;
   shown = null;
@@ -101,6 +108,7 @@ export const personAddsNote = () => {
 };
 
 const reopenNote = (element: Element) => {
+  // skip check: this cap only keeps the queues short enough to check.
   if (!hasRoom()) return;
   writing = element;
   isFresh = false;
@@ -110,7 +118,8 @@ export const personReopensNoteOnA = () => reopenNote("a");
 export const personReopensNoteOnB = () => reopenNote("b");
 
 export const personFinishesNote = () => {
-  if (!hasRoom() || writing === null) return;
+  // skip check: this cap only keeps the queues short enough to check.
+  if (!hasRoom()) return;
   writing = null;
   isFresh = false;
   tellPage();

@@ -280,7 +280,7 @@
     "web/src/primitives/useElementTools.tsx#useElementTools": "dc8937b70873",
     "web/src/hooks/useNoteActions.ts#onPicked": "26a4a5837a31",
     "web/src/hooks/useNoteActions.ts#onNoteEditing": "88bf37149a19",
-    "models/web-inspector.tla.ts": "45cdadb93a7c"
+    "models/web-inspector.tla.ts": "29a00de41de0"
   },
   "web-layout-recovery": {
     "web/src/engine/server-sync/deskClient.ts#patchFrame": "5b42d8d7c83b",
