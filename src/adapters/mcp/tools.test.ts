@@ -203,7 +203,10 @@ describe("adapters/mcp/tools TOOLS", () => {
     await call("write_card", style);
     const side = { ...card, boardId: "side", id: "doc", idempotencyKey: "doc" };
     const other = { ...agentCaller, instance: iid("other@vps") };
-    await expect(call("write_card", side)).rejects.toThrow("get_design_guide");
+    await call("get_design_guide", {}, { ...agentCaller, kind: "human" });
+    await expect(call("write_card", side)).rejects.toThrow(
+      /^Read the current design guide with get_design_guide.*then retry$/,
+    );
     expect((await call("get_design_guide", {})).text).toContain("> Use short titles");
     await expect(call("write_card", side, other)).rejects.toThrow("get_design_guide");
     await expect(call("write_card", side, { ...agentCaller, grantedAt: "new" })).rejects.toThrow("get_design_guide");

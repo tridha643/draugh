@@ -77,6 +77,8 @@ function cardToMarkdown(card, origin, boardId) {
   return `# ${card.title}\n\n\`\`\`${fence}\n${card.content}\n\`\`\`\n`;
 }
 
+const hasBearer = (headers) => /^bearer\s/i.test(headers.get("authorization"));
+
 /** The main server's rules for anonymous reads. It serves Card pages on their own, in both public modes. */
 function isPublicRead(mode, { method, headers }, pathname) {
   const verb = method === "HEAD" ? "GET" : method;
@@ -84,7 +86,7 @@ function isPublicRead(mode, { method, headers }, pathname) {
   const template = prefix ? `${prefix}/:id` : pathname;
   if (template === "/s/:id") return mode !== "off" && verb === "GET";
   // A refused bearer token answers 401. A stale cookie reads as an anonymous visitor.
-  if (/^bearer\s/i.test(headers.get("authorization"))) return false;
+  if (hasBearer(headers)) return false;
   return isPublicReadable(mode, verb, template);
 }
 
@@ -156,7 +158,7 @@ const EXACT_ROUTES = {
   },
   "GET /guide": (c) => {
     requireScope(c.caller, "read");
-    const agent = c.caller.kind === "agent" && c.caller !== PUBLIC_READER && /^Bearer\s+/i.test(c.request.headers.get("authorization") ?? "");
+    const agent = c.caller.kind === "agent" && hasBearer(c.request.headers);
     const guide = agent ? c.store.designGuide(CF_DESIGN_GUIDE, c.caller) : CF_DESIGN_GUIDE;
     return text(200, guide, "text/markdown; charset=utf-8", NO_STORE);
   },

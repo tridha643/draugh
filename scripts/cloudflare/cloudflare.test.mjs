@@ -2403,7 +2403,8 @@ describe("Cloudflare access rules", () => {
     await failure(reader("GET", "/v1/cards/none"), 404, "not_found", "card none not found");
     const { token } = await h.store.issueGrant({ instance: "blind@test" }, OWNER);
     h.sqlStorage.sql.exec("UPDATE auth_grants SET scopes = '[]' WHERE instance = 'blind@test'");
-    await failure(h.req("/v1/marks", { headers: { authorization: `Bearer ${token}` } }), 403, "forbidden", "missing required scope: read");
+    for (const path of ["/v1/marks", "/guide"])
+      await failure(h.req(path, { headers: { authorization: `Bearer ${token}` } }), 403, "forbidden", "missing required scope: read");
   });
 
   it("pages changed marks over HTTP and resumes from a sequence or cursor", async () => {
@@ -2488,6 +2489,8 @@ describe("Cloudflare access rules", () => {
 
     assert.equal((await call(reader, "get_identity", { extra: 1 })).content[0].text, "Invalid arguments for get_identity");
     const { result } = await (await reader("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).json();
+    const guide = result.tools.find((t) => t.name === "get_design_guide");
+    assert.match(guide.description, /before publishing.*house style changes/);
     const listMarks = result.tools.find((t) => t.name === "list_marks");
     assert.match(listMarks.description, /nextCursor.*nextSeq/);
     const fields = listMarks.inputSchema.properties;
@@ -2725,22 +2728,30 @@ describe("Cloudflare access rules", () => {
   it("requires the latest guide for agent writes through HTTP and MCP", async () => {
     const h = setup({ publicRead: "full" });
     const grant = await h.req("/auth/grants", { method: "POST", body: JSON.stringify({ instance: "writer@test", write: true, edit: true }) });
-    const headers = { authorization: "Bearer " + (await grant.json()).token };
+    const { token } = await grant.json();
+    const headers = { authorization: "Bearer " + token };
     const put = (id, content, auth) => h.req("/v1/cards/" + id, { method: "PUT", headers: auth, body: JSON.stringify({ kind: "md", content }) });
     const mcp = async (name, args) => {
       const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
       return (await (await h.req("/mcp", { method: "POST", headers, body })).json()).result;
     };
     assert.equal((await put("design-guide", "Warm and dense.")).status, 200);
-    const open = await h.router(new Request("https://draugh.example.workers.dev/guide"));
-    assert.doesNotMatch(await open.text(), /Warm and dense/);
-    assert.equal((await put("first", "One", headers)).status, 403);
+    assert.equal((await put("owner", "Human draft")).status, 200);
+    for (const auth of [{}, { cookie: "draugh_key=" + token }, { cookie: "draugh_key=" + token, authorization: "Basic bearer x" }]) {
+      const open = await worker(h, "/guide", { headers: auth });
+      assert.equal(open.status, 200);
+      assert.doesNotMatch(await open.text(), /Warm and dense/);
+    }
+    const blocked = await put("first", "One", headers);
+    assert.equal(blocked.status, 403);
+    assert.equal((await blocked.json()).error.code, "forbidden");
     assert.match((await mcp("get_design_guide", {})).content[0].text, /Warm and dense/);
     assert.equal((await put("first", "One", headers)).status, 200);
     assert.equal((await put("design-guide", "Formal.", headers)).status, 200);
     const draw = () => mcp("canvas_draw", { action: "clear" });
     assert.match((await draw()).content[0].text, /get_design_guide/);
     const guide = await h.req("/guide", { headers });
+    assert.equal(guide.headers.get("content-type"), "text/markdown; charset=utf-8");
     assert.equal(guide.headers.get("cache-control"), "no-store");
     assert.match(await guide.text(), /> Formal\./);
     assert.equal((await draw()).isError, undefined);
