@@ -16,7 +16,7 @@ import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
-import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
+import { makeDesignGuide, makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
 import { findIn } from "./workspace-registry.ts";
 import { makeBoardStateReader } from "./board-state-reader.ts";
@@ -48,6 +48,7 @@ export const makeWorkspaceHandlers = (
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     const assetLock = yield* Semaphore.make(1);
+    const guide = makeDesignGuide(Context.get(context, BoardStore));
     const boards = new Map<BoardId, OpenBoard>();
     const overrideStatePalette = makePaletteOverride<BoardState>();
     const overrideMetaPalette = makePaletteOverride<BoardSummary>();
@@ -89,7 +90,7 @@ export const makeWorkspaceHandlers = (
         EventBus,
         linkBus(ports.bus, signals, id, (event) => tapEvent(opts.onEvent, event, id)),
       );
-      return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
+      return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts, guide), boardContext), (handlers) => ({
         handlers: {
           ...handlers,
           boardGeneration: generation,

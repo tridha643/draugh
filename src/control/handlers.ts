@@ -1,6 +1,7 @@
 import { Context, Effect, Predicate, Schema, Stream } from "effect";
 import {
   DESIGN_GUIDE_MARKDOWN,
+  withOrigin,
   registrationOf,
   type Caller,
   type DeskApiHandlers,
@@ -10,11 +11,12 @@ import {
   type WebhookView,
 } from "../domain/api.ts";
 import { CardId } from "../domain/board-ids.ts";
-import { HOUSE_STYLE_CARD_ID, withHouseStyle } from "../domain/house-style.ts";
+import { GUIDE_REQUIRED, HOUSE_STYLE_CARD_ID, makeGuideReads } from "../domain/house-style.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
+import { ForbiddenError } from "../ports/errors.ts";
+import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
@@ -65,11 +67,21 @@ const health = Effect.fn(function* (heldConnections: number) {
 
 const HOUSE_STYLE_CARD = Schema.decodeSync(CardId)(HOUSE_STYLE_CARD_ID);
 
-const designGuide = Effect.fn(function* (caller: Caller | undefined) {
-  if (caller === undefined) return { markdown: DESIGN_GUIDE_MARKDOWN };
-  const saved = yield* readCard(HOUSE_STYLE_CARD, { raw: true }, caller);
-  return { markdown: withHouseStyle(DESIGN_GUIDE_MARKDOWN, saved === null ? null : saved.content) };
-});
+export const makeDesignGuide = (main: BoardStoreShape) => {
+  const reads = makeGuideReads();
+  return {
+    read: Effect.fn(function* (caller: Caller | undefined, origin?: string) {
+      const guide = origin === undefined ? DESIGN_GUIDE_MARKDOWN : withOrigin(DESIGN_GUIDE_MARKDOWN, origin);
+      if (caller === undefined) return { markdown: guide };
+      yield* requireScope(caller, "read");
+      return { markdown: reads.read(guide, caller, yield* main.getCard(HOUSE_STYLE_CARD)) };
+    }),
+    check: Effect.fn(function* (caller: Caller) {
+      if (caller.kind === "agent" && reads.required(caller, yield* main.getCard(HOUSE_STYLE_CARD)))
+        return yield* new ForbiddenError({ message: GUIDE_REQUIRED });
+    }),
+  };
+};
 
 const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
   Stream.unwrap(
@@ -102,13 +114,19 @@ const deleteWebhook = Effect.fn(function* (id: string, caller: Caller) {
   return { deleted: yield* bus.deleteWebhook(id, caller.instance) };
 });
 
-export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<DeskApiHandlers, never, DeskPorts> =>
+export const makeDeskApiHandlers = (
+  opts: DeskApiHandlerOptions,
+  sharedGuide?: ReturnType<typeof makeDesignGuide>,
+): Effect.Effect<DeskApiHandlers, never, DeskPorts> =>
   Effect.map(Effect.context<DeskPorts>(), (context) => {
     const run = Effect.runPromiseWith(context);
+    const guide = sharedGuide ?? makeDesignGuide(Context.get(context, BoardStore));
+    const publish = <A, E>(caller: Caller, write: Effect.Effect<A, E, DeskPorts>) =>
+      run(Effect.andThen(guide.check(caller), write));
     return {
       health: () => run(health(opts.getHeldConnections())),
-      designGuide: (caller) => run(designGuide(caller)),
-      sendTestCard: (caller) => run(sendTestCard(caller)),
+      designGuide: (caller, origin) => run(guide.read(caller, origin)),
+      sendTestCard: (caller) => publish(caller, sendTestCard(caller)),
       snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
@@ -118,19 +136,19 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       putCard: async (id, req, caller, diagnose) => {
         const { content, ...fields } = req;
         const result = Predicate.isString(content)
-          ? { view: await run(writeCard(id, { ...fields, content }, caller)), content }
-          : await run(editCard(id, { ...fields, content }, caller));
+          ? { view: await publish(caller, writeCard(id, { ...fields, content }, caller)), content }
+          : await publish(caller, editCard(id, { ...fields, content }, caller));
         return diagnose ? diagnose(result.view, { kind: req.kind, content: result.content }) : result.view;
       },
       patchCardFrame: (id, req, caller) => run(placeCard(id, req, caller)),
       cardHistory: (id, query) => run(getCardHistory(id, query)),
       cardContentAt: (id, sha) => run(getCardContentAt(id, sha)),
-      revertCard: (req, caller) => run(revertCard(req, caller)),
+      revertCard: (req, caller) => publish(caller, revertCard(req, caller)),
       deleteCard: (id, caller) => run(deleteCard(id, caller)),
-      forkCard: (req, caller) => run(forkCard(req, caller)),
-      createInstances: (req, caller) => run(createInstances(req, caller)),
+      forkCard: (req, caller) => publish(caller, forkCard(req, caller)),
+      createInstances: (req, caller) => publish(caller, createInstances(req, caller)),
       connectCards: (req, caller) => run(connectCards(req, caller)),
-      drawCanvas: (req, caller) => run(drawCanvas(req, caller)),
+      drawCanvas: (req, caller) => publish(caller, drawCanvas(req, caller)),
       focusViewport: (req, caller) => run(focusViewport(req, caller)),
       explainWithPen: (req, caller) => run(explainWithPen(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
@@ -144,8 +162,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       submitFeedback: (req, caller) => run(submitFeedback(req, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
-      mutateCanvas: (req, caller) => run(mutateCanvas(req, caller)),
-      annotate: (req, caller) => run(annotateBoard(req, caller)),
+      mutateCanvas: (req, caller) => publish(caller, mutateCanvas(req, caller)),
+      annotate: (req, caller) => publish(caller, annotateBoard(req, caller)),
       readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),

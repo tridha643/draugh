@@ -11,6 +11,7 @@ import { canvasLockProblem, canvasProblem, layoutProblem, withoutOrphans } from 
 import {
   newFrames, newPrimitives, newShapes, readableCanvas, settledShapes, strayPatchProblem, workerCanvasEdit, workerCanvasSave, workerDrawing,
 } from "../../src/adapters/cloudflare/canvas-edits.ts";
+import { makeWorkerGuide } from "../../src/adapters/cloudflare/house-style.ts";
 import { edgeProblem } from "../../src/adapters/cloudflare/edges.ts";
 import { isBoardId, isNewCardId, workerBoardId, workerForkId, workerProjectId } from "../../src/adapters/cloudflare/ids.ts";
 import { workerMarkText } from "../../src/adapters/cloudflare/limits.ts";
@@ -739,6 +740,12 @@ export function createWorkspaceStorage(storage) {
     return card ? { ...card, baseVersion: cardVersion(card.baseVersion) } : null;
   }
 
+  const guide = makeWorkerGuide(getCard);
+  function requireGuide(caller) {
+    const problem = guide.problem(caller);
+    if (problem) throw new StorageError(403, "forbidden", problem);
+  }
+
   function recordCardRevisionAndIdem(boardId, cardId, record, baseVersion, now, author, message, idem, fingerprint) {
     const revSha = syncShortSha(`${boardId}:${cardId}:${record.rev}:${baseVersion}`);
     sql.exec(
@@ -809,6 +816,7 @@ export function createWorkspaceStorage(storage) {
   /** `request` is what a retry must match when the caller's request isn't the card itself. */
   async function putCard(boardId, cardId, rawBody, caller, idempotencyKey = "", request = undefined) {
     const { body, baseVersion, fingerprint, idem, message } = await prepareCardWrite(cardId, rawBody, idempotencyKey, request);
+    requireGuide(caller);
     const committed = commitBoard(
       boardId,
       (state, nextSeq, now) => applyCardWriteMutation(state, nextSeq, now, { boardId, cardId, body, caller, idem, fingerprint, baseVersion, message }),
@@ -832,6 +840,7 @@ export function createWorkspaceStorage(storage) {
   }
 
   function commitCanvasUpdate(boardId, caller, message, mutate) {
+    requireGuide(caller);
     return commitBoard(boardId, mutate, {
       author: caller.instance,
       message,
@@ -846,6 +855,7 @@ export function createWorkspaceStorage(storage) {
   }
 
   const workspace = {
+    designGuide: guide.read,
     getBoardState,
     getCard,
     putCard,
@@ -1388,8 +1398,8 @@ export function createWorkspaceStorage(storage) {
 
     async verifyGrantToken(token, oauthMcp = false) {
       if (!token || (!oauthMcp && isMcpToken(token))) return null;
-      const row = queryOne("SELECT instance, scopes, api_only FROM auth_grants WHERE token_hash = ?", await sha256Hex(token));
-      return row ? { kind: "agent", ...(row.api_only ? { apiOnly: true } : {}), instance: row.instance, scopes: new Set(JSON.parse(row.scopes)) } : null;
+      const row = queryOne("SELECT instance, scopes, api_only, approved_at FROM auth_grants WHERE token_hash = ?", await sha256Hex(token));
+      return row ? { kind: "agent", grantedAt: row.approved_at, ...(row.api_only ? { apiOnly: true } : {}), instance: row.instance, scopes: new Set(JSON.parse(row.scopes)) } : null;
     },
 
     listGrants() {

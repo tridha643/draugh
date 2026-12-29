@@ -10,7 +10,7 @@
 - **Delivered-Once `userFeedback[]`**: Per-instance watermark that drains undelivered human marks (never agent notes) once onto each agent write response, so agents see feedback without polling.
 - **Wire View**: An explicit response projection in `src/domain/*views.ts`. Writes and lists never echo a card body, and `read_card` caps text by default.
 - **Sandbox (`/s/:id`)**: The isolated origin (`:4243`) that serves HTML cards with `sandbox="allow-scripts"` and never `allow-same-origin`. It injects the theme tokens for every palette (`PALETTES` in `src/domain/board-values.ts`), the built-in kit, and opt-in kits. `md` and `diff` cards render server-side instead.
-- **Design Guide (`GET /guide` / `get_design_guide`)**: The guide: the person's style (`design-guide` Card on `main`, empty at first), HTML contract, card budget, tree-only layout, canvas drawing, and the review loop. No server-side linter blocks a write.
+- **Design Guide (`GET /guide` / `get_design_guide`)**: Agents must read the current style (`design-guide` Card on `main`, empty at first) before publishing. Also covers HTML, card budget, tree layout, drawing and review.
 - **Variant (fork)**: `fork_card` adds a `source -> fork` edge and places the new card beside its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
 - **Component / Component Instance**: An HTML Card with `draugh-props` controls. Instances store only `{source, values}` to render it. `create_instances` places a grid.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.

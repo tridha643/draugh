@@ -24,7 +24,7 @@ import type { Caller, DeskEvent } from "../../domain/api.ts";
 import { baseVersionOf } from "../../domain/board-ids.ts";
 import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { runStdioMcp } from "../mcp/server.ts";
-import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";
+import { failureMessage, fetchDesignGuide, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";
 import { createDeskHttpServer } from "./server.ts";
 
 const listening: Array<Server> = [];
@@ -174,17 +174,19 @@ describe("adapters/http/client httpBoardClient", () => {
     expect(seen).toEqual([event]);
   });
 
-  it("asks for JSON", async () => {
+  it("requests JSON for card writes and Markdown for the guide, and reports server errors for both", async () => {
     const accepts: Array<string | null> = [];
     const recording = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       accepts.push(new Headers(init?.headers).get("accept"));
       return Response.json({ error: { code: "not_found", message: "gone" } }, { status: 404 });
     };
-    const client = httpBoardClient(options("http://draugh.invalid", { fetchImpl: recording }));
+    const opts = options("http://draugh.invalid", { fetchImpl: recording });
+    const client = httpBoardClient(opts);
     await expect(
       client.putCard(cid("x"), { kind: "md", content: "", baseVersion: null, idempotencyKey: "k" }),
     ).rejects.toThrow("gone");
-    expect(accepts).toEqual(["application/json"]);
+    await expect(fetchDesignGuide(opts)).rejects.toThrow("not_found: gone");
+    expect(accepts).toEqual(["application/json", "text/markdown"]);
   });
 
   it("labels JSON request bodies as application/json", async () => {

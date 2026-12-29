@@ -25,7 +25,7 @@ const USAGE = `Usage: draugh <command>
   daemon install|status|restart|uninstall macOS launchd daemon
   setup [--url <draugh-url>]              Print the agent setup snippet for AGENTS.md / CLAUDE.md
   test                                    Idempotent welcome card connection check
-  guide                                   Print the HTML card design guide
+  guide [--url <draugh-url>]              Read the current design guide
   board | ls [--json]                     Board snapshot without card bodies
   marks [--open] [--json|--tern]          Human red-pen marks, optionally as a native Tern table
   read <card-id> [--raw]                  Card content + base version
@@ -41,7 +41,7 @@ const USAGE = `Usage: draugh <command>
                                           [--board id] [--url] [--token]; --hook reads Stop-hook JSON on stdin
   install-hook [--user|--shared]          Add the trace-sync Stop hook to Claude Code settings [--dry-run]
 
-Board commands (board, ls, marks, read, put, ack, watch, wait, upload, design-sync) talk to a running Draugh when
+Board commands (guide, board, ls, marks, read, put, ack, watch, wait, upload, design-sync) talk to a running Draugh when
 --url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN, plus DRAUGH_EXE_DEV_TOKEN for an exe.dev VM),
 else open the board directly; --board / DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
 

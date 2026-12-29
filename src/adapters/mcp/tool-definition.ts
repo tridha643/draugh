@@ -1,6 +1,7 @@
 import { type JsonSchema, Result, Schema } from "effect";
 import { hasScope } from "../auth/grant.ts";
 import type { ApiErrorCode, Caller, DeskApiHandlers } from "../../domain/api.ts";
+import { GUIDE_REQUIRED } from "../../domain/house-style.ts";
 import type { Scope } from "../../domain/board.ts";
 import { BoardId, DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
@@ -90,6 +91,7 @@ const DEFAULT_RECOVERY = {
 
 export const describeDeskError = (err: DeskError, recover: Partial<Record<ApiErrorCode, string>>): string => {
   const { code, message, ...details } = toApiErrorEnvelope(err).error;
+  if (message === GUIDE_REQUIRED) return message;
   const advice = recover[code] ?? DEFAULT_RECOVERY[code];
   const extra = Object.keys(details).length === 0 ? "" : ` ${JSON.stringify(details)}`;
   return `${code}: ${message}. ${advice}${extra}`;

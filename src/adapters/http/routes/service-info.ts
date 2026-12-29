@@ -7,10 +7,11 @@ import {
   openApiDocument,
   withOrigin,
 } from "../../../domain/api.ts";
+import { bearerCaller, bearerToken } from "../caller-auth.ts";
 import { requestScheme, validatedHost } from "../access.ts";
 import { writeBrowserLog } from "../browser-log.ts";
 import type { RequestCtx } from "../request-context.ts";
-import { MARKDOWN_CONTENT_TYPE, sendJson, sendJsonRaw, sendResponseBody } from "../responses.ts";
+import { MARKDOWN_CONTENT_TYPE, NO_STORE_HEADERS, sendJson, sendJsonRaw, sendResponseBody } from "../responses.ts";
 import { type AuthedRouteHandlers, jsonBodyRoute, type OpenRouteHandlers } from "../route-handlers.ts";
 import { kitSummaries } from "../../card-render/kit-assets.ts";
 
@@ -33,8 +34,10 @@ const agentDoc =
     sendResponseBody(res, 200, contentType, withOrigin(text, requestOrigin(req, opts.trustProxy)));
 
 const guide = async ({ req, res, handlers, opts }: RequestCtx): Promise<void> => {
-  const { markdown } = await handlers.designGuide();
-  sendResponseBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req, opts.trustProxy)));
+  const token = bearerToken(req);
+  const caller = token === null ? undefined : await bearerCaller({ req, opts }, token);
+  const { markdown } = await handlers.designGuide(caller, requestOrigin(req, opts.trustProxy));
+  sendResponseBody(res, 200, MARKDOWN_CONTENT_TYPE, markdown, NO_STORE_HEADERS);
 };
 
 export const openServiceInfoRoutes = {

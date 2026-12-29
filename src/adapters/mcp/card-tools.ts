@@ -18,7 +18,7 @@ export const getDesignGuideTool = defineTool({
   name: "get_design_guide",
   title: "Get design guide",
   description:
-    "Read once before publishing. Starts with the person's own house style, or how to set one up. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
+    "Read before publishing and after style changes. Starts with the person's own house style, or how to set one up. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
   hints: READ_ONLY,
   scope: "read",
   input: NoArgs,
