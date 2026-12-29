@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
+import { fetchDesignGuide } from "../adapters/http/client.ts";
+import { httpOptions } from "./board-target.ts";
 import { AGENT_SETUP_MARKDOWN, withOrigin } from "../domain/api.ts";
 import {
   type RuntimeCtx,
@@ -17,8 +19,14 @@ import { PROJECT_ROOT } from "./project-root.ts";
 import { requestJson } from "./request-json.ts";
 import { withRuntime } from "./desk-runtime.ts";
 
-const guide = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
-  io.log((await handlers.designGuide(CLI_CALLER)).markdown);
+const guide = async (ctx: LocalCtx): Promise<number> => {
+  const url = remoteUrl(ctx);
+  if (url === null)
+    return withRuntime(async ({ io, handlers }) => {
+      io.log((await handlers.designGuide(CLI_CALLER)).markdown);
+      return 0;
+    })(ctx);
+  ctx.io.log(await fetchDesignGuide(httpOptions(ctx, url, null)));
   return 0;
 };
 
@@ -60,5 +68,5 @@ export const SETUP_COMMANDS: CliCommands = [
   ["--version", version],
   ["migrate", withRuntime(migrate)],
   ["test", withRuntime(sendTestCard)],
-  ["guide", withRuntime(guide)],
+  ["guide", guide],
 ];

@@ -78,6 +78,12 @@ export const ensureRemoteBoard = async (
   await res.arrayBuffer();
 };
 
+export const fetchDesignGuide = async (opts: HttpClientOptions): Promise<string> => {
+  const res = await makeSend(opts)("/guide", { headers: { accept: "text/markdown" } });
+  if (!res.ok) throw await failure(res);
+  return res.text();
+};
+
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(SavedEvent));
 
 const frameEvent = (frame: string): ReadonlyArray<DeskEvent> =>

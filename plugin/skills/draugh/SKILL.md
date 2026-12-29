@@ -15,9 +15,9 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 ## Steps
 
 1. **Orient.** `board_snapshot` lists cards, frames, edges and open marks. `read_card` returns a body.
-2. Call `get_design_guide` once per session before publishing.
+2. Call `get_design_guide` before publishing and after style changes.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
-   Explain with a picture per card and at most two sentences. Keep asides in chat. For editable
+   Use a picture and up to two sentences per card. Keep asides in chat. For editable
    diagrams, use `mutate_canvas` with Excalidraw or tldraw shapes in a named frame. Skip the
    duplicate card. Create with `write_card`, `baseVersion: null` and a fresh `idempotencyKey`.
    Omit `frame` for auto-layout.

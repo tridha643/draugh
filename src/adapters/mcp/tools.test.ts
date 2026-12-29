@@ -194,6 +194,62 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(await guide()).toContain(empty);
   });
 
+  it("requires each agent to read the current main guide before publishing on any Board", async () => {
+    const call = harness();
+    await call("create_board", { projectId: "default", name: "Side" });
+    const card = { kind: "md", content: "Use short titles", baseVersion: null, idempotencyKey: "style" };
+    const style = { ...card, id: "design-guide" };
+    await call("get_design_guide", {});
+    await call("write_card", style);
+    const side = { ...card, boardId: "side", id: "doc", idempotencyKey: "doc" };
+    const other = { ...agentCaller, instance: iid("other@vps") };
+    await expect(call("write_card", side)).rejects.toThrow("get_design_guide");
+    expect((await call("get_design_guide", {})).text).toContain("> Use short titles");
+    await expect(call("write_card", side, other)).rejects.toThrow("get_design_guide");
+    await expect(call("write_card", side, { ...agentCaller, grantedAt: "new" })).rejects.toThrow("get_design_guide");
+    expect((await call("write_card", side)).structured).toMatchObject({ rev: 1 });
+    const { baseVersion } = Schema.decodeUnknownSync(Schema.Struct({ baseVersion: Schema.String }))(
+      (await call("read_card", { id: style.id })).structured,
+    );
+    await call("write_card", { ...style, baseVersion, content: "Use sentence case", idempotencyKey: "revise" });
+    const fork = { sourceId: "doc", boardId: "side", idempotencyKey: "fork" };
+    await expect(call("fork_card", fork)).rejects.toThrow("get_design_guide");
+    expect((await call("get_design_guide", {})).text).toContain("> Use sentence case");
+    expect((await call("fork_card", fork)).structured).toMatchObject({ rev: 1 });
+  });
+
+  it("blocks card and canvas publishing without consuming a write or changing the board", async () => {
+    const style = makeCard("design-guide", { kind: "md", content: "Use plain language" });
+    const call = harness({ cards: [style] });
+    const before = await call("board_snapshot", {});
+    const attempts = [
+      ["send_test_card", {}],
+      ["revert_card", { cardId: style.id, targetSha: "abcdef1", idempotencyKey: "revert" }],
+      ["create_instances", { sourceId: style.id, instances: [{ values: {} }], idempotencyKey: "i" }],
+      ["canvas_draw", { action: "clear" }],
+      ["mutate_canvas", { deleteShapeIds: ["box"] }],
+      ["add_highlight", { targets: [{ kind: "card", id: style.id }] }],
+      [
+        "write_card",
+        {
+          id: style.id,
+          kind: "md",
+          baseVersion: style.baseVersion,
+          content: { oldText: "plain", newText: "simple" },
+          idempotencyKey: "edit",
+        },
+      ],
+    ] as const;
+    for (const [name, args] of attempts) await expect(call(name, args)).rejects.toThrow("get_design_guide");
+    expect(await call("board_snapshot", {})).toEqual(before);
+    await call(
+      "write_card",
+      { id: style.id, kind: "md", baseVersion: style.baseVersion, content: "  ", idempotencyKey: "empty" },
+      humanCaller,
+    );
+    expect((await call("send_test_card", {})).structured).toMatchObject({ id: "welcome" });
+  });
+
   it("send_test_card is idempotent", async () => {
     const call = harness();
     const first = await call("send_test_card", {});

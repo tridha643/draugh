@@ -311,11 +311,34 @@ describe("adapters/http/server public routes", () => {
     expect(guide.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     const open = await guide.text();
     expect(open).toContain("## Built-in kit");
-    expect(open).toContain("`GET /v1/cards/design-guide` before publishing");
+    expect(open).toContain("`GET /guide` with your bearer token");
+    expect(open).toContain("`GET /v1/cards/design-guide`");
     expect(await body(await call(base, "/v1/openapi.json"))).toMatchObject({ openapi: "3.1.0" });
     const kits = await call(base, "/v1/kits");
     expect(kits.headers.get("content-type")).toContain("application/json");
     expect(await body(kits)).toEqual(kitSummaries());
+  });
+
+  it("only a verified agent's guide read unlocks publishing for that agent", async () => {
+    const content = "Keep http://127.0.0.1:4242 literal";
+    const { base } = await harness({ cards: [makeCard("design-guide", { kind: "md", content })] });
+    const token = await enrollAgent(base, ["read", "write"]);
+    const put = () =>
+      call(base, "/v1/cards/post", {
+        method: "PUT",
+        token,
+        headers: { "if-none-match": "*", "idempotency-key": "post" },
+        json: { kind: "md", content: "Hello" },
+      });
+    expect(await (await call(base, "/guide")).text()).not.toContain(content);
+    expect((await call(base, "/guide", { token: "invalid" })).status).toBe(401);
+    const blocked = await put();
+    expect(blocked.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(blocked)).error.message).toContain("GET /guide");
+    const guide = await call(base, "/guide", { token });
+    expect(guide.headers.get("cache-control")).toBe("no-store");
+    expect(await guide.text()).toContain(`> ${content}`);
+    expect((await put()).status).toBe(200);
   });
 
   it("serves the agent setup snippet written against the request origin", async () => {
@@ -328,7 +351,7 @@ describe("adapters/http/server public routes", () => {
     expect(text).toContain(`${base}/mcp/enroll`);
     expect(text).toContain("request_access");
     expect(text).toContain("claim_access");
-    expect(text).toContain(`curl -s ${base}/guide`);
+    expect(text).toContain(`curl -s ${base}/guide -H "Authorization: Bearer $DRAUGH_TOKEN"`);
     expect(text).not.toMatch(/127\.0\.0\.1:4242\b/);
   });
 

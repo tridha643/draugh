@@ -8,7 +8,7 @@ import { authorizeCaller, bearerCaller, bearerToken } from "./caller-auth.ts";
 import { readBodyBytes } from "./request-body.ts";
 import type { BaseCtx, CallerCtx } from "./request-context.ts";
 import { headerValue } from "./request-params.ts";
-import { NO_STORE_HEADERS, sendJson } from "./responses.ts";
+import { MARKDOWN_CONTENT_TYPE, NO_STORE_HEADERS, sendJson, sendResponseBody } from "./responses.ts";
 import { matchRoute } from "./route-table.ts";
 import { collectAgentGrant, sendOAuthReply } from "./routes/auth.ts";
 import { answerMcpRequest, refuseMcpStream } from "./routes/mcp.ts";
@@ -37,6 +37,12 @@ const remoteApi = async (ctx: BaseCtx, token: string): Promise<void> => {
   const query = ctx.url.searchParams();
   if (query.has("key") || query.has("png")) throw new NotFoundError({ message: "route not found" });
   const method = ctx.req.method ?? "GET";
+  if (`${method} ${ctx.url.pathname}` === "GET /guide") {
+    const caller = await remoteCaller(ctx, token);
+    const origin = new URL("/agent", ctx.opts.mcpUrl).href;
+    const { markdown } = await ctx.opts.workspace.main.designGuide(caller, origin);
+    return sendResponseBody(ctx.res, 200, MARKDOWN_CONTENT_TYPE, markdown, NO_STORE_HEADERS);
+  }
   const found = matchRoute(method, ctx.url.pathname);
   if (!found || found.route.auth === "tailnet" || !REMOTE_API_ROUTES.has(method + " " + found.route.template))
     throw new NotFoundError({ message: "route not found" });

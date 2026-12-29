@@ -2722,6 +2722,30 @@ describe("Cloudflare access rules", () => {
     assert.doesNotMatch(open, /Warm and dense/);
   });
 
+  it("requires the latest guide for agent writes through HTTP and MCP", async () => {
+    const h = setup({ publicRead: "full" });
+    const grant = await h.req("/auth/grants", { method: "POST", body: JSON.stringify({ instance: "writer@test", write: true, edit: true }) });
+    const headers = { authorization: "Bearer " + (await grant.json()).token };
+    const put = (id, content, auth) => h.req("/v1/cards/" + id, { method: "PUT", headers: auth, body: JSON.stringify({ kind: "md", content }) });
+    const mcp = async (name, args) => {
+      const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+      return (await (await h.req("/mcp", { method: "POST", headers, body })).json()).result;
+    };
+    assert.equal((await put("design-guide", "Warm and dense.")).status, 200);
+    const open = await h.router(new Request("https://draugh.example.workers.dev/guide"));
+    assert.doesNotMatch(await open.text(), /Warm and dense/);
+    assert.equal((await put("first", "One", headers)).status, 403);
+    assert.match((await mcp("get_design_guide", {})).content[0].text, /Warm and dense/);
+    assert.equal((await put("first", "One", headers)).status, 200);
+    assert.equal((await put("design-guide", "Formal.", headers)).status, 200);
+    const draw = () => mcp("canvas_draw", { action: "clear" });
+    assert.match((await draw()).content[0].text, /get_design_guide/);
+    const guide = await h.req("/guide", { headers });
+    assert.equal(guide.headers.get("cache-control"), "no-store");
+    assert.match(await guide.text(), /> Formal\./);
+    assert.equal((await draw()).isError, undefined);
+  });
+
   it("serves agent guides from the backend and the sign-in page elsewhere", async () => {
     const h = setup();
     const owner = { authorization: `Bearer ${h.ownerToken}` };

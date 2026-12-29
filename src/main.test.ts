@@ -971,11 +971,25 @@ describe("main serve, enrollment, ack, watch", () => {
         expect((await put(reader.token, null)).status).toBe(403);
         const writer = await grant({ write: true, replace: reader.approvedAt });
         expect((await send(reader.token, "/auth/me")).status).toBe(401);
+        const style = await send(writer.token, "/v1/cards/design-guide", {
+          kind: "md",
+          content: "Use short headings",
+          baseVersion: null,
+          idempotencyKey: "style",
+        });
+        expect(style.status).toBe(200);
+        expect((await put(writer.token, null)).status).toBe(403);
+        expect((await send(reader.token, "/guide")).status).toBe(401);
+        const guide = await cli.run(["guide", "--url", base, "--token", writer.token]);
+        expect(guide.out).toContain("> Use short headings");
+        expect(guide.out).toContain("https://demo.example.org/agent");
         expect((await put(writer.token, null)).ok).toBe(true);
         const { baseVersion } = await (await send(writer.token, "/v1/cards/notes")).json();
         expect(baseVersion).toBeTruthy();
         expect((await put(writer.token, baseVersion)).status).toBe(403);
         const editor = await grant({ edit: true, replace: writer.approvedAt });
+        expect((await put(editor.token, baseVersion)).status).toBe(403);
+        expect((await send(editor.token, "/guide")).status).toBe(200);
         expect((await put(editor.token, null)).status).toBe(403);
         expect((await put(editor.token, baseVersion)).ok).toBe(true);
         await post("revoke", { instance });

@@ -1,6 +1,6 @@
 import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
 import { EVENTS_METHODS } from "../../src/adapters/mcp/events.ts";
-import { WORKER_HOUSE_STYLE, workerDesignGuide } from "../../src/adapters/cloudflare/house-style.ts";
+import { WORKER_HOUSE_STYLE } from "../../src/adapters/cloudflare/house-style.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
 import { PALETTES, StorageError } from "./board-storage.mjs";
@@ -26,7 +26,7 @@ const toolSpec = (name, description, properties = {}, required = []) => ({
 });
 
 const TOOLS = [
-  toolSpec("get_design_guide", "Read the Draugh card authoring and review-loop guide."),
+  toolSpec("get_design_guide", "Read the design guide before publishing and again when the saved house style changes."),
   toolSpec("board_snapshot", "Read the current board snapshot without card bodies.", { board: { type: "string" } }),
   toolSpec("read_card", "Read one card's content, frame, baseVersion, and revision.", { id: { type: "string" }, board: { type: "string" }, raw: { type: "boolean" } }, ["id"]),
   toolSpec("write_card", "Create or update a card on the board.", { id: { type: "string" }, kind: { type: "string" }, title: { type: "string" }, content: { type: "string" }, baseVersion: { type: ["string", "null"] }, frame: { type: "object" }, edges: { type: "array" }, kits: { type: "array" }, meta: { type: "object" }, message: { type: "string" }, idempotencyKey: { type: "string" }, board: { type: "string" } }, ["id", "kind", "title", "content"]),
@@ -105,7 +105,7 @@ const TOOL_HANDLERS = {
   },
   get_design_guide: {
     scope: "read",
-    run: (c) => ({ markdown: workerDesignGuide(CF_DESIGN_GUIDE, c.store.getCard) }),
+    run: (c) => ({ markdown: c.store.designGuide(CF_DESIGN_GUIDE, c.caller) }),
   },
   board_snapshot: { scope: "read", run: (c, b) => c.store.boardView(b, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken }) },
   read_card: {

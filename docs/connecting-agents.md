@@ -114,6 +114,6 @@ line per **Send to agent** review on every board, from now.
 
 ## The design guide
 
-`GET /guide`, `get_design_guide`, and `draugh guide` serve the authoring contract: HTML fragment rules, the
-built-in kit, the `issues` and `slides` kits, theme tokens, the card budget, and tree layout. Agents read it
-once per session before their first card.
+Before publishing, call `get_design_guide` or `GET /guide` with your bearer token. When the
+`design-guide` Card on `main` has a style, each agent must read it again after edits.
+The open guide omits saved preferences.

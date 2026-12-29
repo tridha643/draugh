@@ -154,7 +154,12 @@ const EXACT_ROUTES = {
     const state = c.store.getBoardState(c.boardId);
     return json(200, { status: "ok", storage: "cloudflare-do-sqlite+r2", head: state.head, seq: state.seq, palette: state.palette, capture: { available: false, reason: "cloudflare-workers" }, heldConnections: c.getSocketCount() });
   },
-  "GET /guide": (c) => (requireScope(c.caller, "read"), text(200, CF_DESIGN_GUIDE, "text/markdown; charset=utf-8")),
+  "GET /guide": (c) => {
+    requireScope(c.caller, "read");
+    const agent = c.caller.kind === "agent" && c.caller !== PUBLIC_READER && /^Bearer\s+/i.test(c.request.headers.get("authorization") ?? "");
+    const guide = agent ? c.store.designGuide(CF_DESIGN_GUIDE, c.caller) : CF_DESIGN_GUIDE;
+    return text(200, guide, "text/markdown; charset=utf-8", NO_STORE);
+  },
   "GET /llms.txt": (c) => (requireScope(c.caller, "read"), text(200, `# Draugh (Cloudflare)\n\nAPI: ${c.origin}/v1/board\nMCP: POST ${c.origin}/mcp\nGuide: GET ${c.origin}/guide\n`)),
   "GET /setup": (c) => (requireScope(c.caller, "read"), text(200, `## Draugh (Cloudflare)\n\n\`\`\`sh\nexport DRAUGH_URL=${c.origin}\n\`\`\`\n`, "text/markdown; charset=utf-8")),
   "GET /mcp": () => json(405, { error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
