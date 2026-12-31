@@ -30,7 +30,7 @@ function applyBlockEdit(blocks: readonly MarkdownBlock[], edit: typeof MarkdownE
   const { index, op } = edit;
   if (op === "move") {
     if (edit.to >= blocks.length) return { error: "Move destination out of range." };
-    return { blocks: moveBlock(blocks, index, edit.to > index ? edit.to + 1 : edit.to) };
+    return { blocks: moveBlock(blocks, index, edit.to) };
   }
   if (op === "delete") return { blocks: blocks.toSpliced(index, 1) };
   const text = op === "insert_card" ? copied : edit.text;

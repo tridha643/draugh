@@ -17,9 +17,8 @@ describe("Markdown block editing", () => {
     expect(joinMarkdown(source, [blocks[0]!, { ...blocks[1], text: "New\nline" }, blocks[2]!])).toBe(
       "\r\n# First\r\n\r\nNew\r\nline\r\n\r\n\r\nTail\r\n  ",
     );
-    expect(joinMarkdown(source, moveBlock(blocks, 0, 3))).toBe("Body\nnext\r\n\r\n\r\nTail\r\n\r\n# First\r\n  ");
+    expect(joinMarkdown(source, moveBlock(blocks, 0, 2))).toBe("Body\nnext\r\n\r\n\r\nTail\r\n\r\n# First\r\n  ");
     expect(joinMarkdown(source, moveBlock(blocks, 1, 1))).toBe(source);
-    expect(joinMarkdown(source, moveBlock(blocks, 1, 2))).toBe(source);
     expect(moveBlock([], 0, 0)).toEqual([]);
   });
 
@@ -27,6 +26,11 @@ describe("Markdown block editing", () => {
     for (const source of ["\n# Title", "One  ", "\n", "Body\n# Heading", "first\n\nsecond\n  \n"]) {
       expect(joinMarkdown(source, markdownBlocks(source))).toBe(source);
     }
+  });
+
+  it("keeps trailing spaces with the final block when it moves", () => {
+    const source = "One\n\nTwo  \n\n";
+    expect(editMarkdown(source, { op: "move", index: 1, to: 0 })).toEqual({ content: "Two  \n\nOne\n\n" });
   });
 
   it("does not append a second copy of blank lines inside an open fence", () => {
@@ -47,7 +51,7 @@ describe("Markdown block editing", () => {
     expect(blocks.map((b) => b.text)).toEqual(parts);
     const moved = moveBlock(blocks, 4, 1);
     expect(joinMarkdown(source, moved)).toBe([parts[0], parts[4], ...parts.slice(1, 4)].join("\n\n"));
-    expect(joinMarkdown(source, moveBlock(moved, 1, 5))).toBe(source);
+    expect(joinMarkdown(source, moveBlock(moved, 1, 4))).toBe(source);
   });
 
   it("separates inserted and rewritten paragraphs and removes emptied blocks", () => {
@@ -82,9 +86,11 @@ describe("Markdown block operations", () => {
     expect(editMarkdown(source, { op: "insert", index: 4, text: "oops" })).toEqual({
       error: "Block index out of range.",
     });
-    expect(editMarkdown(source, { op: "move", index: 1, to: 3 })).toEqual({
-      error: "Move destination out of range.",
-    });
+    for (const to of [3, 4]) {
+      expect(editMarkdown(source, { op: "move", index: 1, to })).toEqual({
+        error: "Move destination out of range.",
+      });
+    }
     expect(editMarkdown(source, { op: "replace", index: 0, text: "  " })).toEqual({
       error: "Provide nonempty Markdown or a valid source card.",
     });

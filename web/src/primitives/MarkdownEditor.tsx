@@ -150,7 +150,7 @@ function Draft({ card, currentRev, source, client, onApplied, onClose }: EditorP
       </header>
       {(stale || error) && <div role="alert">{stale ? "Newer revision available. Copy your edits before closing." : error}</div>}
       <MarkdownBlockList {...{ list, input, blocks, active, change, insert }} id={card.id} disabled={busy}
-        edit={setActive} move={(from, gap) => { setActive(null); setBlocks(moveBlock(blocks, from, gap)); }}
+        edit={setActive} move={(from, to) => { setActive(null); setBlocks(moveBlock(blocks, from, to)); }}
         add={() => { setActive(blocks.length); setBlocks([...blocks, { text: "" }]); }} />
     </div>
   );

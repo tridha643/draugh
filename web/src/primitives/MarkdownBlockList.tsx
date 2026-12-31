@@ -20,7 +20,7 @@ interface ListProps {
   disabled: boolean;
   edit: (index: number) => void;
   change: (text: string) => void;
-  move: (from: number, gap: number) => void;
+  move: (from: number, to: number) => void;
   insert: (gap: number, pending: Promise<string>) => void;
   add: () => void;
 }
@@ -50,7 +50,7 @@ export function MarkdownBlockList({ id, list, input, blocks, active, disabled, e
               e.preventDefault();
               const next = i + (e.key === "ArrowUp" ? -1 : 1);
               if (next < 0 || next >= blocks.length) return;
-              move(i, next > i ? next + 1 : next);
+              move(i, next);
               list.current!.querySelectorAll<HTMLButtonElement>(".md-grip")[next]?.focus();
             }}
             onPointerDown={(e) => {
@@ -68,7 +68,10 @@ export function MarkdownBlockList({ id, list, input, blocks, active, disabled, e
             }}
             onPointerCancel={reset}
             onPointerUp={(e) => {
-              if (drag === i) move(i, at(e.clientY));
+              if (drag === i) {
+                const gap = at(e.clientY);
+                move(i, gap > i ? gap - 1 : gap);
+              }
               reset();
             }} />
           {active === i ? (

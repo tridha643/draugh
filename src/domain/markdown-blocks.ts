@@ -62,9 +62,9 @@ export function joinMarkdown(source: string, blocks: readonly MarkdownBlock[]): 
   return parts.join("") + trailingLines(source);
 }
 
-export function moveBlock(blocks: readonly MarkdownBlock[], from: number, gap: number): MarkdownBlock[] {
+export function moveBlock(blocks: readonly MarkdownBlock[], from: number, to: number): MarkdownBlock[] {
   const next = [...blocks];
   const [block] = next.splice(from, 1);
-  if (block) next.splice(gap > from ? gap - 1 : gap, 0, block);
+  if (block) next.splice(to, 0, block);
   return next;
 }
