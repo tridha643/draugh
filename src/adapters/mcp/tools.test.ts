@@ -90,6 +90,8 @@ describe("adapters/mcp/tools TOOLS", () => {
       "board_snapshot",
       "read_card",
       "write_card",
+      "read_markdown_blocks",
+      "edit_markdown_block",
       "place_card",
       "card_history",
       "revert_card",
@@ -277,6 +279,89 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(call("read_card", { id: "nope" })).rejects.toThrow(
       "Card nope not found. Call board_snapshot to list valid card ids.",
     );
+  });
+
+  it("pages Markdown blocks past the card text cap and flags long blocks", async () => {
+    const long = "x".repeat(PART_TEXT_CAP);
+    const content = [long + "!", ...Array.from({ length: 31 }, (_, i) => String(i)), long].join("\n\n");
+    const card = makeCard("book", { kind: "md", content });
+    const call = harness({ cards: [card] });
+    const page = await call("read_markdown_blocks", { id: card.id });
+    expect(page.structured).toMatchObject({
+      id: card.id,
+      rev: card.rev,
+      baseVersion: card.baseVersion,
+      totalBlocks: 33,
+      nextStart: 32,
+      blocks: expect.arrayContaining([
+        { index: 0, text: long, truncated: true },
+        { index: 31, text: "30", truncated: false },
+      ]),
+    });
+    expect((await call("read_markdown_blocks", { id: card.id, start: 32 })).structured).toMatchObject({
+      nextStart: null,
+      blocks: [{ index: 32, text: long, truncated: false }],
+    });
+    expect((await call("read_markdown_blocks", { id: card.id, start: 34 })).structured).toMatchObject({
+      totalBlocks: 33,
+      blocks: [],
+      nextStart: null,
+    });
+    await expect(call("read_markdown_blocks", { id: "missing" })).rejects.toThrow("Card missing not found");
+    await expect(call("read_markdown_blocks", { id: card.id, start: -1 })).rejects.toThrow("Invalid arguments");
+  });
+
+  it("edits a repeated block by position and replays without editing twice", async () => {
+    const card = makeCard("story", { kind: "md", content: "Same\n\nSame\n" });
+    const call = harness({ cards: [card] });
+    const req = {
+      id: card.id,
+      baseVersion: card.baseVersion,
+      idempotencyKey: "replace",
+      edit: { op: "replace", index: 1, text: "~~~mermaid\nnope\n~~~" },
+    };
+    const edited = await call("edit_markdown_block", req);
+    expect(edited.structured).toMatchObject({ rev: 2, diagnostics: [{ kind: "mermaid", source: "nope\n" }] });
+    expect(edited.text).not.toContain("Same");
+    expect(await call("edit_markdown_block", req)).toEqual(edited);
+    await expect(call("edit_markdown_block", { ...req, idempotencyKey: "stale" })).rejects.toThrow(
+      /^conflict: .*read_markdown_blocks/,
+    );
+    expect((await call("read_card", { id: card.id })).structured).toMatchObject({
+      content: "Same\n\n~~~mermaid\nnope\n~~~\n",
+    });
+  });
+
+  it("validates Markdown edits, permissions and source cards", async () => {
+    const card = makeCard("book", { kind: "md", content: "# Title" });
+    const html = makeCard("demo");
+    const call = harness({ cards: [card, html] });
+    const req = {
+      id: card.id,
+      baseVersion: card.baseVersion,
+      idempotencyKey: "insert",
+      edit: { op: "insert_card", index: 1, cardId: "missing" },
+    };
+    await expect(call("read_markdown_blocks", { id: html.id })).rejects.toThrow("Expected a Markdown card");
+    await expect(call("edit_markdown_block", req)).rejects.toThrow("valid source card");
+    await expect(call("edit_markdown_block", req, { ...writer, scopes: new Set(["read"]) })).rejects.toThrow("edit");
+    await expect(call("edit_markdown_block", req, { ...writer, scopes: new Set(["edit"]) })).rejects.toThrow("read");
+    await expect(call("edit_markdown_block", { ...req, edit: { op: "delete", index: 0.5 } })).rejects.toThrow(
+      "Invalid arguments",
+    );
+    await expect(call("edit_markdown_block", { ...req, edit: { op: "delete", index: 1 } })).rejects.toThrow(
+      "Block index out of range",
+    );
+    await expect(call("edit_markdown_block", { ...req, id: html.id, baseVersion: html.baseVersion })).rejects.toThrow(
+      "full body",
+    );
+    await expect(
+      call.workspace.main.putCard(
+        html.id,
+        { kind: "html", baseVersion: html.baseVersion, content: { op: "delete", index: 0 }, idempotencyKey: "wrong" },
+        writer,
+      ),
+    ).rejects.toThrow("Expected a Markdown card");
   });
 
   it("write_card creates a card and turns a stale baseVersion into conflict recovery advice", async () => {

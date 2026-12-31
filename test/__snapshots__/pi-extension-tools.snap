@@ -157,6 +157,71 @@
       }
     },
     {
+      "name": "draugh_read_markdown_blocks",
+      "label": "Draugh Read Markdown Blocks",
+      "description": "Read indexed Markdown blocks and baseVersion. Continue at nextStart. Use draugh_read_card with raw for truncated text.",
+      "promptSnippet": "Read a Markdown card by block.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Markdown card id."
+          },
+          "start": {
+            "type": "number",
+            "description": "Zero-based starting index. Defaults to 0."
+          },
+          "boardId": {
+            "type": "string",
+            "description": "Board to act on, from draugh_list_projects. Omit for the active board."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "draugh_edit_markdown_block",
+      "label": "Draugh Edit Markdown Block",
+      "description": "Edit one block by zero-based index. Insert before index or at totalBlocks to append. Move to a final index.",
+      "promptSnippet": "Insert, replace, delete or move a Markdown block, or copy in another card.",
+      "promptGuidelines": [
+        "Draugh writes may carry userFeedback[] with drafts. Treat them as context until the human submits a review or asks you to act. Inspect the selected element and its saved props, or use draugh_get_mark_crop for ink. Reply with draugh_ack_mark. Only humans resolve human marks."
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Markdown card id."
+          },
+          "baseVersion": {
+            "type": "string",
+            "description": "Version from draugh_read_markdown_blocks."
+          },
+          "edit": {
+            "type": "object",
+            "description": "Pass {op,index} with op delete, move (add to), insert or replace (add text), or insert_card (add cardId)."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Retry key; omit for a fresh one. Reuse the same key only to retry the same write."
+          },
+          "boardId": {
+            "type": "string",
+            "description": "Board to act on, from draugh_list_projects. Omit for the active board."
+          }
+        },
+        "required": [
+          "id",
+          "baseVersion",
+          "edit"
+        ]
+      }
+    },
+    {
       "name": "draugh_place_card",
       "label": "Draugh Place",
       "description": "Move or resize a card, change its stacking order, or replace its lineage edges, without touching content. Omitted fields keep their current values.",

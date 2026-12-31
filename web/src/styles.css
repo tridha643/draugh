@@ -1,3 +1,4 @@
+@import "./primitives/markdownEditor.css";
 @import "./components/frameShortcut.css";
 @import "./primitives/textEditor.css";
 @import "./components/inspector.css";

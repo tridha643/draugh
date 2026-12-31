@@ -103,6 +103,13 @@ describe("adapters/card-render/rich-card renderMarkdownCard", () => {
     expect(sneaky).not.toContain("plain.example");
   });
 
+  it("renders inline and display math while keeping code literal", async () => {
+    const math = await renderMarkdownCard("$x^2$\n\n$$x+1$$\n\n`$x$`", MAIN);
+    expect(math).toContain('data-markdown="math"');
+    expect(math).toContain('data-markdown="math-display"');
+    expect(math).toContain(">$x$</code>");
+  });
+
   it("renders finished Markdown literally and prefixes footnote ids", async () => {
     const html = await renderMarkdownCard("a **b\n\nNote[^1]\n\n[^1]: foot", MAIN);
     expect(html).toContain("a **b</p>");

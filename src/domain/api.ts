@@ -43,6 +43,7 @@ import { COMMIT_SHA_RE } from "./identifiers.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
+import { MarkdownEdit, type markdownPage } from "./markdown-edit.ts";
 import { SIDES } from "./placement.ts";
 import type { SnapshotView } from "./snapshot-scale.ts";
 import type { ReservationsView, ReserveRequest, ReserveView } from "./reservations.ts";
@@ -84,14 +85,14 @@ const PutFrameInput = Schema.Struct({
   heightMode: Frame.fields.heightMode,
 });
 
-const Replacement = Schema.Struct({
+export const Replacement = Schema.Struct({
   oldText: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   newText: Schema.String,
 });
 
 export const PutCardRequest = Schema.Struct({
   kind: CardKind,
-  content: Schema.Union([Schema.String, Replacement]),
+  content: Schema.Union([Schema.String, Replacement, MarkdownEdit]),
   baseVersion: Schema.NullOr(BaseVersion),
   idempotencyKey: IdempotencyKey,
   title: Schema.optionalKey(Title),
@@ -103,7 +104,9 @@ export const PutCardRequest = Schema.Struct({
 });
 type PutCardRequest = typeof PutCardRequest.Type;
 
-export type EditCardRequest = Omit<PutCardRequest, "content"> & { readonly content: typeof Replacement.Type };
+export type EditCardRequest = Omit<PutCardRequest, "content"> & {
+  readonly content: Exclude<PutCardRequest["content"], string>;
+};
 
 const FRAME_PATCH_REASONS = ["manual", "autofit"] as const;
 
@@ -678,6 +681,11 @@ export interface DeskApiHandlers {
   readonly sendTestCard: (caller: Caller) => Promise<CardWriteView>;
   readonly snapshot: (query: BoardSnapshotQuery, caller: Caller) => Promise<BoardListView>;
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
+  readonly getMarkdownBlocks: (
+    id: CardId,
+    start: number,
+    caller: Caller,
+  ) => Promise<ReturnType<typeof markdownPage> | null>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
   readonly inspectCardLayout: (id: CardId, options: LayoutOptions, caller: Caller) => Promise<CardLayout | null>;
   readonly getCardPng: (id: CardId, view?: SnapshotView) => Promise<Uint8Array | null>;
@@ -1423,7 +1431,7 @@ Identical bytes have the same id. At 512 MiB, unreferenced assets go first.
 ## Publishing
 
 Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
-\`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`list_marks\`,
+\`write_card\`, \`read_markdown_blocks\`, \`edit_markdown_block\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`list_marks\`,
 \`wait_for_feedback\`, \`connect_thread\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`inspect_card_layout\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`create_instances\`, \`reserve_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`explain_with_pen\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
@@ -1435,9 +1443,9 @@ CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "...
 relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.txt\` for routes and auth.
 
 Create with \`baseVersion: null\`. Read \`baseVersion\` before editing.
-Use a fresh \`idempotencyKey\` per edit and reuse it only to retry that exact request.
+Use a fresh \`idempotencyKey\` per edit. Reuse only for identical retries.
 On conflict, reread, reapply and use a new key.
-Card history keeps previous revisions. Pass \`boardId\` to target a specific board.
+Card history keeps revisions. Select a board with \`boardId\`.
 
 The Timeline tracks activity separately from board history. Use \`draugh trace-sync <transcript.jsonl>\`
 to sync one transcript or \`draugh install-hook\` to sync on Claude Code's Stop hook.

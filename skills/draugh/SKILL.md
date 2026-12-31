@@ -18,7 +18,7 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Steps
 
-1. **Orient.** `board_snapshot` lists cards, frames, edges and open marks. `read_card` returns a body.
+1. **Orient.** `board_snapshot` lists cards and marks. `read_card` gets the body.
 2. Call `get_design_guide` before publishing and after style changes.
 3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
    Use a picture and up to two sentences per card. Keep asides in chat. For editable
@@ -37,11 +37,11 @@ In T3 Code, call `connect_thread` once per Board. Reviews wake the last to conne
 
 ## Cards
 
-Use one artifact per card.
+Markdown: `read_markdown_blocks` then `edit_markdown_block`.
 
 | Kind | Use it for |
 | --- | --- |
-| `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
+| `md` | Editable blocks, tables, `$math$`, code and `mermaid` fences. No raw HTML. |
 | `html` | Diagrams, UI, charts, widgets, video or `issues`/`slides` kits. |
 | `diff` | A unified or git patch, rendered as a code review. |
 | `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |

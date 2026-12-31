@@ -1,5 +1,7 @@
 import { Effect } from "effect";
 import type { BatchCardsView, BoardSnapshotQuery, Caller, CardHistoryQuery, ReadCardOpts } from "../domain/api.ts";
+import { markdownPage } from "../domain/markdown-edit.ts";
+import { BadRequestError } from "../ports/errors.ts";
 import { isCommitSha } from "../domain/identifiers.ts";
 import { CardId } from "../domain/board-ids.ts";
 import type { LayoutOptions } from "../domain/card-layout.ts";
@@ -33,6 +35,13 @@ export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOp
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   return card === null ? null : mcpCardDetailView(card, opts);
+});
+
+export const readMarkdownBlocks = Effect.fn(function* (id: CardId, start: number, caller: Caller) {
+  const card = yield* readCard(id, { raw: true }, caller);
+  if (card === null) return null;
+  if (card.kind !== "md") return yield* new BadRequestError({ message: "Expected a Markdown card.", issues: [] });
+  return markdownPage(card, start);
 });
 
 export const readCards = Effect.fn(function* (

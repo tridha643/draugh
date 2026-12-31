@@ -345,8 +345,8 @@
     "web/src/primitives/TextEditor.tsx#TextEditor": "1100bb14d30f",
     "web/src/primitives/TextEditor.tsx#EditorBody": "f1a821e66959",
     "web/src/primitives/TextEditor.tsx#TextDraft": "75a59b5a0458",
-    "web/src/engine/server-sync/cardText.ts": "ead547eb8d96",
-    "src/control/cards.ts#editCard": "5e3fd2d7f4a0",
+    "web/src/engine/server-sync/cardText.ts": "927fbc7b1408",
+    "src/control/cards.ts#editCard": "48927331ee89",
     "models/web-text-edit.tla.ts": "8e75bc444aef"
   },
   "web-workspace-delete": {

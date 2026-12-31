@@ -40,6 +40,7 @@ import {
   focusViewportTool,
   setPaletteTool,
 } from "./canvas-tools.ts";
+import { readMarkdownBlocksTool, editMarkdownBlockTool } from "./markdown-tools.ts";
 import { reserveCardTool } from "./reservation-tools.ts";
 import {
   uploadAssetTool,
@@ -59,6 +60,8 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   boardSnapshotTool,
   readCardTool,
   writeCardTool,
+  readMarkdownBlocksTool,
+  editMarkdownBlockTool,
   placeCardTool,
   cardHistoryTool,
   revertCardTool,

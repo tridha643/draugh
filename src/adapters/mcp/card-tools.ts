@@ -6,6 +6,7 @@ import {
   PatchFrameRequest,
   PutCardRequest,
   ReadCardOpts,
+  Replacement,
   RevertCardRequest,
 } from "../../domain/api.ts";
 import { withCardDiagnostics } from "../card-render/markdown-card.ts";
@@ -72,7 +73,7 @@ export const writeCardTool = defineBoardTool({
     boardId: OptionalBoardId,
     id: CardIdArg,
     kind: PutCardRequest.fields.kind.annotate({ description: "Card kind; one primary artifact per card." }),
-    content: PutCardRequest.fields.content.annotate({
+    content: Schema.Union([Schema.String, Replacement]).annotate({
       description:
         "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for image ({url, alt, caption?}) and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
     }),

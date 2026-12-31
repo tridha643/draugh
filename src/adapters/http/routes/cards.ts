@@ -8,6 +8,7 @@ import {
   RevertCardRequest,
 } from "../../../domain/api.ts";
 import { type CardId, parseCardId } from "../../../domain/board-ids.ts";
+import { BlockIndex } from "../../../domain/markdown-edit.ts";
 import { cardMarkdown } from "../../../domain/markdown-export.ts";
 import { CARD_DETAIL_FIELDS, splitCsv } from "../../../domain/projection.ts";
 import type { CardDetailView } from "../../../domain/views.ts";
@@ -99,6 +100,12 @@ const getCards = async (ctx: AuthedCtx): Promise<void> => {
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   if (queryFlag(ctx.url, "png")) return sendCardPng(ctx, id);
+  const start = ctx.url.searchParams().get("blockStart");
+  if (start !== null) {
+    const index = decodeRequestInput(BlockIndex, Number(start), "blockStart");
+    const page = orNotFound(await ctx.handlers.getMarkdownBlocks(id, index, ctx.caller), `card ${id} not found`);
+    return sendJson(ctx.res, 200, page);
+  }
   const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
   const opts = queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);

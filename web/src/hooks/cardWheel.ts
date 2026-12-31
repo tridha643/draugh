@@ -40,7 +40,7 @@ const closestToWheel = (event: WheelEvent, selector: string): HTMLElement | null
 function readerUnderWheel(event: WheelEvent, cardEl: HTMLElement | null): HTMLElement | null {
   const detail = closestToWheel(event, ".trace-step__detail");
   if (hasRoomAhead(detail, null, event.deltaY)) return detail;
-  return cardEl?.querySelector<HTMLElement>(".trace-card__scroll") ?? null;
+  return cardEl?.querySelector<HTMLElement>(".trace-card__scroll, .md-blocks") ?? null;
 }
 
 const cardIdOf = (cardEl: HTMLElement | null): string | null => cardEl?.dataset.cardId ?? null;
@@ -48,7 +48,7 @@ const cardIdOf = (cardEl: HTMLElement | null): string | null => cardEl?.dataset.
 // why: cards cover most of a Board, so only a card you picked may take the wheel from panning.
 function canTakeWheel(cardEl: HTMLElement | null, reader: HTMLElement | null, deltaY: number): boolean {
   const cardId = cardIdOf(cardEl);
-  return cardEl?.matches("[data-selected], [data-engaged]") === true && hasRoomAhead(reader, cardId, deltaY);
+  return cardEl?.matches("[data-selected], [data-engaged], [data-editing-md]") === true && hasRoomAhead(reader, cardId, deltaY);
 }
 
 const isZooming = (event: WheelEvent, tick: WheelReading): boolean => event.ctrlKey || (tick !== "ignored" && tick.metaKey);

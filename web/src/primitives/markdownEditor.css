@@ -1,0 +1,129 @@
+.card[data-editing-md] .card-body {
+  outline: calc(2px / var(--z, 1)) solid var(--accent);
+}
+.md-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: default;
+  font: 400 15px/1.6 system-ui, sans-serif;
+}
+.md-draft {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.md-editor button {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.md-editor button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.md-editor header, .md-formats {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--soft);
+  font-size: 13px;
+}
+.md-editor header {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.md-editor header > :first-child { margin-right: auto; }
+.md-editor header button { padding: 4px 9px; }
+.md-editor header .md-save:not(:hover), .md-editor header .md-save:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--ground);
+  font-weight: 500;
+}
+.md-editor button:disabled { opacity: .5; cursor: default; }
+.md-editor [role=alert] { padding: 6px 12px; color: var(--mark-human); font-size: 13px; }
+.md-blocks {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 24px 28px 32px;
+  flex: 1;
+  scrollbar-width: thin;
+}
+.md-row, .md-editor .md-add {
+  position: relative;
+  margin: 6px auto;
+  max-width: 72ch;
+}
+.md-row[data-moving] { opacity: .45; }
+.md-blocks > :is([data-gap], [data-md-drop=yes])::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0 auto;
+  height: 2px;
+  background: var(--accent);
+}
+.md-row .md-grip {
+  position: absolute;
+  left: -26px;
+  top: 1px;
+  width: 24px;
+  height: 32px;
+  cursor: grab;
+  touch-action: none;
+  color: var(--faint);
+  opacity: .55;
+}
+.md-row:hover .md-grip, .md-grip:focus-visible { opacity: 1; color: var(--accent); }
+.md-grip::after {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 15px;
+  margin: auto;
+  background: radial-gradient(currentColor 1.2px, transparent 1.4px) 0 0 / 5px 5px;
+}
+.md-editor .md-preview, .md-row textarea {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: text;
+}
+.md-preview :is(p, blockquote, pre, ul, ol, h1, h2, h3, h4, h5, h6) { margin: 0; }
+.md-preview :is(h1, h2, h3) { line-height: 1.25; letter-spacing: -.02em; }
+.md-preview blockquote { border-left: 2px solid var(--accent); padding-left: 14px; color: var(--soft); }
+.md-preview a { color: var(--accent); text-decoration: underline; }
+.md-preview pre { padding: 12px; background: var(--ground); border-radius: 6px; white-space: pre-wrap; }
+.md-preview table { width: 100%; border-collapse: collapse; }
+.md-preview :is(th, td) { border-bottom: 1px solid var(--rule); padding: 4px 8px; }
+.md-preview :is(img, svg) { max-width: 100%; }
+.md-preview :is([data-markdown=math-display], svg:not([data-markdown])) { display: block; margin: 8px auto; }
+.md-preview svg:not([data-markdown]) { height: auto; }
+.md-row textarea {
+  background: var(--surface);
+  color: var(--ink);
+  font: 14px/1.6 ui-monospace, monospace;
+  field-sizing: content;
+  min-height: 38px;
+  resize: vertical;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  user-select: text;
+}
+.md-editor .md-add {
+  display: block;
+  width: 100%;
+  color: var(--soft);
+  text-align: left;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+.canvas:has([data-md-drop=yes]) .card[data-selected] { opacity: .28; }
+.canvas:has([data-md-drop=yes]) :is(.card[data-selected] .card-chrome, .snap-guide, .rig-wrap) { visibility: hidden; }

@@ -10,6 +10,7 @@ import {
   type WebhookRegistration,
   type WebhookView,
 } from "../domain/api.ts";
+import { DEFAULT_BOARD_ID } from "../domain/workspace.ts";
 import { CardId } from "../domain/board-ids.ts";
 import { GUIDE_REQUIRED, HOUSE_STYLE_CARD_ID, makeGuideReads } from "../domain/house-style.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
@@ -31,6 +32,7 @@ import {
   getCardPngInputs,
   readCard,
   readCards,
+  readMarkdownBlocks,
 } from "./card-reads.ts";
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
@@ -117,6 +119,7 @@ const deleteWebhook = Effect.fn(function* (id: string, caller: Caller) {
 export const makeDeskApiHandlers = (
   opts: DeskApiHandlerOptions,
   sharedGuide?: ReturnType<typeof makeDesignGuide>,
+  boardId = DEFAULT_BOARD_ID,
 ): Effect.Effect<DeskApiHandlers, never, DeskPorts> =>
   Effect.map(Effect.context<DeskPorts>(), (context) => {
     const run = Effect.runPromiseWith(context);
@@ -128,6 +131,7 @@ export const makeDeskApiHandlers = (
       designGuide: (caller, origin) => run(guide.read(caller, origin)),
       sendTestCard: (caller) => publish(caller, sendTestCard(caller)),
       snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
+      getMarkdownBlocks: (id, start, caller) => run(readMarkdownBlocks(id, start, caller)),
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
       inspectCardLayout: (id, options, caller) => run(inspectCardLayout(id, options, caller)),
@@ -137,7 +141,7 @@ export const makeDeskApiHandlers = (
         const { content, ...fields } = req;
         const result = Predicate.isString(content)
           ? { view: await publish(caller, writeCard(id, { ...fields, content }, caller)), content }
-          : await publish(caller, editCard(id, { ...fields, content }, caller));
+          : await publish(caller, editCard(id, { ...fields, content }, caller, boardId));
         return diagnose ? diagnose(result.view, { kind: req.kind, content: result.content }) : result.view;
       },
       patchCardFrame: (id, req, caller) => run(placeCard(id, req, caller)),

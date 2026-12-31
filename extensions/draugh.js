@@ -241,6 +241,33 @@ const TOOLS = [
     },
   },
   {
+    name: "read_markdown_blocks",
+    label: "Draugh Read Markdown Blocks",
+    description: "Read indexed Markdown blocks and baseVersion. Continue at nextStart. Use draugh_read_card with raw for truncated text.",
+    promptSnippet: "Read a Markdown card by block.",
+    properties: { id: string("Markdown card id."), start: number("Zero-based starting index. Defaults to 0.") },
+    required: ["id"],
+    request: ({ id, start = 0 }) => ({ path: cardPath(id), query: { blockStart: start } }),
+  },
+  {
+    name: "edit_markdown_block",
+    label: "Draugh Edit Markdown Block",
+    description: "Edit one block by zero-based index. Insert before index or at totalBlocks to append. Move to a final index.",
+    promptSnippet: "Insert, replace, delete or move a Markdown block, or copy in another card.",
+    promptGuidelines: [FEEDBACK_GUIDELINE],
+    properties: {
+      id: string("Markdown card id."),
+      baseVersion: string("Version from draugh_read_markdown_blocks."),
+      edit: object("Pass {op,index} with op delete, move (add to), insert or replace (add text), or insert_card (add cardId)."),
+      idempotencyKey,
+    },
+    required: ["id", "baseVersion", "edit"],
+    request: ({ id, edit, baseVersion, idempotencyKey: key }) => ({
+      path: cardPath(id), method: "PUT",
+      json: { kind: "md", content: edit, baseVersion, idempotencyKey: key ?? randomUUID() },
+    }),
+  },
+  {
     name: "place_card",
     label: "Draugh Place",
     description:

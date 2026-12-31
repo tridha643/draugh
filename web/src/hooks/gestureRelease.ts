@@ -7,6 +7,7 @@ import { commitLassoGesture, commitMarqueeGesture } from "./gestureAreaSelect";
 import { commitDrawGesture } from "./gestureDraw";
 import { commitEraseGesture } from "./gestureErase";
 import { commitFrameDrawGesture, commitFrameMoveGesture } from "./gestureFrames";
+import { markdownDropTarget } from "./markdownDropTarget";
 import { commitMoveGesture } from "./gestureMove";
 import { commitRigGesture } from "./gestureRig";
 import { startSelectGesture } from "./gestureStart";
@@ -49,29 +50,34 @@ function finishTap(
   releasePointer(run, event, notify);
 }
 
+function finishShortcut(run: GestureRuntime, gesture: GestureOf["move"], notify: (text: string) => void) {
+  const { state, selectionState, shortcutRef, sectionAnchors: { anchorLayoutsRef } } = run;
+  const id = shortcutRef.current?.dataset.frameShortcut;
+  if (!id || state.readonly) return notify("Frame shortcut unavailable");
+  const current = state.present();
+  const result = moveToFrame(current, id, gesture.ids, gesture.inkIds, anchorLayoutsRef.current);
+  if (result.board !== current) {
+    state.commitBoard(result.board);
+    selectionState.clearAllSelections({ includeEngaged: true });
+  }
+  notify(result.message);
+}
+
 function finishMove(
   run: GestureRuntime,
   gesture: GestureOf["move"],
   event: ReactPointerEvent<HTMLDivElement>,
   notify: (text: string) => void,
 ): void {
-  const { state, selectionState, shortcutRef, overShortcut, showSnap, selectionOverlayRef } = run;
-  const { anchorLayoutsRef } = run.sectionAnchors;
+  const { selectionState, overShortcut, showSnap, selectionOverlayRef } = run;
   endMoveDom(run, gesture.session);
   selectionOverlayRef.current?.setGuides([]);
   showSnap(NO_HITS);
   if (gesture.moved && gesture.session && overShortcut(event)) {
-    const id = shortcutRef.current?.dataset.frameShortcut;
-    if (!id || state.readonly) return notify("Frame shortcut unavailable");
-    const current = state.present();
-    const result = moveToFrame(current, id, gesture.ids, gesture.inkIds, anchorLayoutsRef.current);
-    if (result.board !== current) {
-      state.commitBoard(result.board);
-      selectionState.clearAllSelections({ includeEngaged: true });
-    }
-    notify(result.message);
-    return;
+    return finishShortcut(run, gesture, notify);
   }
+  const target = markdownDropTarget(run, gesture, event);
+  if (target) return selectionState.selectOnlyCard(target);
   commitMoveGesture(gestureContext(run), gesture);
   openOnDoubleTap(run, tappedCardId(gesture, event.pointerType));
 }
