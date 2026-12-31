@@ -71,6 +71,7 @@ interface ReviewsResult {
 }
 
 type StructuredResult =
+  | NonNullable<Awaited<ReturnType<DeskApiHandlers["getMarkdownBlocks"]>>>
   | ReviewsResult
   | { readonly boardId: BoardId; readonly connected: boolean }
   | ReturnType<typeof callerIdentity>

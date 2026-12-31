@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { PassThrough } from "node:stream";
-import { Layer } from "effect";
+import { Layer, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -16,6 +16,7 @@ import {
   runWorkspace,
   makeMark,
 } from "../../../test/fakes.ts";
+import { BaseVersion } from "../../domain/board-ids.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
 import { MCP_PROTOCOL_VERSION } from "./initialize.ts";
 import { TOOL_LIST, handleMcpLineJson, localMcpHandler, runStdioMcp } from "./server.ts";
@@ -80,6 +81,38 @@ describe("adapters/mcp/server JSON-RPC messages", () => {
     expect(res?.result).toMatchObject({
       content: [{ type: "text", text: expect.stringContaining('"id":"hero"') }],
       structuredContent: { id: "hero", kind: "html" },
+    });
+  });
+
+  it("moves a Markdown block through tools/call and returns the new order", async () => {
+    const id = "outline";
+    const content = "A\n\nB\n\nC";
+    const invoke = async (name: string, args: unknown) => (await rpc("tools/call", { name, arguments: args }))?.result;
+    const receipt = Schema.decodeUnknownSync(
+      Schema.Struct({ structuredContent: Schema.Struct({ baseVersion: BaseVersion, rev: Schema.Int }) }),
+    );
+    const created = receipt(
+      await invoke("write_card", { id, kind: "md", content, baseVersion: null, idempotencyKey: "outline" }),
+    );
+    const moved = receipt(
+      await invoke("edit_markdown_block", {
+        id,
+        baseVersion: created.structuredContent.baseVersion,
+        idempotencyKey: "move",
+        edit: { op: "move", index: 0, to: 2 },
+      }),
+    );
+    expect(moved.structuredContent.rev).toBe(2);
+    expect(await invoke("read_markdown_blocks", { id })).toMatchObject({
+      structuredContent: {
+        rev: 2,
+        baseVersion: moved.structuredContent.baseVersion,
+        blocks: [
+          { index: 0, text: "B" },
+          { index: 1, text: "C" },
+          { index: 2, text: "A" },
+        ],
+      },
     });
   });
 

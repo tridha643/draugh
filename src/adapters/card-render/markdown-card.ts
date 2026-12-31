@@ -82,6 +82,7 @@ const mermaidPlugin = (pele: MarkdownStack["pele"]): MermaidPlugin => ({
 const markdownRenderer = ({ highlights, wordsHighlights, wordsHtml, pele }: MarkdownStack, mainOrigin: string) =>
   wordsHtml.createHtmlRenderer({
     controls: false,
+    math: true,
     lineNumbers: false,
     idPrefix: "desk-md-",
     plugins: {

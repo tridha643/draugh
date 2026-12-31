@@ -867,3 +867,55 @@ describe("editing static text", () => {
     expect([button("Comment on an element"), button("Inspect element") !== undefined]).toEqual([undefined, true]);
   });
 });
+
+describe("editing a Markdown card", () => {
+  const source = { id: "plan", kind: "md", rev: 1, baseVersion: "first", content: "# Heading\n\nBody", truncated: false };
+  const edit = () => host.querySelector<HTMLButtonElement>('button[aria-label="Edit Markdown"]');
+  const save = () => host.querySelector<HTMLButtonElement>(".md-save")!;
+  const setup = (readonly = false) => {
+    const client = new DeskClient("", "demo");
+    client.online = true;
+    client.readonly = readonly;
+    const request = vi.fn().mockResolvedValueOnce(Response.json(source));
+    vi.stubGlobal("fetch", request);
+    const show = (rev: number) => flushSync(() => root.render(createElement(ArtifactCard, {
+      ...renderCard(client, "plan", rev).props,
+      card: { ...PLAN, rev, kind: "md", srcdoc: undefined },
+    })));
+    show(1);
+    return { request, show };
+  };
+
+  it("keeps the draft on rejection, and saves reordered Markdown with the original precondition", async () => {
+    const { request } = setup();
+    flushSync(() => edit()!.click());
+    await vi.waitFor(() => expect(save()?.disabled).toBe(true));
+    const handle = host.querySelector<HTMLButtonElement>(".md-grip")!;
+    flushSync(() => handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    request.mockResolvedValueOnce(new Response(null, { status: 412 }));
+    flushSync(() => save().click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t save"));
+    expect(request.mock.calls[1]).toMatchObject(["/v1/cards/plan?board=demo", {
+      method: "PUT", headers: { "If-Match": "first", "Idempotency-Key": expect.any(String) },
+      body: JSON.stringify({ kind: "md", content: "Body\n\n# Heading" }),
+    }]);
+    request.mockResolvedValueOnce(Response.json({ ...source, rev: 2, baseVersion: "second" }));
+    flushSync(() => save().click());
+    await vi.waitFor(() => expect(edit()).toBeTruthy());
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it("blocks stale saves and hides the entry point on read-only boards", async () => {
+    setup(true);
+    expect(edit()).toBeNull();
+    const { request, show } = setup();
+    flushSync(() => edit()!.click());
+    await vi.waitFor(() => expect(save()).toBeTruthy());
+    flushSync(() => host.querySelector<HTMLButtonElement>(".md-preview")!.click());
+    expect(host.querySelector("textarea")?.value).toBe("# Heading");
+    show(2);
+    expect(save().disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Newer revision");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});

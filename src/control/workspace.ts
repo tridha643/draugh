@@ -90,7 +90,7 @@ export const makeWorkspaceHandlers = (
         EventBus,
         linkBus(ports.bus, signals, id, (event) => tapEvent(opts.onEvent, event, id)),
       );
-      return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts, guide), boardContext), (handlers) => ({
+      return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts, guide, id), boardContext), (handlers) => ({
         handlers: {
           ...handlers,
           boardGeneration: generation,

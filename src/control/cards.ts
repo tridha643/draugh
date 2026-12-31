@@ -12,6 +12,9 @@ import type {
 import { CardId } from "../domain/board-ids.ts";
 import { forkCardId } from "../domain/card-meta.ts";
 import type { CardRecord, CardSummary, Frame } from "../domain/board.ts";
+import { editMarkdown } from "../domain/markdown-edit.ts";
+import { cardMarkdown } from "../domain/markdown-export.ts";
+import { DEFAULT_BOARD_ID } from "../domain/workspace.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { childOrigin, type Scene } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
@@ -90,9 +93,29 @@ export const writeCard = Effect.fn(function* (
   return yield* commitWritten(writeInput(id, req, caller), caller);
 });
 
-export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, caller: Caller) {
+function editedContent(source: CardRecord, edit: EditCardRequest["content"], copied: string | undefined) {
+  if ("op" in edit) {
+    if (source.kind !== "md") return { error: "Expected a Markdown card." };
+    return editMarkdown(source.content, edit, copied);
+  }
+  const { oldText, newText } = edit;
+  const start = source.content.indexOf(oldText);
+  if (start < 0 || start !== source.content.lastIndexOf(oldText)) {
+    return { error: "oldText must match exactly once. Include more context or read the card again." };
+  }
+  return { content: source.content.replace(oldText, () => newText) };
+}
+
+export const editCard = Effect.fn(function* (
+  id: CardId,
+  req: EditCardRequest,
+  caller: Caller,
+  boardId = DEFAULT_BOARD_ID,
+) {
   yield* requireScope(caller, "edit");
   yield* requireScope(caller, "read");
+  const store = yield* BoardStore;
+  const copy = "cardId" in req.content ? yield* store.getCard(req.content.cardId) : null;
   const build = (source: CardRecord) => {
     if (source.baseVersion !== req.baseVersion) {
       return new ConflictError({ message: "stale baseVersion", currentBaseVersion: source.baseVersion });
@@ -100,18 +123,11 @@ export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, c
     if (source.kind !== req.kind) {
       return new BadRequestError({ message: "Send the full body to change card kind.", issues: [] });
     }
-    const { oldText, newText } = req.content;
-    const start = source.content.indexOf(oldText);
-    if (start < 0 || start !== source.content.lastIndexOf(oldText)) {
-      return new BadRequestError({
-        message: "oldText must match exactly once. Include more context or read the card again.",
-        issues: [],
-      });
-    }
-    const content = source.content.replace(oldText, () => newText);
+    const copied = copy ? cardMarkdown(copy, { liveUrl: `/s/${copy.id}?board=${boardId}` }).trimEnd() : undefined;
+    const { content, error } = editedContent(source, req.content, copied);
+    if (error !== undefined) return new BadRequestError({ message: error, issues: [] });
     return cardSizeError(content) ?? writeInput(id, { ...req, content }, caller);
   };
-  const store = yield* BoardStore;
   const card = yield* commitAndPublish(
     store.deriveCard,
     [{ sourceId: id, ...req }, caller.instance, build],

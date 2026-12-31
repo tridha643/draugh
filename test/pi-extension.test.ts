@@ -262,6 +262,8 @@ describe("extensions/draugh registration", () => {
       "draugh_board_snapshot",
       "draugh_read_card",
       "draugh_write_card",
+      "draugh_read_markdown_blocks",
+      "draugh_edit_markdown_block",
       "draugh_place_card",
       "draugh_fork_card",
       "draugh_create_instances",
@@ -428,6 +430,33 @@ describe("extensions/draugh HTTP wiring", () => {
       ),
     );
     await expect(run("write_card", { id: "plan", kind: "md" })).rejects.toThrow("Provide content or path.");
+  });
+
+  it("copies a card into Markdown on the active board and reads back a page over HTTP", async () => {
+    const { run } = await connect();
+    await run("create_board", { name: "Retro" });
+    await run("write_card", { id: "demo", kind: "html", title: "Proof", content: "<p>Result</p>" });
+    const id = "plan";
+    await run("write_card", { id, kind: "md", content: "# Plan" });
+    const { baseVersion } = jsonOf<CardView>(await run("read_markdown_blocks", { id }));
+    const edited = await run("edit_markdown_block", {
+      id,
+      baseVersion,
+      edit: { op: "insert_card", index: 1, cardId: "demo" },
+    });
+    expect(jsonOf<CardView>(edited)).toMatchObject({ id, rev: 2 });
+    expect((await run("read_markdown_blocks", { id, start: 1 })).details).toMatchObject({
+      activeBoard: "retro",
+      result: {
+        totalBlocks: 4,
+        blocks: [
+          { index: 1, text: "## Proof" },
+          { index: 2, text: "[Open live card](/s/demo?board=retro)" },
+          { index: 3, text: "> Result" },
+        ],
+      },
+    });
+    await expect(run("read_markdown_blocks", { id, start: -1 })).rejects.toThrow("blockStart");
   });
 
   it("confines Card uploads to bounded regular files in the workspace", async () => {

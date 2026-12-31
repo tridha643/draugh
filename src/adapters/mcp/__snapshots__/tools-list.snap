@@ -370,6 +370,205 @@
     }
   },
   {
+    "name": "read_markdown_blocks",
+    "title": "Read Markdown blocks",
+    "description": "Read up to 32 top-level blocks of an md card with zero-based indices, totalBlocks and baseVersion. Continue at nextStart. For truncated text use read_card with raw=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read Markdown blocks",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_markdown_block",
+    "title": "Edit Markdown block",
+    "description": "Use zero-based indices and baseVersion from read_markdown_blocks. Insert Markdown or copy a same-board card before index (totalBlocks appends). Replace or delete at index, or move to final index 'to'. Re-read after edits because Markdown can split or merge blocks. Reuse idempotencyKey only for identical retries.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "edit": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "insert",
+                    "replace"
+                  ]
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "index",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "insert_card"
+                  ]
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "cardId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                }
+              },
+              "required": [
+                "op",
+                "index",
+                "cardId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "delete"
+                  ]
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "op",
+                "index"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "move"
+                  ]
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "to": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "op",
+                "index",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "baseVersion": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+          "examples": [
+            "write-hero-2026-01-15T10:00"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "edit",
+        "baseVersion",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Edit Markdown block",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "place_card",
     "title": "Place card",
     "description": "Move or resize a card, change its stacking order, or replace its lineage edges, without touching content. Omitted fields keep their current values. Returns the card write view plus userFeedback[].",

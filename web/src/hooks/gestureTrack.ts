@@ -14,6 +14,7 @@ import { applyNoteMoveFrame, applyNoteResizeFrame } from "./gestureNotes";
 import { gestureContext, pushLaser, type GestureRuntime } from "./gestureRuntime";
 import { movePan, movePinch } from "./gesturePanPinch";
 import { isOtherFinger, isTouchWobble } from "./gestureTouch";
+import { markdownDropTarget } from "./markdownDropTarget";
 import { updateIdleHover } from "./idleHover";
 
 type GestureFrames = {
@@ -91,7 +92,10 @@ export function trackPointer(run: GestureRuntime, event: ReactPointerEvent<HTMLD
   } = run;
   const gesture = gestureRef.current;
   if (!gesture) return updateIdleHover(run, event);
-  if (gesture.kind === "move") trackShortcutHover(event);
+  if (gesture.kind === "move") {
+    trackShortcutHover(event);
+    markdownDropTarget(run, gesture, event, true);
+  }
   const screen = localPoint(event);
   if (event.pointerType === "touch" && touchesRef.current.has(event.pointerId)) {
     touchesRef.current.set(event.pointerId, screen);

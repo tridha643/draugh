@@ -123,7 +123,7 @@ export class DeskClient {
   }
 
   async readCardText(card: Card) {
-    if (!this.#mayRequest("PUT") || card.kind !== "html" || card.component || card.srcdoc) return null;
+    if (!this.#mayRequest("PUT") || card.component || card.srcdoc) return null;
     return (await import("./cardText")).readCardText(this.#outbox, card);
   }
 

@@ -17,6 +17,7 @@ import { useLiveFrame } from "./useLiveFrame";
 import { useElementTools } from "./useElementTools";
 import { useShownProps } from "./useShownProps";
 
+const MarkdownEditor = lazy(() => import("./MarkdownEditor"));
 const CardPropsPanel = lazy(() => import("./CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
 
 interface ArtifactCardProps {
@@ -76,6 +77,7 @@ export const ArtifactCard = memo(function ArtifactCard({
 }: ArtifactCardProps): ReactElement {
   const key = heightKey(client.board, card.id);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
+  const [editingMd, setEditingMd] = useState<Card | null>(null);
   const [atBottom, setAtBottom] = useState(false);
   const [preview, setPreview] = useState<{ rev: number; revision: Revision } | null>(null);
   const past = preview?.rev === card.rev ? preview.revision : null;
@@ -148,6 +150,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       className="card"
       data-card-id={card.id}
       data-selected={selected || undefined}
+      data-editing-md={!!editingMd || undefined}
       data-engaged={engaged || undefined}
       data-inspecting={inspecting || undefined}
       data-overflow={overflow || undefined}
@@ -167,11 +170,14 @@ export const ArtifactCard = memo(function ArtifactCard({
             <span className="card-title">{card.title}</span>
             {card.rev <= 1 && <span className="card-rev">v{card.rev}</span>}
           </span>
-          {card.rev > 1 && (
+          {card.rev > 1 && !editingMd && (
             <RevisionMenu card={card} client={client} previewSha={previewSha} onPreview={(revision) => setPreview(revision && { rev: card.rev, revision })} />
           )}
         </span>
-        <span className="card-tools">
+        {!editingMd && <span className="card-tools">
+          {card.kind === "md" && client.online && !client.readonly && !past && (
+            <IconButton icon="pen" label="Edit Markdown" onClick={() => setEditingMd(card)} />
+          )}
           {png.available && (
             <IconButton
               icon={png.chosen ? "live" : "image"}
@@ -183,14 +189,19 @@ export const ArtifactCard = memo(function ArtifactCard({
           <ShareMenu card={card} client={client} getShareUrl={() => sandboxUrl(card, livePalette(), previewSha ?? undefined)} png={png.available} onNotify={onNotify} />
           <IconButton icon="fork" label="Fork variant" onClick={() => onFork(card.id)} />
           <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />
-        </span>
+        </span>}
       </div>
       <div className="card-body">
         <div ref={hostRef} className="card-live" style={{ visibility: orphaned || png.hidesLive ? "hidden" : "visible" }} />
         {png.image && !orphaned && <img className="card-png" {...png.image} />}
         {png.unavailable && !orphaned && <p className="card-unavailable">Preview unavailable</p>}
         {orphaned && <p className="card-orphan">Main component “{card.component}” was deleted. Restore it from board history to bring this instance back.</p>}
-        {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
+        {editingMd && (
+          <Suspense fallback={null}>
+            <MarkdownEditor card={editingMd} currentRev={card.rev} client={client} onApplied={onApplied} onClose={() => setEditingMd(null)} />
+          </Suspense>
+        )}
+        {!editingMd && overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>
   );

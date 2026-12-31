@@ -52,7 +52,7 @@ The demo uses a scripted API call for the revision. Once you’ve connected your
 
 ## Connect an agent
 
-Follow the [setup guide](docs/connecting-agents.md) to enroll Claude Code, Codex, Cursor, Pi, or a plain HTTP client. MCP clients connect to `/mcp`. An agent can start with `board_snapshot`, inspect the feedback with `list_marks`, and update a Card with `write_card`.
+Follow the [setup guide](docs/connecting-agents.md) to enroll Claude Code, Codex, Cursor, Pi, or a plain HTTP client. MCP clients connect to `/mcp`. Start with `board_snapshot`, read `list_marks`, and revise with `write_card`.
 
 In T3 Code, ask the agent to connect its thread and each review wakes it. See [T3 Code](docs/agent-events.md#t3-code). **Review saved** means the Board stored the review. **Accepted by T3** means the host took the message. **Read by agent** means the thread fetched it. Only a human can resolve a human note.
 
@@ -171,11 +171,11 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 45 tools share one handler contract with the HTTP API.
+The 47 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
-| Board and cards | `board_snapshot`, `read_card`, `inspect_card_layout`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
+| Board and cards | `board_snapshot`, `read_card`, `inspect_card_layout`, `write_card`, `read_markdown_blocks`, `edit_markdown_block`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `connect_thread`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport`, `explain_with_pen` |
