@@ -302,6 +302,11 @@ describe("adapters/mcp/tools TOOLS", () => {
       nextStart: null,
       blocks: [{ index: 32, text: long, truncated: false }],
     });
+    expect((await call("read_markdown_blocks", { id: card.id, start: 34 })).structured).toMatchObject({
+      totalBlocks: 33,
+      blocks: [],
+      nextStart: null,
+    });
     await expect(call("read_markdown_blocks", { id: "missing" })).rejects.toThrow("Card missing not found");
     await expect(call("read_markdown_blocks", { id: card.id, start: -1 })).rejects.toThrow("Invalid arguments");
   });

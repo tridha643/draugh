@@ -511,6 +511,7 @@ describe("extensions/draugh HTTP wiring", () => {
     await expect(run("read_card", { id: "missing" })).rejects.toThrow(
       "Draugh GET /v1/cards/missing failed: not_found: card missing not found",
     );
+    await expect(run("read_markdown_blocks", { id: "missing" })).rejects.toThrow("not_found: card missing not found");
     await expect(run("get_mark_crop", { id: "m 9/x" })).rejects.toThrow(
       "Draugh GET /v1/marks/m%209%2Fx/crop.png failed: bad_request: invalid mark id [id: expected m<number>]",
     );
