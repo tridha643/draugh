@@ -62,13 +62,13 @@ export function createSnapTargetIndex(targets: readonly SnapTarget[]): SnapTarge
   const minY = new Float64Array(n);
   const maxY = new Float64Array(n);
   const area = new Float64Array(n);
-  const keys = new Array<string>(n);
+  const keys: string[] = [];
   const byKey = new Map<string, SnapTarget>();
   for (let i = 0; i < n; i++) {
     const t = targets[i]!;
     const b = t.bounds;
     const key = targetKeyOf(t);
-    keys[i] = key;
+    keys.push(key);
     byKey.set(key, t);
     area[i] = b.w * b.h;
     if (t.rotation === 0) {

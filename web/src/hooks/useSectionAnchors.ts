@@ -66,7 +66,7 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
         watchCardAnchors(card.id, watchList);
       }
     }
-    for (const cardId of [...previousSigs.keys()]) {
+    for (const cardId of previousSigs.keys()) {
       if (!seenCardIds.has(cardId)) {
         previousSigs.delete(cardId);
         watchCardAnchors(cardId, []);

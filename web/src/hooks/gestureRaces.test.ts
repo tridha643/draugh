@@ -725,36 +725,54 @@ it("in Safari shows snapshots when zoomed out, and live pages only for the Cards
 });
 
 it("outside Safari shows snapshots only on a zoomed-out Board with over 100 Cards, and turns every Card without one live", async () => {
+  vi.useFakeTimers();
   const fill = (count: number) => {
     server.cards = Array.from({ length: count }, (_, i) => card(i === 0 ? "a" : `n${i}`, (i % 12) * 220, Math.floor(i / 12) * 170));
   };
-  const settle = (ms = 200) => new Promise((done) => setTimeout(done, ms));
+  const mountFake = async (z: number) => {
+    flushSync(() => root.unmount());
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ x: 0, y: 0, zoom: z }), setItem: () => undefined, removeItem: () => undefined });
+    root = createRoot(host);
+    flushSync(() => root.render(createElement(App, { boardId: "main", toasts })));
+    for (let step = 0; step < 20 && !host.querySelector('.card[data-card-id="a"]'); step += 1) {
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    find('.card[data-card-id="a"]');
+    return {
+      scales: Array.from(host.querySelectorAll(".card-png"), (el) => /scale=([\d.]+)/.exec(el.getAttribute("src") ?? "")?.[1]),
+      safari: find(".world").hasAttribute("data-safari"),
+    };
+  };
   const pages = () => host.querySelectorAll("iframe").length;
   fill(100);
-  expect((await mountAt(0.2)).scales).toEqual([]);
-  await settle();
+  expect((await mountFake(0.2)).scales).toEqual([]);
+  await vi.advanceTimersByTimeAsync(200);
   expect(pages()).toBeGreaterThan(0);
 
   fill(101);
-  const far = await mountAt(0.2);
-  await settle();
+  const far = await mountFake(0.2);
+  await vi.advanceTimersByTimeAsync(200);
   expect([pages(), far.scales.length, far.safari]).toEqual([0, 101, false]);
-  expect((await mountAt(1)).scales).toEqual(far.scales);
-  await vi.waitFor(() => expect(pages()).toBeGreaterThan(0));
+  expect((await mountFake(1)).scales).toEqual(far.scales);
+  for (let step = 0; step < 20 && pages() === 0; step += 1) await vi.advanceTimersByTimeAsync(50);
+  expect(pages()).toBeGreaterThan(0);
 
-  await vi.waitFor(() => {
+  for (let step = 0; step < 40 && pages() > 0; step += 1) {
     press("-", { ctrlKey: true });
-    expect(pages()).toBe(0);
-  }, { timeout: 10_000, interval: 300 });
-  await settle(3_000);
-  const mounted = await vi.waitFor(() => {
+    await vi.advanceTimersByTimeAsync(300);
+  }
+  expect(pages()).toBe(0);
+  await vi.advanceTimersByTimeAsync(3_000);
+  for (let step = 0; step < 40 && pages() === 0; step += 1) {
     press("=", { ctrlKey: true });
-    expect(pages()).toBeGreaterThan(0);
-    return pages();
-  }, { timeout: 10_000, interval: 20 });
+    await vi.advanceTimersByTimeAsync(20);
+  }
+  const mounted = pages();
+  expect(mounted).toBeGreaterThan(0);
   expect(mounted).toBeLessThan(40);
 
-  await mountAt(0.2);
+  await mountFake(0.2);
   failPictures();
-  await vi.waitFor(() => expect(pages()).toBe(101), 10_000);
-}, 30_000);
+  for (let step = 0; step < 120 && pages() < 101; step += 1) await vi.advanceTimersByTimeAsync(60);
+  expect(pages()).toBe(101);
+});

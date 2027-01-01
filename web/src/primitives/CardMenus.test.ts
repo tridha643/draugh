@@ -19,7 +19,8 @@ it("copies a clean latest link even when previewing a signed older revision", as
   const root = createRoot(host);
   const getShareUrl = vi.fn(() => card.url!);
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  const onNotify = vi.fn();
+  const notified = Promise.withResolvers<void>();
+  const onNotify = vi.fn(() => notified.resolve());
   try {
     flushSync(() => root.render(createElement(ShareMenu, { card, client, getShareUrl, png: true, onNotify })));
     flushSync(() => host.querySelector("button")!.click());
@@ -27,7 +28,8 @@ it("copies a clean latest link even when previewing a signed older revision", as
     flushSync(() => item!.click());
     expect(write).toHaveBeenCalledWith("https://desk.test/u/tri/p/plan?board=side");
     expect(getShareUrl).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(onNotify).toHaveBeenCalledWith("Copied link to latest"));
+    await notified.promise;
+    expect(onNotify).toHaveBeenCalledWith("Copied link to latest");
     expect(host.querySelector('[role="menu"]')).toBeNull();
   } finally {
     write.mockRestore();

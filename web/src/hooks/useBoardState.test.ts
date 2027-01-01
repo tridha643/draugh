@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, StrictMode } from "react";
+import { createElement, StrictMode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +24,20 @@ function fakeServer(initialMarks: readonly object[] = []) {
   const lost = new Set<string>();
   const held = new Map<string, Promise<void>>();
   const marks = new Map<string, object>();
+  const routeWaiters: { readonly route: string; readonly count: number; readonly resolve: () => void }[] = [];
+  const settleWaiters: (() => void)[] = [];
+  let inFlight = 0;
+  const routeCount = (route: string): number => sent.filter((r) => `${r.method} ${r.path}` === route).length;
+  const notifyRoutes = (): void => {
+    for (let i = routeWaiters.length - 1; i >= 0; i--) {
+      const waiter = routeWaiters[i]!;
+      if (routeCount(waiter.route) >= waiter.count) routeWaiters.splice(i, 1)[0]!.resolve();
+    }
+  };
+  const notifySettled = (): void => {
+    if (inFlight !== 0) return;
+    while (settleWaiters.length > 0) settleWaiters.pop()!();
+  };
   const reply = (route: string, body: Record<string, unknown>, key: string): unknown => {
     if (route === "GET /v1/board") return { cards: [], marks: initialMarks, ink: [], frames: [], seq: 1 };
     if (route === "POST /v1/marks") {
@@ -42,12 +56,19 @@ function fakeServer(initialMarks: readonly object[] = []) {
     const method = init?.method ?? "GET";
     const path = url.replace(/\/v1\/marks\/.+$/, "/v1/marks/:id");
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    inFlight++;
     sent.push({ method, path, body });
-    await held.get(`${method} ${path}`);
-    if (rejected.has(`${method} ${path}`)) return new Response("rejected", { status: 400 });
-    const answer = JSON.stringify(reply(`${method} ${path}`, body, new Headers(init?.headers).get("Idempotency-Key") ?? ""));
-    if (lost.delete(`${method} ${path}`)) throw new TypeError("connection reset");
-    return new Response(answer, { status: 200 });
+    notifyRoutes();
+    try {
+      await held.get(`${method} ${path}`);
+      if (rejected.has(`${method} ${path}`)) return new Response("rejected", { status: 400 });
+      const answer = JSON.stringify(reply(`${method} ${path}`, body, new Headers(init?.headers).get("Idempotency-Key") ?? ""));
+      if (lost.delete(`${method} ${path}`)) throw new TypeError("connection reset");
+      return new Response(answer, { status: 200 });
+    } finally {
+      inFlight--;
+      notifySettled();
+    }
   });
   return {
     sent,
@@ -56,12 +77,24 @@ function fakeServer(initialMarks: readonly object[] = []) {
     marks,
     routes: (): string[] => sent.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
     hold(route: string): () => void {
-      let release = (): void => undefined;
-      held.set(route, new Promise<void>((resolve) => (release = resolve)));
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.set(route, promise);
       return () => {
         held.delete(route);
-        release();
+        resolve();
       };
+    },
+    waitForRoute(route: string, count = 1): Promise<void> {
+      if (routeCount(route) >= count) return Promise.resolve();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      routeWaiters.push({ route, count, resolve });
+      return promise;
+    },
+    settled(): Promise<void> {
+      if (inFlight === 0) return Promise.resolve();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      settleWaiters.push(resolve);
+      return promise;
     },
   };
 }
@@ -72,8 +105,18 @@ function liveServer(...ids: string[]) {
   let canvas: Pick<Board, "ink" | "frames"> = { ink: [], frames: [] };
   let holdSaves = false;
   const saves: { readonly lands: (echo?: boolean) => void; readonly answers: (status?: number) => void }[] = [];
+  const saveWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
+  const readStartWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
+  const readDoneWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
+  let readsStarted = 0;
+  let readsCompleted = 0;
   let held: Promise<void> | null = null;
   let emit = (_type: string, _cardId: string, _seq?: number): void => undefined;
+  const flushWaiters = (list: { readonly count: number; readonly resolve: () => void }[], current: number): void => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (current >= list[i]!.count) list.splice(i, 1)[0]!.resolve();
+    }
+  };
   vi.stubGlobal("EventSource", class {
     onmessage: ((message: { type: string; data: string; lastEventId: string }) => void) | null = null;
     constructor() {
@@ -95,13 +138,27 @@ function liveServer(...ids: string[]) {
         canvas = savedCanvas(canvas, JSON.parse(String(init?.body)));
         if (echo) emit("canvas.updated", "");
       };
-      if (holdSaves) return new Promise((resolve) => saves.push({ lands, answers: (status = 200) => resolve(new Response("{}", { status })) }));
+      if (holdSaves) {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        saves.push({ lands, answers: (status = 200) => resolve(new Response("{}", { status })) });
+        flushWaiters(saveWaiters, saves.length);
+        return promise;
+      }
       lands();
       return Response.json({ seq });
     }
     if (url === "/v1/feedback/submit") return Response.json({ seq: ++seq, submittedAt: "2026-12-09T10:00:00.000Z", markIds: ["m1"] });
     const snapshot = { cards, seq, ...canvas };
+    const isBoardRead = url === "/v1/board";
+    if (isBoardRead) {
+      readsStarted++;
+      flushWaiters(readStartWaiters, readsStarted);
+    }
     await held;
+    if (isBoardRead) {
+      readsCompleted++;
+      flushWaiters(readDoneWaiters, readsCompleted);
+    }
     return Response.json(snapshot);
   });
   return {
@@ -117,13 +174,13 @@ function liveServer(...ids: string[]) {
       emit("card.written", id);
     },
     slowRead(): () => void {
-      let answer = (): void => undefined;
-      held = new Promise((resolve) => (answer = resolve));
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
       seq++;
       emit("card.written", "other");
       return () => {
         held = null;
-        answer();
+        resolve();
       };
     },
     ink: () => canvas.ink,
@@ -136,6 +193,26 @@ function liveServer(...ids: string[]) {
       holdSaves = true;
       return saves;
     },
+    waitForSaves(count: number): Promise<void> {
+      if (saves.length >= count) return Promise.resolve();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      saveWaiters.push({ count, resolve });
+      return promise;
+    },
+    startedReads: () => readsStarted,
+    completedReads: () => readsCompleted,
+    waitForReadStart(count: number): Promise<void> {
+      if (readsStarted >= count) return Promise.resolve();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      readStartWaiters.push({ count, resolve });
+      return promise;
+    },
+    waitForReadDone(count: number): Promise<void> {
+      if (readsCompleted >= count) return Promise.resolve();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      readDoneWaiters.push({ count, resolve });
+      return promise;
+    },
     echo: (id: string) => emit("card.placed", id),
     addsCard(id: string): () => void {
       const written = ++seq;
@@ -147,10 +224,18 @@ function liveServer(...ids: string[]) {
 
 let root: Root | null = null;
 
-async function mountBoard(strict = false): Promise<{ readonly now: () => BoardState }> {
+async function mountBoard(strict = false): Promise<{
+  readonly now: () => BoardState;
+  readonly waitFor: (predicate: (state: BoardState) => boolean) => Promise<void>;
+}> {
   let latest: BoardState | null = null;
+  const waiters = new Set<() => void>();
+  const notify = (): void => {
+    for (const wake of waiters) wake();
+  };
   function Harness(): null {
     latest = useBoardState("main", () => undefined);
+    useEffect(notify);
     return null;
   }
   root = createRoot(document.createElement("div"));
@@ -160,8 +245,19 @@ async function mountBoard(strict = false): Promise<{ readonly now: () => BoardSt
     if (!latest) throw new Error("board state not mounted");
     return latest;
   };
-  await vi.waitFor(() => expect(now().client.online).toBe(true));
-  return { now };
+  const waitFor = (predicate: (state: BoardState) => boolean): Promise<void> => {
+    if (latest && predicate(latest)) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const check = (): void => {
+      if (!latest || !predicate(latest)) return;
+      waiters.delete(check);
+      resolve();
+    };
+    waiters.add(check);
+    return promise;
+  };
+  await waitFor((state) => state.loaded && state.client.online);
+  return { now, waitFor };
 }
 
 const note = (id: string, text: string, pin: Partial<Mark> = {}): Mark => ({ id, label: "#m1", cardId: null, status: "open", note: { text, dx: 40, dy: 40 }, ...pin });
@@ -171,7 +267,24 @@ const addNote = (state: BoardState, mark: Mark, ink: readonly InkShape[] = []): 
   flushSync(() => state.commitBoard({ ...present, marks: [...present.marks, mark], ink: ink.length > 0 ? [...present.ink, ...ink] : present.ink }));
 };
 
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+const nextMacrotask = (): Promise<void> =>
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+
+const flushTurns = async (count = 2): Promise<void> => {
+  for (let i = 0; i < count; i++) await nextMacrotask();
+};
+
+const useFakeSyncTimers = (): void => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+};
 
 beforeEach(() => {
   vi.stubGlobal("EventSource", undefined);
@@ -180,8 +293,9 @@ beforeEach(() => {
 afterEach(async () => {
   flushSync(() => root?.unmount());
   root = null;
+  vi.useRealTimers();
   // why: saves flushed on unmount can queue a board read that still needs the fake server.
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushTurns();
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
@@ -202,7 +316,8 @@ it("does not signal readiness to a new viewer when the old board finishes loadin
   setEngine({ onReady }, null);
   try {
     release();
-    await settle();
+    await server.settled();
+    await flushTurns();
     expect(onReady).not.toHaveBeenCalled();
   } finally {
     resetEngine();
@@ -222,7 +337,7 @@ it("ignores the discarded Strict Mode load when it arrives after a local edit", 
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/v1/board", "/v1/board", "/v1/reservations"]);
   flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
   finish(Response.json({ cards: [], seq: 1, readonly: true }));
-  await settle();
+  await flushTurns();
   expect(now().present().seq).toBe(2);
   expect(now().present().ink).toEqual([SHAPE]);
   expect(now().canUndo).toBe(true);
@@ -235,13 +350,14 @@ it.each(["bob@desk", null])("refreshes but stops editing when the writable owner
     .mockImplementation(async () => Response.json({ seq: 5, readonly: !owner, cards: [{ id: "new" }] },
       { headers: owner ? { "X-Draugh-Layout-Owner": owner } : {} }));
   vi.stubGlobal("fetch", fetch);
-  const { now } = await mountBoard();
+  const { now, waitFor } = await mountBoard();
   flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
   const key = sessionStorage.key(0)!;
   const backup = sessionStorage.getItem(key);
   expect(key).toContain("ann@desk");
   await now().refresh();
-  await vi.waitFor(() => expect(now().readonly).toBe(true));
+  await waitFor((state) => state.readonly);
+  expect(now().readonly).toBe(true);
   expect(now().board).toMatchObject({ seq: 5, cards: [{ id: "new" }], ink: [] });
   expect(now().client.layout.snapshot()).toBe(owner ? "account-changed" : null);
   flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
@@ -295,6 +411,7 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
 });
 
 it("undo restores a deleted card and its arrow binding", async () => {
+  useFakeSyncTimers();
   const server = liveServer("plan");
   const { now } = await mountBoard();
   const startBinding = { targetKind: "card", targetId: "plan", anchor: "e" } as const;
@@ -304,7 +421,9 @@ it("undo restores a deleted card and its arrow binding", async () => {
   expect(now().present().ink[0]).not.toHaveProperty("startBinding");
   flushSync(() => now().restoreCards());
   expect(now().present().ink[0]).toMatchObject({ startBinding });
-  await vi.waitFor(() => expect(server.ink()[0]).toMatchObject({ startBinding }));
+  await vi.advanceTimersByTimeAsync(200);
+  await flushTurns();
+  expect(server.ink()[0]).toMatchObject({ startBinding });
 });
 
 it.each(["immediate", "deferred"])("%s deletion removes the card on the server", async (mode) => {
@@ -347,11 +466,15 @@ describe("undoing a card delete after someone else changed the card", () => {
     const server = liveServer("a", "b");
     const { now } = await mountBoard();
     flushSync(() => now().deleteCardsLater(now().present(), new Set(["a"])));
+    const readsBefore = server.completedReads();
     server[change]("a");
-    await settle();
+    if (change === "revised") await server.waitForReadDone(readsBefore + 1);
+    await flushTurns();
     expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
+    const readsBeforeRestore = server.completedReads();
     flushSync(() => now().restoreCards());
-    await settle();
+    await server.waitForReadDone(readsBeforeRestore + 1);
+    await flushTurns();
     return now().present().cards.map((c) => [c.id, c.rev]).sort();
   };
 
@@ -361,19 +484,43 @@ describe("undoing a card delete after someone else changed the card", () => {
 });
 
 describe("saving the canvas while others draw", () => {
+  beforeEach(useFakeSyncTimers);
+
   const box = (id: string, x2 = 90): InkShape => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2, y2: 90 });
   const ids = (items: readonly { readonly id: string }[]): string[] => items.map((item) => item.id).sort();
   const draw = (state: BoardState, ...ink: InkShape[]): void => {
     const present = state.present();
     flushSync(() => state.commitBoard({ ...present, ink: [...present.ink.filter((s) => !ink.some((next) => next.id === s.id)), ...ink] }));
   };
+  const makeSaveQueue = () => {
+    const saves: ((response: Response) => void)[] = [];
+    const waiters: { readonly count: number; readonly resolve: () => void }[] = [];
+    return {
+      saves,
+      enqueue(): Promise<Response> {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        saves.push(resolve);
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (saves.length >= waiters[i]!.count) waiters.splice(i, 1)[0]!.resolve();
+        }
+        return promise;
+      },
+      waitFor(count: number): Promise<void> {
+        if (saves.length >= count) return Promise.resolve();
+        const { promise, resolve } = Promise.withResolvers<void>();
+        waiters.push({ count, resolve });
+        return promise;
+      },
+    };
+  };
 
   it("backs up the diff before debounce, keeps a later undo through the response and offers recovery on reload", async () => {
-    const saves: ((response: Response) => void)[] = [];
+    const queue = makeSaveQueue();
+    const { saves } = queue;
     const existing = box("keep");
     const headers = { "X-Draugh-Layout-Owner": "tri@mac" };
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      if (init?.method === "PUT") return queue.enqueue();
       return Response.json(saves.length ? { seq: 2, ink: [existing, SHAPE] } : { seq: 1, ink: [existing] }, { headers });
     });
     const { now } = await mountBoard();
@@ -381,14 +528,18 @@ describe("saving the canvas while others draw", () => {
     draw(now(), SHAPE);
     expect(saves).toHaveLength(0);
     expect(stored().canvas.upsertShapes).toEqual([SHAPE]);
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await queue.waitFor(1);
     flushSync(() => now().undo());
     expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
     saves[0]!(Response.json({ seq: 2 }));
-    await vi.waitFor(() => expect(stored().seq).toBe(2));
+    await flushTurns();
+    expect(stored().seq).toBe(2);
     expect(stored().canvas.deleteShapeIds).toEqual([SHAPE.id]);
     flushSync(() => root?.unmount());
+    await queue.waitFor(2);
     saves[1]!(new Response(null, { status: 403 }));
+    await flushTurns();
     const reloaded = await mountBoard();
     expect(reloaded.now().client.layout.snapshot()).toMatchObject({ raw: JSON.stringify(stored()) });
     expect(saves).toHaveLength(2);
@@ -396,54 +547,67 @@ describe("saving the canvas while others draw", () => {
   });
 
   it("retains the undo of a pagehide copy until the final ordered save answers", async () => {
-    const saves: ((response: Response) => void)[] = [];
+    const queue = makeSaveQueue();
+    const { saves } = queue;
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") return new Promise<Response>((resolve) => saves.push(resolve));
+      if (init?.method === "PUT") return queue.enqueue();
       return Response.json({ seq: 1 }, { headers: { "X-Draugh-Layout-Owner": "tri@mac" } });
     });
     const { now } = await mountBoard();
     draw(now(), box("first"));
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await queue.waitFor(1);
     draw(now(), box("extra"));
     window.dispatchEvent(new Event("pagehide"));
     flushSync(() => now().undo());
     saves[0]!(Response.json({ seq: 2 }));
-    await settle();
+    await flushTurns();
     const raw = sessionStorage.getItem(sessionStorage.key(0)!)!;
     expect(JSON.parse(raw).canvas.deleteShapeIds).toContain("extra");
     saves[1]!(Response.json({ seq: 3 }));
-    await vi.waitFor(() => expect(saves).toHaveLength(3));
+    await queue.waitFor(3);
     saves[2]!(Response.json({ seq: 4 }));
-    await vi.waitFor(() => expect(sessionStorage.length).toBe(0));
+    await flushTurns();
+    expect(sessionStorage.length).toBe(0);
   });
 
   it.each(["create", "erase", "redo"])("preserves local %s history across an unrelated agent draw", async (action) => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
     draw(now(), box("mine"));
-    await vi.waitFor(() => expect(ids(server.ink())).toEqual(["mine"]));
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(ids(server.ink())).toEqual(["mine"]);
     if (action !== "create") {
       flushSync(() => {
         if (action === "erase") now().commitBoard({ ...now().present(), ink: [] });
         else now().undo();
       });
-      await vi.waitFor(() => expect(server.ink()).toHaveLength(0));
+      await vi.advanceTimersByTimeAsync(200);
+      await flushTurns();
+      expect(server.ink()).toHaveLength(0);
     }
+    const readsBefore = server.completedReads();
     server.agentDraws(box("theirs"));
-    await vi.waitFor(() => expect(ids(now().present().ink)).toContain("theirs"));
+    await server.waitForReadDone(readsBefore + 1);
+    await waitFor((state) => ids(state.present().ink).includes("theirs"));
     flushSync(() => action === "redo" ? now().redo() : now().undo());
     const expected = action === "create" ? ["theirs"] : ["mine", "theirs"];
     expect(ids(now().present().ink)).toEqual(expected);
-    await vi.waitFor(() => expect(ids(server.ink())).toEqual(expected));
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(ids(server.ink())).toEqual(expected);
   });
 
   it("keeps an agent's drawing made just before the save goes out", async () => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
     draw(now(), box("mine"));
     server.agentDraws(box("theirs"));
-    await vi.waitFor(() => expect(ids(server.ink())).toEqual(["mine", "theirs"]));
-    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["mine", "theirs"]));
+    await vi.advanceTimersByTimeAsync(200);
+    await waitFor((state) => ids(state.present().ink).length === 2);
+    expect(ids(server.ink())).toEqual(["mine", "theirs"]);
+    expect(ids(now().present().ink)).toEqual(["mine", "theirs"]);
   });
 
   it("keeps a saved shape when a Board read from before the save lands after it", async () => {
@@ -451,39 +615,51 @@ describe("saving the canvas while others draw", () => {
     const { now } = await mountBoard();
     const saves = server.holdSaves();
     draw(now(), box("mine"));
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await server.waitForSaves(1);
+    const readsStarted = server.startedReads();
     const answerRead = server.slowRead();
-    await settle();
+    await server.waitForReadStart(readsStarted + 1);
     saves[0]!.lands(false);
     saves[0]!.answers();
-    await settle();
+    await flushTurns();
+    const readsDone = server.completedReads();
     answerRead();
-    await settle();
+    await server.waitForReadDone(readsDone + 1);
+    await flushTurns();
     expect(ids(now().present().ink)).toEqual(["mine"]);
   });
 
   it("keeps an agent's second highlight while fitting its first", async () => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
+    const readsBefore = server.completedReads();
     server.agentDraws(box("first"));
-    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["first"]));
+    await server.waitForReadDone(readsBefore + 1);
+    await waitFor((state) => ids(state.present().ink).includes("first"));
     flushSync(() => now().fitShapes([box("first", 120)]));
     server.agentDraws(box("second"));
-    await vi.waitFor(() => expect(server.ink()[0]).toMatchObject({ x2: 120 }));
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(server.ink()[0]).toMatchObject({ x2: 120 });
     expect(ids(server.ink())).toEqual(["first", "second"]);
   });
 
   it("shows an agent's drawing made while the save's reply was slow", async () => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
     const saves = server.holdSaves();
     draw(now(), box("mine"));
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await server.waitForSaves(1);
     saves[0]!.lands();
+    const readsBefore = server.completedReads();
     server.agentDraws(box("theirs"));
-    await settle();
+    await server.waitForReadDone(readsBefore + 1);
+    await flushTurns();
     saves[0]!.answers();
-    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["mine", "theirs"]));
+    await waitFor((state) => ids(state.present().ink).length === 2);
+    expect(ids(now().present().ink)).toEqual(["mine", "theirs"]);
   });
 
   it("ends with the newest shape when the tab hides during a save and that save lands last", async () => {
@@ -491,14 +667,15 @@ describe("saving the canvas while others draw", () => {
     const { now } = await mountBoard();
     const saves = server.holdSaves();
     draw(now(), box("mine", 10));
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await server.waitForSaves(1);
     draw(now(), box("mine", 20));
     window.dispatchEvent(new Event("pagehide"));
     expect(saves).toHaveLength(2);
     for (const save of [saves[1]!, saves[0]!]) {
       save.lands();
       save.answers();
-      await settle();
+      await flushTurns();
     }
     saves[2]?.lands();
     expect(server.ink()).toMatchObject([{ id: "mine", x2: 20 }]);
@@ -509,12 +686,14 @@ describe("saving the canvas while others draw", () => {
     const { now } = await mountBoard();
     const saves = server.holdSaves();
     draw(now(), box("mine"));
-    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await server.waitForSaves(1);
     saves[0]!.lands();
     saves[0]!.answers(400);
-    await settle();
+    await flushTurns();
     flushSync(() => now().undo());
-    await vi.waitFor(() => expect(saves).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(200);
+    await server.waitForSaves(2);
     saves[1]!.lands();
     expect(server.ink()).toEqual([]);
   });
@@ -523,13 +702,17 @@ describe("saving the canvas while others draw", () => {
     const server = liveServer("a");
     const { now } = await mountBoard();
     draw(now(), box("under"), box("over"));
-    await vi.waitFor(() => expect(server.ink()).toHaveLength(2));
-    await settle();
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(server.ink()).toHaveLength(2);
     flushSync(() => now().commitBoard({ ...now().present(), ink: [box("over")] }));
-    await vi.waitFor(() => expect(server.ink()).toHaveLength(1));
-    await settle();
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(server.ink()).toHaveLength(1);
     flushSync(() => now().undo());
-    await vi.waitFor(() => expect(server.ink().map((s) => s.id)).toEqual(["under", "over"]));
+    await vi.advanceTimersByTimeAsync(200);
+    await flushTurns();
+    expect(server.ink().map((s) => s.id)).toEqual(["under", "over"]);
   });
 });
 
@@ -543,11 +726,15 @@ describe("a Board read that newer changes overtake", () => {
   it("keeps a deleted card gone", async () => {
     const server = liveServer("a", "b");
     const { now } = await mountBoard();
+    const readsStarted = server.startedReads();
     const answer = server.slowRead();
+    await server.waitForReadStart(readsStarted + 1);
     server.deleted("a");
     expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
+    const readsDone = server.completedReads();
     answer();
-    await settle();
+    await server.waitForReadDone(readsDone + 1);
+    await flushTurns();
     expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
   });
 
@@ -555,17 +742,22 @@ describe("a Board read that newer changes overtake", () => {
     const server = liveServer("a");
     const { now } = await mountBoard();
     moveBy(now(), "a", 10);
-    await settle();
+    await now().client.cardWritesSettled();
+    const readsStarted = server.startedReads();
     const answer = server.slowRead();
-    await settle();
+    await server.waitForReadStart(readsStarted + 1);
     moveBy(now(), "a", 10);
-    await settle();
+    await now().client.cardWritesSettled();
+    const readsDone = server.completedReads();
     answer();
-    await settle();
+    await server.waitForReadDone(readsDone + 2);
+    await flushTurns();
     moveBy(now(), "a", 10);
-    await settle();
+    await now().client.cardWritesSettled();
+    const readsBeforeEcho = server.completedReads();
     server.echo("a");
-    await settle();
+    await server.waitForReadDone(readsBeforeEcho + 1);
+    await flushTurns();
     expect([server.x("a"), now().present().cards[0]?.frame.x]).toEqual([30, 30]);
     flushSync(() => now().undo());
     expect(now().present().cards[0]?.frame.x).toBe(20);
@@ -589,7 +781,7 @@ it("keeps the Board when the read after a restore fails", async () => {
 
 it("lets a constrained auto card grow when the card below moves away and restores clearance on undo", async () => {
   const server = fakeServer();
-  const { now } = await mountBoard();
+  const { now, waitFor } = await mountBoard();
   const above: Card = { id: "a", title: "a", kind: "html", rev: 1, order: 0, frame: { x: 0, y: 0, w: 640, h: 400, heightMode: "auto" } };
   const below: Card = { ...above, id: "b", order: 1, frame: { ...above.frame, y: 520 } };
   const frames = () => now().present().cards.map((card) => card.frame);
@@ -598,7 +790,8 @@ it("lets a constrained auto card grow when the card below moves away and restore
   expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
   const moved = { ...below, frame: { ...below.frame, x: 680 } };
   flushSync(() => now().commitBoard({ ...now().present(), cards: [now().present().cards[0]!, moved] }));
-  await vi.waitFor(() => expect(frames()).toEqual([{ ...above.frame, h: 932 }, moved.frame]));
+  await waitFor((state) => state.present().cards[0]?.frame.h === 932);
+  expect(frames()).toEqual([{ ...above.frame, h: 932 }, moved.frame]);
   flushSync(() => now().undo());
   expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
   window.dispatchEvent(new Event("pagehide"));
@@ -671,7 +864,8 @@ describe("per-note Send on a note the server does not hold yet", () => {
     expect(result).toMatchObject({ count: 1, markIds: ["m1"] });
     const sentMark = board.now().present().marks.find((m) => m.id === "m1");
     expect(sentMark).toMatchObject({ clientKey: "local-a", submittedAt: "2026-12-09T10:00:00.000Z" });
-    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("tighten the hero"));
+    await board.waitFor((state) => state.sentTexts.get("m1") === "tighten the hero");
+    expect(board.now().sentTexts.get("m1")).toBe("tighten the hero");
   });
 
   it("sends the text still being typed, not the last committed text", async () => {
@@ -690,11 +884,13 @@ describe("per-note Send on a note the server does not hold yet", () => {
 describe("batch Send to agent", () => {
   it("shows a card an agent wrote just before, even when the reply arrives first", async () => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
     const eventArrives = server.addsCard("b");
     expect(await now().submitFeedback()).toBeTruthy();
+    const readsBefore = server.completedReads();
     eventArrives();
-    await settle();
+    await server.waitForReadDone(readsBefore + 1);
+    await waitFor((state) => state.present().cards.length === 2);
     expect(now().present().cards.map((c) => c.id)).toEqual(["a", "b"]);
   });
 
@@ -704,11 +900,12 @@ describe("batch Send to agent", () => {
     const release = server.hold("POST /v1/feedback/submit");
     addNote(board.now(), note("m1", "first"));
     const sending = board.now().submitFeedback();
-    await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/feedback/submit"));
+    await server.waitForRoute("POST /v1/feedback/submit");
     board.now().syncNote("m1", "later edit");
     release();
     await sending;
-    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("first"));
+    await board.waitFor((state) => state.sentTexts.get("m1") === "first");
+    expect(board.now().sentTexts.get("m1")).toBe("first");
   });
 
   it("waits for a note POST that is still in flight before it submits", async () => {
@@ -717,9 +914,10 @@ describe("batch Send to agent", () => {
     const release = server.hold("POST /v1/marks");
     addNote(board.now(), note("local-a", "freshly written"));
     board.now().persistNoteNow("local-a");
+    await server.waitForRoute("POST /v1/marks");
 
     const submitting = board.now().submitFeedback();
-    await settle();
+    await flushTurns();
     expect(server.routes()).toEqual(["POST /v1/marks"]);
 
     release();
@@ -735,7 +933,8 @@ describe("batch Send to agent", () => {
     addNote(board.now(), note("local-a", "about this box", { targetRef: { kind: "shape", id: SHAPE.id } }), [SHAPE]);
 
     const submitting = board.now().submitFeedback();
-    await settle();
+    await server.waitForRoute("PUT /v1/board/canvas");
+    await flushTurns();
     expect(server.routes()).toEqual(["PUT /v1/board/canvas"]);
 
     release();
@@ -772,7 +971,7 @@ describe("a note discarded while its POST is in flight", () => {
     flushSync(() => board.now().commitBoard({ ...present, marks: [] }));
 
     release();
-    await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/marks/:id"));
+    await server.waitForRoute("POST /v1/marks/:id");
     expect(board.now().present().marks).toEqual([]);
   });
 });
@@ -784,7 +983,9 @@ describe("a note whose first save is never answered", () => {
     addNote(now(), note("local-a", "first"));
     server.lost.add("POST /v1/marks");
     now().persistNoteNow("local-a");
-    await settle();
+    await server.waitForRoute("POST /v1/marks");
+    await server.settled();
+    await flushTurns();
     now().syncNote("local-a", "second");
     expect(await now().submitFeedback()).toBeTruthy();
     expect(server.marks.size).toBe(1);
@@ -810,10 +1011,12 @@ describe("a note whose first save is never answered", () => {
     addNote(now(), note("local-a", "never mind"));
     server.lost.add("POST /v1/marks");
     now().persistNoteNow("local-a");
-    await settle();
+    await server.waitForRoute("POST /v1/marks");
+    await server.settled();
+    await flushTurns();
     flushSync(() => now().commitBoard({ ...now().present(), marks }));
     reconnect();
-    await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/marks/:id"));
+    await server.waitForRoute("POST /v1/marks/:id");
     expect(server.marks.size).toBe(1);
   });
 });
@@ -824,7 +1027,7 @@ describe("ordering and failure of writes before handoff", () => {
     { id: "m7", badge: "addressed", fields: { submittedAt: "2026-12-08T10:00:00Z", seenBy: { "agent@dev": "addressed" } } },
   ])("retries a rejected edit before sending a note with the $badge badge", async ({ id, badge, fields }) => {
     const server = fakeServer([{ id, text: "old", status: "open", ...fields }]);
-    const { now } = await mountBoard();
+    const { now, waitFor } = await mountBoard();
     const scope = { markIds: [id] };
     now().syncNote(id, "new text");
     server.rejected.add("PATCH /v1/marks/:id");
@@ -838,7 +1041,8 @@ describe("ordering and failure of writes before handoff", () => {
     expect(server.sent.at(-2)?.body).toMatchObject({ text: "new text" });
     expect(server.sent.at(-1)?.body).toEqual(scope);
     expect(now().present().marks[0]?.status).toBe(badge);
-    await vi.waitFor(() => expect(now().sentTexts.get(id)).toBe("new text"));
+    await waitFor((state) => state.sentTexts.get(id) === "new text");
+    expect(now().sentTexts.get(id)).toBe("new text");
   });
 
   it("stops a batch when creation failed and sends nothing until retry", async () => {
@@ -865,15 +1069,17 @@ describe("ordering and failure of writes before handoff", () => {
   });
 
   it("serializes two edits to the same note before Send", async () => {
+    useFakeSyncTimers();
     const server = fakeServer();
     const board = await mountBoard();
     const release = server.hold("PATCH /v1/marks/:id");
     addNote(board.now(), note("m1", "old"));
     board.now().syncNote("m1", "first");
-    await vi.waitFor(() => expect(server.routes()).toContain("PATCH /v1/marks/:id"));
+    await vi.advanceTimersByTimeAsync(350);
+    await server.waitForRoute("PATCH /v1/marks/:id");
     board.now().syncNote("m1", "second");
     const sending = board.now().submitFeedback({ markIds: ["m1"] });
-    await settle();
+    await flushTurns();
     expect(server.routes()).toEqual(["PATCH /v1/marks/:id"]);
     release();
     await sending;
@@ -892,11 +1098,14 @@ describe("ordering and failure of writes before handoff", () => {
     void board.now().client.patchAutoFitHeight("fit", 450);
     void board.now().client.deleteCard("old");
     const restoring = board.now().restoreSnapshot("old-sha");
-    await settle();
+    await server.waitForRoute("PATCH /v1/marks/:id");
+    await server.waitForRoute("PATCH /v1/cards/fit/frame");
+    await server.waitForRoute("DELETE /v1/cards/old");
+    await flushTurns();
     expect(server.routes()).not.toContain("POST /v1/board/restore");
     releaseNote();
     releaseHeight();
-    await settle();
+    await flushTurns();
     expect(server.routes()).not.toContain("POST /v1/board/restore");
     releaseDelete();
     await restoring;
@@ -1019,14 +1228,19 @@ describe("refreshing from the server", () => {
     vi.stubGlobal("fetch", async () => reply());
     const onPaletteChange = vi.fn();
     let latest: BoardState | null = null;
+    const loaded = Promise.withResolvers<void>();
     function Harness(): null {
       latest = useBoardState("main", () => undefined, undefined, undefined, undefined, onPaletteChange);
+      useEffect(() => {
+        if (latest?.present().cards.length === 1) loaded.resolve();
+      });
       return null;
     }
     root = createRoot(document.createElement("div"));
     flushSync(() => root?.render(createElement(Harness)));
     const now = (): BoardState => latest!;
-    await vi.waitFor(() => expect(now().present().cards.map((c) => c.id)).toEqual(["a"]));
+    await loaded.promise;
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
     reply = () => {
       throw new TypeError("offline");
     };
@@ -1035,7 +1249,7 @@ describe("refreshing from the server", () => {
     expect(onPaletteChange).not.toHaveBeenCalled();
     reply = () => Response.json({ cards: [card("a"), card("b")], seq: 2, palette: "peach" });
     await now().refresh();
-    await settle();
+    await flushTurns();
     expect(now().present().cards.map((c) => c.id)).toEqual(["a", "b"]);
     expect(onPaletteChange).toHaveBeenCalledWith("peach");
     expect(now().palette).toBe("peach");
@@ -1063,39 +1277,51 @@ describe("refreshing from the server", () => {
       return serve(url, init);
     });
     const seen: string[][] = [];
+    const loaded = Promise.withResolvers<void>();
     function Harness(): null {
       const state = useBoardState("main", () => undefined);
-      seen.push(state.board.cards.map((c) => c.id));
+      const ids = state.board.cards.map((c) => c.id);
+      seen.push(ids);
+      useEffect(() => {
+        if (ids.length === 2) loaded.resolve();
+      });
       return null;
     }
     root = createRoot(document.createElement("div"));
     flushSync(() => root?.render(createElement(Harness)));
-    await vi.waitFor(() => expect(seen.at(-1)).toEqual(["a", "b"]));
+    await loaded.promise;
+    expect(seen.at(-1)).toEqual(["a", "b"]);
+    const readsStarted = server.startedReads();
     const answer = server.slowRead();
-    await settle();
+    await server.waitForReadStart(readsStarted + 1);
     server.deleted("a");
-    await settle();
+    await flushTurns();
     const from = seen.length;
     const readsBefore = reads.length;
+    const readsDone = server.completedReads();
     answer();
-    await settle();
+    await server.waitForReadDone(readsDone + 2);
+    await flushTurns();
     expect(seen.slice(from).every((ids) => !ids.includes("a"))).toBe(true);
     expect(reads.slice(readsBefore)).toEqual(["/v1/board"]);
   });
 
   it("restarts an agent write's glow when the read showing it lands", async () => {
     const server = liveServer("a");
-    const { now } = await mountBoard();
-    await settle();
+    const { now, waitFor } = await mountBoard();
     const glows = vi.spyOn(globalThis, "setTimeout");
     const glowTimers = () => glows.mock.calls.filter(([, ms]) => ms === 3200).length;
     try {
+      const readsStarted = server.startedReads();
       const answer = server.slowRead();
-      await vi.waitFor(() => expect(now().agentWrites.has("other")).toBe(true));
+      await waitFor((state) => state.agentWrites.has("other"));
+      expect(now().agentWrites.has("other")).toBe(true);
+      await server.waitForReadStart(readsStarted + 1);
       expect(glowTimers()).toBe(1);
+      const readsDone = server.completedReads();
       answer();
-      await vi.waitFor(() => expect(glowTimers()).toBe(2));
-      await settle();
+      await server.waitForReadDone(readsDone + 1);
+      await flushTurns();
       expect(glowTimers()).toBe(2);
     } finally {
       glows.mockRestore();

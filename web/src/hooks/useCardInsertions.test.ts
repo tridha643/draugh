@@ -15,7 +15,8 @@ const draft = { rev: 2, declaration: "{}", values: { fare: true } };
 async function forkCard(viewWidth: number) {
   const forkCard = vi.fn(async () => fork);
   const glideToBounds = vi.fn();
-  const setSelection = vi.fn();
+  const selected = Promise.withResolvers<void>();
+  const setSelection = vi.fn(() => selected.resolve());
   const root = createRoot(document.createElement("div"));
   let onFork: (id: string) => void = () => undefined;
   function Harness() {
@@ -29,7 +30,8 @@ async function forkCard(viewWidth: number) {
   }
   flushSync(() => root.render(createElement(Harness)));
   onFork("a");
-  await vi.waitFor(() => expect(setSelection).toHaveBeenCalledWith(new Set(["b"])));
+  await selected.promise;
+  expect(setSelection).toHaveBeenCalledWith(new Set(["b"]));
   flushSync(() => root.unmount());
   return { forkCard, glideToBounds };
 }

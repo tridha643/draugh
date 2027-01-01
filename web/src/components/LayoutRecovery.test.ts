@@ -18,11 +18,12 @@ function mount(seq: number) {
   client.layout.open("", "main", "tri@mac", seq);
   const record = client.layout.snapshot();
   if (!record || typeof record === "string") throw new Error("Missing layout");
-  const refresh = vi.fn(async () => undefined);
+  const refreshed = Promise.withResolvers<void>();
+  const refresh = vi.fn(async () => refreshed.resolve());
   root = createRoot(host);
   flushSync(() => root.render(createElement(LayoutRecovery, { client, record, seq, refresh, notify: vi.fn() })));
   const button = (text: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === text);
-  return { button, record, refresh };
+  return { button, record, refresh, refreshed: refreshed.promise };
 }
 
 afterEach(() => {
@@ -50,10 +51,11 @@ it("only offers copy and confirmed discard when the Board has moved on", async (
 it("waits for an explicit retry and refreshes after the server accepts it", async () => {
   const fetch = vi.fn(async () => Response.json({ seq: 3 }));
   vi.stubGlobal("fetch", fetch);
-  const { button, record, refresh } = mount(2);
+  const { button, record, refresh, refreshed } = mount(2);
   expect(fetch).not.toHaveBeenCalled();
   button("Retry")!.click();
-  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await refreshed;
+  expect(refresh).toHaveBeenCalledOnce();
   expect(sessionStorage.getItem(record.key)).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
 });

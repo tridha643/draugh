@@ -1,8 +1,16 @@
 export const MAX_PROMPT_CHARS = 4000;
 export const PROMPT_MUTE_MS = 30_000;
-const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const stripControlChars = (text: string): string => {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f) continue;
+    out += text[i];
+  }
+  return out;
+};
 
-export const cleanPrompt = (text: string): string => text.replace(CONTROL_CHARS, "").trim().slice(0, MAX_PROMPT_CHARS);
+export const cleanPrompt = (text: string): string => stripControlChars(text).trim().slice(0, MAX_PROMPT_CHARS);
 
 export const promptNoteText = (cardTitle: string, text: string): string => `Prompt from card “${cardTitle}” (sendPrompt, confirmed by the human):\n${text}`;
 

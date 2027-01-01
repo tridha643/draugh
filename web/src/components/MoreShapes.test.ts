@@ -24,6 +24,13 @@ const find = (selector: string): HTMLElement => {
 const point = (type: string, x: number, y: number, init: PointerEventInit = {}, target = ".canvas") =>
   flushSync(() => find(target).dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x, clientY: y, ...init })));
 const paint = () => new Promise((painted) => requestAnimationFrame(painted));
+let onSave: (() => void) | null = null;
+const flushSave = async (): Promise<void> => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  onSave = resolve;
+  window.dispatchEvent(new Event("pagehide"));
+  await promise;
+};
 async function drag(from: readonly [number, number], to: readonly [number, number], init: PointerEventInit = {}, target?: string): Promise<void> {
   point("pointerdown", ...from, init, target);
   point("pointermove", ...to, init);
@@ -55,11 +62,17 @@ const unmount = () => {
 };
 
 beforeEach(async () => {
+  onSave = null;
   server = { seq: 1, cards: [], frames: [], edges: [], ink: [] };
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
   vi.stubGlobal("EventSource", undefined);
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit = {}) => {
-    if (init.method === "PUT") server = { ...server, ...savedCanvas(server, JSON.parse(String(init.body))) };
+    if (init.method === "PUT") {
+      server = { ...server, ...savedCanvas(server, JSON.parse(String(init.body))) };
+      const done = onSave;
+      onSave = null;
+      done?.();
+    }
     return Response.json(server);
   });
   saveCamera({ x: 0, y: 0, z: 1 }, "main");
@@ -86,16 +99,19 @@ describe("More shapes", () => {
     expect(find(".canvas").dataset.tool).toBe(kind);
     await drag([300, 200], [420, 300]);
     expect(find(".canvas").dataset.tool).toBe("select");
-    await vi.waitFor(() => expect(server.ink).toMatchObject([{ kind, x1: 300, y1: 200, x2: 420, y2: 300 }]), 5000);
+    await flushSave();
+    expect(server.ink).toMatchObject([{ kind, x1: 300, y1: 200, x2: 420, y2: 300 }]);
     await vi.waitFor(() => find('[data-rig-handle="se"]'));
     await drag([420, 300], [480, 360], {}, '[data-rig-handle="se"]');
-    await vi.waitFor(() => expect(server.ink).toMatchObject([{ kind, x1: 300, y1: 200, x2: 480, y2: 360 }]), 5000);
+    await flushSave();
+    expect(server.ink).toMatchObject([{ kind, x1: 300, y1: 200, x2: 480, y2: 360 }]);
     unmount();
     await mount();
     await vi.waitFor(() => find(`[data-ink-kind="${kind}"]`));
     press("e");
     await drag([250, 280], [530, 280]);
-    await vi.waitFor(() => expect(server.ink).toEqual([]), 5000);
+    await flushSave();
+    expect(server.ink).toEqual([]);
   });
 
   it("draws every shape as its own kind", async () => {
@@ -103,13 +119,15 @@ describe("More shapes", () => {
       await pick(kind);
       await drag([20 + i * 50, 200], [60 + i * 50, 240]);
     }
-    await vi.waitFor(() => expect(server.ink.map((shape) => shape.kind)).toEqual(MORE_SHAPES), 5000);
+    await flushSave();
+    expect(server.ink.map((shape) => shape.kind)).toEqual(MORE_SHAPES);
   });
 
   it("fills a new shape while Alt is held", async () => {
     await pick("hexagon");
     await drag([300, 200], [420, 300], { altKey: true });
-    await vi.waitFor(() => expect(server.ink).toMatchObject([{ kind: "hexagon", fillStyle: "hachure" }]), 5000);
+    await flushSave();
+    expect(server.ink).toMatchObject([{ kind: "hexagon", fillStyle: "hachure" }]);
   });
 
   it("moves through the grid by row and column and leaves it from the edges", async () => {

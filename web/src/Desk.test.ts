@@ -11,22 +11,22 @@ import { WorkspaceClient } from "./engine/workspaceClient";
 
 let app: ComponentProps<typeof App>;
 let sidebar: ComponentProps<typeof WorkspaceSidebar>;
-vi.mock("./App", () => ({
-  App: (props: typeof app) => {
-    app = props;
-    return null;
-  },
-}));
-vi.mock("./components/WorkspaceSidebar", () => ({
-  WorkspaceSidebar: (props: typeof sidebar) => {
-    sidebar = props;
-    return null;
-  },
-}));
+let onSidebarRender: ((props: ComponentProps<typeof WorkspaceSidebar>) => void) | null = null;
+const AppView = (props: ComponentProps<typeof App>) => {
+  app = props;
+  return null;
+};
+const SidebarView = (props: ComponentProps<typeof WorkspaceSidebar>) => {
+  sidebar = props;
+  onSidebarRender?.(props);
+  return null;
+};
+const renderDesk = () => flushSync(() => root.render(createElement(Desk, { AppView, SidebarView })));
 
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  onSidebarRender = null;
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   window.history.replaceState(null, "", "/");
   host = document.createElement("div");
@@ -45,18 +45,26 @@ it("selects the created board immediately and ignores an older load even if the 
   const first = new Promise<Response>((resolve) => {
     finish = resolve;
   });
+  const originalLoad = WorkspaceClient.prototype.load;
+  const loadDone: Promise<unknown>[] = [];
+  vi.spyOn(WorkspaceClient.prototype, "load").mockImplementation(function (this: WorkspaceClient) {
+    const result = originalLoad.call(this);
+    loadDone.push(result);
+    return result;
+  });
   const fetch = vi
     .fn()
     .mockReturnValueOnce(first)
     .mockResolvedValueOnce(Response.json(created))
     .mockResolvedValueOnce(new Response("", { status: 500 }));
   vi.stubGlobal("fetch", fetch);
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   sidebar.onCreateBoard("default", "New");
   await vi.waitFor(() => expect(app.boardId).toBe("new"));
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/v1/workspace", "/v1/boards", "/v1/workspace"]);
   finish(Response.json(SEED_WORKSPACE));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await loadDone[0];
+  await Promise.resolve();
   expect(app.boardId).toBe("new");
   expect(sidebar.groups[0]?.active.map((board) => board.id)).toContain("new");
   sidebar.onCreateBoard("default", "Rejected");
@@ -68,7 +76,7 @@ it("says which workspace change failed and restores the sidebar even when the se
   vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(null);
   vi.spyOn(WorkspaceClient.prototype, "updateBoard").mockResolvedValue(false);
   vi.spyOn(WorkspaceClient.prototype, "createProject").mockResolvedValue(null);
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   const name = () => sidebar.groups[0]?.active[0]?.name;
   flushSync(() => sidebar.onRenameBoard("main", "Renamed"));
   expect(name()).toBe("Renamed");
@@ -84,10 +92,15 @@ it("says which workspace change failed and restores the sidebar even when the se
 
 it("badges immediately and reloads the workspace and open feed once per burst", async () => {
   const load = vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(SEED_WORKSPACE);
-  const feed = vi.spyOn(WorkspaceClient.prototype, "feed").mockResolvedValue([]);
-  flushSync(() => root.render(createElement(Desk)));
+  const firstFeed = Promise.withResolvers<void>();
+  const feed = vi.spyOn(WorkspaceClient.prototype, "feed").mockImplementation(async () => {
+    firstFeed.resolve();
+    return [];
+  });
+  renderDesk();
   flushSync(() => sidebar.onOpenFeed());
-  await vi.waitFor(() => expect(feed).toHaveBeenCalledTimes(1));
+  await firstFeed.promise;
+  expect(feed).toHaveBeenCalledTimes(1);
   vi.useFakeTimers();
   for (let i = 0; i < 5; i++) {
     flushSync(() => app.onWorkspaceChange?.({ boardId: "other", agent: true }));
@@ -111,7 +124,7 @@ it("opens a recent card's board and hands the card over once", async () => {
   vi.spyOn(WorkspaceClient.prototype, "feed").mockResolvedValue([
     { boardId: "side", boardName: "Side", projectId: "default", cardId: "fare", title: "Fare", kind: "html", updatedAt: "" },
   ]);
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   flushSync(() => sidebar.onOpenFeed());
   await vi.waitFor(() => expect(host.querySelector("[data-feed-item]")).not.toBeNull());
   flushSync(() => host.querySelector<HTMLButtonElement>("[data-feed-item]")?.click());
@@ -128,7 +141,7 @@ it.each([true, false])("keeps a deleted Board's row hidden while a newer workspa
   vi.spyOn(WorkspaceClient.prototype, "deleteBoard").mockResolvedValue(accepted);
   const hasOld = () => sidebar.groups.some((group) => group.active.some((board) => board.id === "old"));
   vi.useFakeTimers();
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   await vi.advanceTimersByTimeAsync(1);
   expect(hasOld()).toBe(true);
   sidebar.onDeleteBoard("old");
@@ -147,8 +160,13 @@ it.each([true, false])("keeps a deleted Board's row hidden while a newer workspa
 it("keeps Board navigation shortcuts out of a modal, including when focus falls back to the window", async () => {
   const side = { ...SEED_WORKSPACE.boards[0]!, id: "side" };
   vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });
-  flushSync(() => root.render(createElement(Desk)));
-  await vi.waitFor(() => expect(sidebar.groups[0]?.active).toHaveLength(2));
+  const loaded = Promise.withResolvers<void>();
+  onSidebarRender = (props) => {
+    if (props.groups[0]?.active.length === 2) loaded.resolve();
+  };
+  renderDesk();
+  await loaded.promise;
+  expect(sidebar.groups[0]?.active).toHaveLength(2);
   const jump = (code: string) => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, code })));
   const toggle = () => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, key: "b" })));
   const open = sidebar.open;
@@ -188,7 +206,7 @@ it("names the board in the tab title and gives each opened board its own history
   const side = { ...SEED_WORKSPACE.boards[0]!, id: "side", name: "Checkout review" };
   vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });
   const push = vi.spyOn(window.history, "pushState");
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   await vi.waitFor(() => expect(document.title).toBe("Main · Draugh"));
   expect(push).not.toHaveBeenCalled();
 
@@ -198,9 +216,15 @@ it("names the board in the tab title and gives each opened board its own history
   expect(window.location.search).toBe("?board=side");
 
   window.history.replaceState(null, "", "/");
+  const navigated = Promise.withResolvers<void>();
+  const replace = vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+    navigated.resolve();
+    History.prototype.replaceState.apply(window.history, args);
+  });
   window.dispatchEvent(new PopStateEvent("popstate"));
-  await vi.waitFor(() => expect(app.boardId).toBe("main"));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await navigated.promise;
+  expect(app.boardId).toBe("main");
+  expect(replace).toHaveBeenCalledTimes(1);
   expect(push).toHaveBeenCalledTimes(1);
 });
 
@@ -208,7 +232,7 @@ it("replaces the address of a board that no longer exists", async () => {
   window.history.replaceState(null, "", "/?board=gone");
   vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(SEED_WORKSPACE);
   const push = vi.spyOn(window.history, "pushState");
-  flushSync(() => root.render(createElement(Desk)));
+  renderDesk();
   await vi.waitFor(() => expect(window.location.search).toBe(""));
   expect(app.boardId).toBe("main");
   expect(push).not.toHaveBeenCalled();

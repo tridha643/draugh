@@ -27,8 +27,7 @@ describe("writeClipboard", () => {
     const writeText = vi.fn();
     vi.stubGlobal("ClipboardItem", FakeItem);
     vi.stubGlobal("navigator", { clipboard: { writeText, write: async (list: FakeItem[]) => void items.push(...list) } });
-    let resolve = (_: string): void => undefined;
-    const pending = new Promise<string>((done) => (resolve = done));
+    const { promise: pending, resolve } = Promise.withResolvers<string>();
     const result = writeClipboard(pending, null);
     expect(items).toHaveLength(1);
     resolve("# Plan");

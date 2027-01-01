@@ -333,7 +333,7 @@ describe("writes with an idempotency key", () => {
     const created = client.createCard("new", { kind: "md", title: "New", content: "hi", frame: { x: 0, y: 0, w: 1, h: 1 } }, 0);
     const forked = client.forkCard("hero");
     const reverted = client.revertCard("hero", "sha");
-    for (const request of [...sent]) await request.answer("lost");
+    for (const request of sent.slice()) await request.answer("lost");
     expect(await Promise.all([created, forked, reverted])).toEqual([false, null, false]);
     await vi.advanceTimersByTimeAsync(RETRY_MS * 2);
     expect(sent).toHaveLength(3);

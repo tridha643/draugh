@@ -74,7 +74,7 @@ export function moveToFrame(
 
   const ink = !inkIds.size ? board.ink : board.ink.map((shape, index) => {
     if (!inkIds.has(shape.id) || (shape.cardId && cardIds.has(shape.cardId))) return shape;
-    const { cardId, sectionAnchor, ...free } = visual[index]!;
+    const { cardId: _cardId, sectionAnchor: _sectionAnchor, ...free } = visual[index]!;
     return { ...free, parentId: frame.id };
   });
   const moved = nudgeSelection(

@@ -96,7 +96,8 @@ it("copies a frame across editor remounts and centers it in the destination with
     window.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, cancelable: true }));
   const root = createRoot(document.createElement("div"));
   let dest: Board = { ...board, frames: [], ink: [] };
-  const restoreSelectionSnapshot = vi.fn();
+  const pasted = Promise.withResolvers<void>();
+  const restoreSelectionSnapshot = vi.fn(() => pasted.resolve());
   const createCard = vi.fn(async (id: string, card: typeof board.cards[number]) => {
     dest = { ...dest, cards: [...dest.cards, { ...card, id }] };
     return true;
@@ -130,7 +131,8 @@ it("copies a frame across editor remounts and centers it in the destination with
     expect(createCard).not.toHaveBeenCalled();
     mount("dest");
     expect(dispatch("paste")).toBe(false);
-    await vi.waitFor(() => expect(dest.frames).toHaveLength(1));
+    await pasted.promise;
+    expect(dest.frames).toHaveLength(1);
     expect(dest.frames[0]).toMatchObject(view);
     expect(dest.cards[0]).toBe(board.cards[0]);
     expect(dest.cards[1]).toMatchObject({ content: "From source", kits: ["base"] });
@@ -158,9 +160,11 @@ it("shares only the last copy with another tab that presents its token", async (
 });
 
 it("pastes an editable tldraw selection in view as one edit, with fresh IDs and bindings", async () => {
-  const commitBoard = vi.fn();
+  const committed = Promise.withResolvers<void>();
+  const commitBoard = vi.fn<(next: Board) => void>(() => committed.resolve());
   const restoreSelectionSnapshot = vi.fn();
-  const showToast = vi.fn();
+  const toasted = Promise.withResolvers<void>();
+  const showToast = vi.fn(() => toasted.resolve());
   const readonlyRef = { current: false };
   function Editor() {
     useCardInsertions({
@@ -192,7 +196,8 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
     expect(send()).toBe(true);
     readonlyRef.current = false;
     expect(send()).toBe(false);
-    await vi.waitFor(() => expect(commitBoard).toHaveBeenCalledTimes(1));
+    await committed.promise;
+    expect(commitBoard).toHaveBeenCalledTimes(1);
     const next: Board = commitBoard.mock.calls[0]![0];
     expect(next.ink).toHaveLength(4);
     const [box, arrow] = next.ink.slice(2);
@@ -202,7 +207,8 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
     expect(restoreSelectionSnapshot).toHaveBeenCalledWith(expect.objectContaining({ ink: new Set([box!.id, arrow!.id]) }));
     data.setData("text/html", "<div data-tldraw>bad</div>");
     expect(send()).toBe(false);
-    await vi.waitFor(() => expect(showToast).toHaveBeenCalled());
+    await toasted.promise;
+    expect(showToast).toHaveBeenCalled();
     expect(commitBoard).toHaveBeenCalledTimes(1);
   } finally {
     flushSync(() => root.unmount());

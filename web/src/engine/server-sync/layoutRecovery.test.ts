@@ -58,19 +58,27 @@ it("journals only manual frame fields and pending canvas changes for this owner,
 
 it("keeps a newer pending move through an older acknowledgement, then drops only the acknowledged fields", async () => {
   const requests: ((reply: Response) => void)[] = [];
-  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => requests.push(resolve)));
+  let arrived = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => {
+    requests.push(resolve);
+    arrived.resolve();
+  }));
   const client = clientFor();
   const first = client.patchFrame(card, 1);
   const second = client.patchFrame({ ...card, frame: { ...frame, x: 99 } }, 2);
   const last = client.patchFrame(card, 3, false);
+  arrived = Promise.withResolvers<void>();
   requests[0]!(Response.json({ seq: 9 }));
   await first;
   expect(readLayout(recordOf(clientFor()).raw)).toMatchObject({ seq: 9, cards: [["hero", { frame: { x: 99 }, zIndex: 3 }]] });
-  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  await arrived.promise;
+  expect(requests).toHaveLength(2);
+  arrived = Promise.withResolvers<void>();
   requests[1]!(Response.json({ seq: 10 }));
   await second;
   expect(readLayout(recordOf(clientFor()).raw)?.cards).toEqual([["hero", { zIndex: 3 }]]);
-  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  await arrived.promise;
+  expect(requests).toHaveLength(3);
   requests[2]!(Response.json({ seq: 11 }));
   await last;
   expect(sessionStorage.length).toBe(0);

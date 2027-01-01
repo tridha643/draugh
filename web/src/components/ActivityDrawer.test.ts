@@ -19,6 +19,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -33,6 +34,7 @@ const snapshot = (sha: string, message: string, card: string | null): BoardSnaps
 });
 
 it("names the card on card rows, keeps the hash in a tooltip, and falls back to the id of a deleted card", async () => {
+  vi.useFakeTimers();
   const client = new DeskClient();
   vi.spyOn(client, "boardHistory").mockResolvedValue([
     snapshot("aaaaaaa1", "First version", "hero"),
@@ -43,7 +45,9 @@ it("names the card on card rows, keeps the hash in a tooltip, and falls back to 
   await act(async () =>
     root.render(createElement(ActivityDrawer, { client, seq: 1, revision: null, cardTitles, onClose: () => {}, onRestore: async () => {} })),
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
   const rows = [...host.querySelectorAll(".activity__item")];
   const card = (row: Element | undefined) => row?.querySelector<HTMLElement>(".activity__card");
   expect([card(rows[0])?.textContent, card(rows[0])?.title]).toEqual(["Hold Friday's release", "aaaaaaa"]);

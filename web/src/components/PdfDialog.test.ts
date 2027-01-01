@@ -17,10 +17,11 @@ let root: ReturnType<typeof createRoot>;
 function open(pages = cards) {
   document.body.append(host);
   root = createRoot(host);
-  const onClose = vi.fn();
+  const closed = Promise.withResolvers<void>();
+  const onClose = vi.fn(() => closed.resolve());
   const selection = { boardId: "side", palette: "night" as const, cards: pages };
   flushSync(() => root.render(createElement(PdfDialog, { selection, onClose })));
-  return onClose;
+  return { onClose, closed: closed.promise };
 }
 
 afterEach(() => {
@@ -39,14 +40,15 @@ it("downloads the displayed revisions in the chosen order and sends no Board con
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     downloads.push(this.download);
   });
-  const close = open();
+  const { onClose, closed } = open();
   expect(host.textContent).toContain("Board annotations, marks and notes are excluded");
   expect(host.textContent).toContain("Onev2");
   flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Move Two up"]')!.click());
   expect(host.querySelector("li")?.textContent).toBe("Twov7");
   flushSync(() => download().click());
   expect(download().disabled).toBe(true);
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await closed;
+  expect(onClose).toHaveBeenCalledOnce();
   expect(fetch.mock.calls[0]![0]).toBe("/v1/cards/pdf?board=side");
   expect(JSON.parse(String(fetch.mock.calls[0]![1].body))).toEqual({
     palette: "night", cards: [{ id: "b", rev: 7, baseVersion: "hash-b" }, { id: "a", rev: 2, baseVersion: "hash-a" }],
@@ -56,13 +58,13 @@ it("downloads the displayed revisions in the chosen order and sends no Board con
 
 it("keeps the order and shows the server error when a revision changed", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ error: { message: "Card b changed." } }, { status: 409 }));
-  const close = open();
+  const { onClose } = open();
   flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Move One down"]')!.click());
   download().click();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Card b changed."));
   expect(host.querySelector("li")?.textContent).toBe("Twov7");
   expect(download().disabled).toBe(false);
-  expect(close).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("blocks unsupported Cards before submitting", () => {
