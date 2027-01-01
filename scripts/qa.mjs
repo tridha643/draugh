@@ -16,12 +16,17 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { startKyber } from "./kyber.mjs";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STEP_TIMEOUT_MS = 15_000;
 const STARTUP_TIMEOUT_MS = 20_000;
-const FEEDBACK_NOTE = "Tighten hero heading contrast";
-const NEW_BOARD_NAME = "QA Sprint Board";
-const NEW_BOARD_SLUG = "qa-sprint-board";
+
+function qaFixture() {
+  return {
+    repoRoot: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+    feedbackNote: "Tighten hero heading contrast",
+    newBoardName: "QA Sprint Board",
+    newBoardSlug: "qa-sprint-board",
+  };
+}
 
 export function parseQaArgs(argv) {
   const { values } = parseArgs({
@@ -53,9 +58,8 @@ export function classifyResponseError(response, origins) {
 }
 
 export function buildQaReport(steps, errors, screenshots, totalMs) {
-  const failedSteps = steps.filter((step) => !step.ok).length;
   return {
-    ok: failedSteps === 0 && errors.length === 0,
+    ok: steps.every((step) => step.ok) && !errors.length,
     totalMs,
     steps,
     errors,
@@ -70,10 +74,10 @@ export function formatQaReport(report) {
     const note = step.ok ? step.detail : step.error;
     return `${tag} ${step.name.padEnd(22)} ${secs.padStart(6)}  ${note ?? ""}`.trimEnd();
   });
-  if (report.screenshots.length > 0) {
+  if (report.screenshots.length) {
     lines.push(`Screenshots (${report.screenshots.length}): ${report.screenshots.join(", ")}`);
   }
-  if (report.errors.length > 0) {
+  if (report.errors.length) {
     lines.push(`Browser errors (${report.errors.length}):`);
     for (const err of report.errors) lines.push(`  - [${err.kind}] ${err.message}`);
   }
@@ -261,7 +265,8 @@ async function stepHumanMarkFeedback(page, { apiOrigin, token, notesBaseVersion 
   await page.mouse.click(box.x + box.width * 0.5, box.y + Math.min(80, box.height * 0.5));
   const textarea = page.locator(".mark-note textarea.mark-note__text").last();
   await textarea.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
-  await textarea.fill(FEEDBACK_NOTE);
+  const { feedbackNote } = qaFixture();
+  await textarea.fill(feedbackNote);
   await textarea.press("Enter");
   const savedMark = page.locator('.mark-note[data-mark-id^="m"]').last();
   await savedMark.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
@@ -273,7 +278,7 @@ async function stepHumanMarkFeedback(page, { apiOrigin, token, notesBaseVersion 
   const marksPage = await apiJson(apiOrigin, "GET", "/v1/marks", { token });
   const stored = marksPage.items.find((item) => item.id === markId);
   assertCondition(
-    stored && stored.target?.cardId === "qa-hero" && stored.text === FEEDBACK_NOTE && stored.submittedAt !== null,
+    stored && stored.target?.cardId === "qa-hero" && stored.text === feedbackNote && stored.submittedAt !== null,
     `Stored mark mismatch: ${JSON.stringify(stored)}`,
   );
   const delivery = await apiJson(apiOrigin, "PUT", "/v1/cards/qa-notes", {
@@ -281,23 +286,25 @@ async function stepHumanMarkFeedback(page, { apiOrigin, token, notesBaseVersion 
     headers: { "if-match": notesBaseVersion, "idempotency-key": "qa-notes-feedback-check" },
     body: { kind: "md", title: "QA Notes", content: "# QA Notes\n\nFeedback received by agent." },
   });
-  const delivered = (delivery.userFeedback ?? []).some((item) => item.id === markId && item.text === FEEDBACK_NOTE);
+  const delivered = (delivery.userFeedback ?? []).some((item) => item.id === markId && item.text === feedbackNote);
   assertCondition(delivered, `Expected mark ${markId} in delivered userFeedback: ${JSON.stringify(delivery.userFeedback)}`);
   return { detail: `mark ${markId} created, submitted, stored, and delivered to agent`, data: { markId } };
 }
 
 async function stepPersistenceReload(page, { sandboxOrigin, markId }) {
+  const { feedbackNote } = qaFixture();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.status[data-status="live"]').waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
   await verifyCardsRendered(page, sandboxOrigin);
   const noteInput = page.locator(`.mark-note[data-mark-id="${markId}"] textarea.mark-note__text`);
   await noteInput.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
   const persistedText = await noteInput.inputValue();
-  assertCondition(persistedText === FEEDBACK_NOTE, `Expected persisted mark text "${FEEDBACK_NOTE}", got "${persistedText}"`);
+  assertCondition(persistedText === feedbackNote, `Expected persisted mark text "${feedbackNote}", got "${persistedText}"`);
   return { detail: `cards and mark ${markId} restored cleanly from Postgres`, data: null };
 }
 
 async function stepWorkspaceBoardSwitch(page, { apiOrigin }) {
+  const { newBoardName, newBoardSlug } = qaFixture();
   const sidebar = page.locator('nav[aria-label="Projects and boards"]');
   if (!(await sidebar.isVisible())) {
     await page.locator('button[data-sidebar-toggle][aria-expanded="false"]').click();
@@ -306,16 +313,16 @@ async function stepWorkspaceBoardSwitch(page, { apiOrigin }) {
   await sidebar.locator('button[aria-label^="New board in "]').first().click();
   const nameInput = sidebar.locator('input[aria-label="Board name"]');
   await nameInput.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
-  await nameInput.fill(NEW_BOARD_NAME);
+  await nameInput.fill(newBoardName);
   await nameInput.press("Enter");
-  await page.waitForURL((url) => url.searchParams.get("board") === NEW_BOARD_SLUG, { timeout: STEP_TIMEOUT_MS });
-  await page.locator('nav[aria-label="Breadcrumb"] [aria-current="page"]').filter({ hasText: NEW_BOARD_NAME }).waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  await page.waitForURL((url) => url.searchParams.get("board") === newBoardSlug, { timeout: STEP_TIMEOUT_MS });
+  await page.locator('nav[aria-label="Breadcrumb"] [aria-current="page"]').filter({ hasText: newBoardName }).waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
   await page.locator('.status[data-status="live"]').waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
   const title = await page.title();
-  assertCondition(title.includes(NEW_BOARD_NAME), `Expected title to include "${NEW_BOARD_NAME}", got "${title}"`);
+  assertCondition(title.includes(newBoardName), `Expected title to include "${newBoardName}", got "${title}"`);
   const workspace = await apiJson(apiOrigin, "GET", "/v1/workspace");
-  assertCondition(workspace.boards.some((board) => board.id === NEW_BOARD_SLUG), `New board "${NEW_BOARD_SLUG}" missing from workspace API`);
-  return { detail: `created and switched to board "${NEW_BOARD_SLUG}"`, data: null };
+  assertCondition(workspace.boards.some((board) => board.id === newBoardSlug), `New board "${newBoardSlug}" missing from workspace API`);
+  return { detail: `created and switched to board "${newBoardSlug}"`, data: null };
 }
 
 async function resolveDatabase() {
@@ -325,6 +332,7 @@ async function resolveDatabase() {
 }
 
 async function runQa(options) {
+  const { repoRoot } = qaFixture();
   const started = performance.now();
   const tempDir = mkdtempSync(join(tmpdir(), "draugh-qa-"));
   const screenshots = [];
@@ -336,7 +344,7 @@ async function runQa(options) {
   if (options.screenshotsDir) mkdirSync(options.screenshotsDir, { recursive: true });
   try {
     db = await resolveDatabase();
-    server = await startTempServer({ repoRoot: REPO_ROOT, databaseUrl: db.url, tempDir });
+    server = await startTempServer({ repoRoot, databaseUrl: db.url, tempDir });
     const { token } = await apiJson(server.apiOrigin, "POST", "/auth/grants", {
       body: { instance: "qa-agent@local", write: true, edit: true },
     });

@@ -60,12 +60,12 @@ export function runTask(task) {
   });
 }
 
-export async function runSuite(tasks, runner = runTask) {
-  const started = performance.now();
+export async function runSuite(tasks, runner = runTask, now = () => performance.now()) {
+  const started = now();
   const results = await Promise.all(tasks.map((task) => runner(task)));
-  const totalMs = Math.round(performance.now() - started);
+  const totalMs = Math.round(now() - started);
   const failed = results.filter((result) => result.code !== 0);
-  return { ok: failed.length === 0, totalMs, results, failed };
+  return { ok: !failed.length, totalMs, results, failed };
 }
 
 export function formatSummary(report) {
@@ -80,17 +80,28 @@ export function formatSummary(report) {
   return lines.join("\n");
 }
 
-if (import.meta.main) {
-  const mode = process.argv[2] ?? "all";
-  const tasks = SUITES[mode];
+export async function runCheck(
+  argv,
+  {
+    suites = SUITES,
+    runner = runTask,
+    now = () => performance.now(),
+    writeOut = (text) => process.stdout.write(text),
+    writeErr = (text) => process.stderr.write(text),
+  } = {},
+) {
+  const mode = argv[0] ?? "all";
+  const tasks = suites[mode];
   if (!tasks) {
-    console.error(`Unknown check mode "${mode}". Expected one of: ${Object.keys(SUITES).join(", ")}`);
-    process.exit(2);
+    writeErr(`Unknown check mode "${mode}". Expected one of: ${Object.keys(suites).join(", ")}\n`);
+    return 2;
   }
-  const report = await runSuite(tasks);
+  const report = await runSuite(tasks, runner, now);
   for (const failure of report.failed) {
-    process.stderr.write(`\n--- ${failure.name} failed (exit ${failure.code}) ---\n${failure.output}`);
+    writeErr(`\n--- ${failure.name} failed (exit ${failure.code}) ---\n${failure.output}`);
   }
-  console.log(formatSummary(report));
-  process.exit(report.ok ? 0 : 1);
+  writeOut(`${formatSummary(report)}\n`);
+  return report.ok ? 0 : 1;
 }
+
+if (import.meta.main) process.exit(await runCheck(process.argv.slice(2)));
