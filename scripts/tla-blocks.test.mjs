@@ -37,27 +37,29 @@ function actionBodies(source) {
 test("shows every statement of every action in every model, in order", async () => {
   const files = globSync("models/*.tla.ts");
   expect(files.length).toBeGreaterThan(40);
-  for (const file of files) {
-    const source = readFileSync(file, "utf8");
-    const { invariants, properties } = parseConfig((await compile({ source, fileName: file })).config);
-    const bodies = actionBodies(source);
-    const actions = blocksOf(source, [...invariants, ...properties]).filter((each) => each.kind === "Action");
-    expect(actions.length, file).toBeGreaterThan(0);
-    for (const action of actions) {
-      const body = bodies.get(action.id.split(":").at(-1));
-      const statements = ts.isBlock(body) ? body.statements : [body];
-      const shown = tokens(action.rows.flatMap((each) => each.values).join("\n"));
-      for (const statement of statements)
-        expect(inOrder(tokens(statement.getText()), shown), `${file} ${action.id}: ${statement.getText()}`).toBe(true);
-      expect(
-        inOrder(
-          statements.flatMap((statement) => tokens(statement.getText())),
-          shown,
-        ),
-        action.id,
-      ).toBe(true);
-    }
-  }
+  await Promise.all(
+    files.map(async (file) => {
+      const source = readFileSync(file, "utf8");
+      const { invariants, properties } = parseConfig((await compile({ source, fileName: file })).config);
+      const bodies = actionBodies(source);
+      const actions = blocksOf(source, [...invariants, ...properties]).filter((each) => each.kind === "Action");
+      expect(actions.length, file).toBeGreaterThan(0);
+      for (const action of actions) {
+        const body = bodies.get(action.id.split(":").at(-1));
+        const statements = ts.isBlock(body) ? body.statements : [body];
+        const shown = tokens(action.rows.flatMap((each) => each.values).join("\n"));
+        for (const statement of statements)
+          expect(inOrder(tokens(statement.getText()), shown), `${file} ${action.id}: ${statement.getText()}`).toBe(true);
+        expect(
+          inOrder(
+            statements.flatMap((statement) => tokens(statement.getText())),
+            shown,
+          ),
+          action.id,
+        ).toBe(true);
+      }
+    }),
+  );
 }, 60_000);
 
 test("keeps statements it does not recognise as their code", () => {

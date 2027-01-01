@@ -11,7 +11,7 @@ function makeScrollable(el: HTMLElement, max: number): HTMLElement {
     clientHeight: { value: 100 },
     scrollHeight: { value: 100 + max },
     // why: Safari keeps only whole pixels.
-    scrollTop: { get: () => top, set: (next: number) => (top = Math.trunc(next)) },
+    scrollTop: { get: () => top, set: (next: number) => { top = Math.trunc(next); } },
   });
   return el;
 }

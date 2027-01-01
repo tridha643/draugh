@@ -1,21 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactElement } from "react";
 import { App } from "./App";
 import type { WorkspaceNav } from "./hooks/boardPanels";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { sandboxOrigin } from "./engine/server-sync/cardUrls";
 import { DEFAULT_BOARD_SLUG } from "../../src/domain/identifiers";
-import { findTrustedSourceFrame } from "./engine/frameTrust";
-import { parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
-import { activeHost, createDefaultRouter, hasOpenDialog, portalTarget } from "./host";
+import { activeHost, createDefaultRouter } from "./host";
 import {
   ACTIVE_BOARD_KEY,
   DRAWER_MAX_PX,
   SEED_WORKSPACE,
-  adjacentBoardId,
-  boardSwitchStep,
   markSeen,
   nextUnread,
   projectGroups,
@@ -25,7 +20,7 @@ import {
 } from "./engine/workspace";
 import { WorkspaceClient } from "./engine/workspaceClient";
 import { readStoredValue, writeStoredValue } from "./deskStorage";
-import { blocksWorkspaceShortcut, boardJumpTarget } from "./hooks/workspaceShortcuts";
+import { useDeskNavigation } from "./useDeskNavigation";
 import { useSidebarOpen } from "./useSidebarOpen";
 import { useWorkspaceEdits } from "./useWorkspaceEdits";
 import { useWorkspacePalette } from "./useWorkspacePalette";
@@ -36,7 +31,12 @@ const REFRESH_DEBOUNCE_MS = 150;
 
 const BASE_TITLE = "Draugh";
 
-export function Desk(): ReactElement {
+interface DeskProps {
+  readonly AppView?: ComponentType<ComponentProps<typeof App>>;
+  readonly SidebarView?: ComponentType<ComponentProps<typeof WorkspaceSidebar>>;
+}
+
+export function Desk({ AppView = App, SidebarView = WorkspaceSidebar }: DeskProps): ReactElement {
   const host = useMemo(activeHost, []);
   const router = useMemo(() => host.router ?? createDefaultRouter(), [host]);
   const client = useMemo(() => new WorkspaceClient(), []);
@@ -131,38 +131,7 @@ export function Desk(): ReactElement {
   );
   const onCardRevealed = useCallback(() => setRevealCardId(null), []);
 
-  const groupsRef = useRef(groups);
-  groupsRef.current = groups;
-  const switchBoard = useCallback((step: -1 | 1) => {
-    const next = adjacentBoardId(groupsRef.current, boardIdRef.current, step);
-    if (next !== null) setChosenBoard(next);
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const target = boardJumpTarget(e, groupsRef.current);
-      const step = boardSwitchStep(e);
-      if ((target === null && step === 0) || blocksWorkspaceShortcut(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (target !== null) setChosenBoard(target);
-      else if (step !== 0) switchBoard(step);
-    };
-    const onMessage = (e: MessageEvent): void => {
-      const msg = parseBridgeMessage(e.data);
-      if (msg?.kind !== "switch-board" && msg?.kind !== "asset") return;
-      const frame = findTrustedSourceFrame(e, portalTarget().querySelectorAll("iframe"), sandboxOrigin());
-      if (frame === null) return;
-      if (msg.kind === "asset") void sendCardAsset(frame.contentWindow, msg.path);
-      else if (!hasOpenDialog()) switchBoard(msg.step);
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("message", onMessage);
-    };
-  }, [switchBoard]);
+  useDeskNavigation(groups, boardId, setChosenBoard);
 
   const openFeed = useCallback(() => setFeedOpen(true), []);
   const closeFeed = useCallback(() => setFeedOpen(false), []);
@@ -170,7 +139,7 @@ export function Desk(): ReactElement {
   useEffect(() => {
     const pending = pendingRef.current;
     const flush = (): void => {
-      for (const commit of [...pending.values()]) void commit();
+      for (const commit of pending.values()) void commit();
     };
     window.addEventListener("pagehide", flush);
     return () => {
@@ -206,7 +175,7 @@ export function Desk(): ReactElement {
 
   return (
     <div className="desk">
-      <App
+      <AppView
         key={boardId}
         boardId={boardId}
         workspacePalette={workspacePalette}
@@ -219,7 +188,7 @@ export function Desk(): ReactElement {
         onCardRevealed={onCardRevealed}
       />
       {!readonly && (
-      <WorkspaceSidebar
+      <SidebarView
         hideBrand={host.hideBrand === true}
         groups={groups}
         activeBoardId={boardId}

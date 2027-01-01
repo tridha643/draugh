@@ -248,7 +248,7 @@
   },
   "web-card-heights": {
     "web/src/hooks/useAutoFitHeights.ts#sendAutoFit": "25c0b4bf94ce",
-    "web/src/hooks/useAutoFitHeights.ts#flushAutoFits": "fab567905862",
+    "web/src/hooks/useAutoFitHeights.ts#flushAutoFits": "565fea376a64",
     "web/src/primitives/liveCardFrames.ts#heightKey": "1503a355d624",
     "web/src/hooks/usePageCatchUp.ts#onHide": "8b4dc3bd315c",
     "models/web-card-heights.tla.ts": "aca698f20985"

@@ -306,7 +306,8 @@ it("requires a remote endpoint for Grok while allowing private MCP tokens", asyn
 });
 
 function reviewFixture(client: { name: string; redirect: string }, grants: unknown[]) {
-  const replace = vi.fn();
+  const redirected = Promise.withResolvers<string>();
+  const replace = vi.fn((url: string) => redirected.resolve(url));
   vi.stubGlobal("location", { pathname: "/login", search: "?oauth=signed", replace });
   const requests: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
@@ -327,12 +328,12 @@ function reviewFixture(client: { name: string; redirect: string }, grants: unkno
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
   };
-  return { replace, requests, name };
+  return { replace, redirected: redirected.promise, requests, name };
 }
 
 it("reviews the registered callback and scopes, then returns only the authorization code to Grok", async () => {
   const redirect = "https://connector.example/callback";
-  const { replace, requests, name } = reviewFixture({ name: "Grok Bot", redirect }, []);
+  const { replace, redirected, requests, name } = reviewFixture({ name: "Grok Bot", redirect }, []);
   await vi.waitFor(() => expect(host.textContent).toContain(redirect));
   expect(requests).toEqual([{ action: "review", request: "signed" }]);
   expect(host.textContent).toContain("connector.example wants access");
@@ -348,7 +349,8 @@ it("reviews the registered callback and scopes, then returns only the authorizat
   expect(replace).not.toHaveBeenCalled();
   flushSync(() => edit!.click());
   button("Approve").click();
-  await vi.waitFor(() => expect(replace).toHaveBeenCalledWith(redirect + "?code=single-use"));
+  expect(await redirected).toBe(redirect + "?code=single-use");
+  expect(replace).toHaveBeenCalledWith(redirect + "?code=single-use");
   expect(requests[1]).toEqual({
     action: "approve",
     request: "signed",

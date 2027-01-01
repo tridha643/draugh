@@ -7,16 +7,15 @@ export function outlinePath(outline: readonly (readonly number[])[]): string {
   if (outline.length < 2) return "";
   const first = outline[0];
   if (!first) return "";
-  const parts: string[] = new Array(outline.length + 2);
-  parts[0] = `M ${coordOf(first, 0).toFixed(2)} ${coordOf(first, 1).toFixed(2)} Q`;
+  const parts: string[] = [`M ${coordOf(first, 0).toFixed(2)} ${coordOf(first, 1).toFixed(2)} Q`];
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
     const ax = coordOf(a, 0);
     const ay = coordOf(a, 1);
-    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + coordOf(b, 0)) * 0.5).toFixed(2)} ${((ay + coordOf(b, 1)) * 0.5).toFixed(2)}`;
+    parts.push(`${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + coordOf(b, 0)) * 0.5).toFixed(2)} ${((ay + coordOf(b, 1)) * 0.5).toFixed(2)}`);
   }
-  parts[outline.length + 1] = "Z";
+  parts.push("Z");
   return parts.join(" ");
 }
 

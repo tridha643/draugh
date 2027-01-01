@@ -167,15 +167,24 @@ it("offers a new pick instead of measuring once the Card has a new revision", as
 });
 
 it("copies the measurements or a message for an agent, and says when it can't", async () => {
+  const nextNotice = () => {
+    const done = Promise.withResolvers<string>();
+    onNotify.mockImplementationOnce((message: string) => done.resolve(message));
+    return done.promise;
+  };
   await open();
+  const first = nextNotice();
   act(() => button("Copy")!.click());
   expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/^Size: 80 × 20px/));
+  await first;
+  const second = nextNotice();
   act(() => button("Copy for agent")!.click());
   expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/^Draugh element on Board rail\nCard: plan \(card id: plan\)/));
-  await vi.waitFor(() => expect(onNotify).toHaveBeenLastCalledWith("Copied. Paste it to your agent"));
+  expect(await second).toBe("Copied. Paste it to your agent");
+  const failed = nextNotice();
   writeText.mockRejectedValueOnce(Error("denied"));
   act(() => button("Copy")!.click());
-  await vi.waitFor(() => expect(onNotify).toHaveBeenLastCalledWith("Couldn’t copy to clipboard"));
+  expect(await failed).toBe("Couldn’t copy to clipboard");
   expect(addNote).not.toHaveBeenCalled();
 });
 

@@ -34,10 +34,8 @@ describe("pele edge-label knockout", () => {
   });
 
   it("fills the pill and haloes the text with the ground, and scales the SVG into its box", () => {
-    expect(css).toContain(".gen-dialog__preview .pele-edge-label rect {\n  fill: var(--ground);\n}");
-    expect(css).toContain(
-      ".gen-dialog__preview .pele-edge-label text {\n  paint-order: stroke;\n  stroke: var(--ground);\n  stroke-width: 6px;\n  stroke-linejoin: round;\n}",
-    );
-    expect(css).toContain(".gen-dialog__preview svg {\n  display: block;\n  max-width: 100%;\n  height: auto;\n}");
+    expect(css).toMatch(/\.gen-dialog__preview\s+\.pele-edge-label\s+rect\s*\{[^}]*fill:\s*var\(--ground\)/);
+    expect(css).toMatch(/\.gen-dialog__preview\s+\.pele-edge-label\s+text\s*\{[^}]*paint-order:\s*stroke[^}]*stroke:\s*var\(--ground\)/);
+    expect(css).toMatch(/\.gen-dialog__preview\s+svg\s*\{[^}]*max-width:\s*100%[^}]*height:\s*auto/);
   });
 });

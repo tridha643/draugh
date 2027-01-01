@@ -27,7 +27,7 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
   const { fillStyle, arrowheadStart, arrowheadEnd, highlighter, label, fontFamily, align, verticalAlign, labelColor, richText, autoSize, ...shared } = patch;
   const styled = { ...shape, ...shared };
   if (styled.kind === "stroke") return highlighter === undefined ? styled : { ...styled, highlighter };
-  const textStyle = definedTextStyle(patch);
+  const textStyle = definedTextStyle({ fontFamily, align, verticalAlign, labelColor, richText, autoSize });
   if (styled.kind === "text") return { ...styled, ...textStyle };
   const rough: RigRoughShape = styled;
   const updated = {
@@ -35,7 +35,7 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
     ...((rough.label || label !== undefined) && textStyle),
     ...(label !== undefined && { label }),
   };
-  if (isLineShape(rough)) return { ...styled, ...updated, ...definedArrowheads(patch) };
+  if (isLineShape(rough)) return { ...styled, ...updated, ...definedArrowheads({ arrowheadStart, arrowheadEnd }) };
   return { ...styled, ...growLabel({ ...updated, ...(fillStyle && { fillStyle }) }) };
 }
 

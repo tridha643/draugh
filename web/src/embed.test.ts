@@ -29,15 +29,33 @@ const mount = async (host: DraughHost, board: Record<string, unknown> = {}): Pro
   const fetchMock = stubFetch(board);
   const el = document.createElement("div");
   document.body.append(el);
-  const ready = new Promise<void>((done) => {
-    const onReady = host.onReady;
-    host = { ...host, onReady: () => (onReady?.(), done()) };
-  });
+  const ready = Promise.withResolvers<void>();
+  const onReady = host.onReady;
+  host = { ...host, onReady: () => (onReady?.(), ready.resolve()) };
   const handle = mountViewer(el, host);
-  await ready;
-  await new Promise((done) => setTimeout(done, 50));
+  await ready.promise;
   const shadow = el.shadowRoot;
   if (shadow === null) throw new Error("viewer did not mount");
+  const expectedPalette = typeof board.palette === "string" ? board.palette : "light";
+  const expectReadonly = host.readonly === true || board.readonly === true;
+  const expectedCards = Array.isArray(board.cards) ? board.cards.length : 0;
+  const expectedMarks = Array.isArray(board.marks) ? board.marks.length : 0;
+  const expectedInk = Array.isArray(board.ink) ? board.ink.length : 0;
+  await vi.waitFor(
+    () => {
+      expect(shadow.querySelector(".draugh-root .app")).not.toBeNull();
+      expect(el.dataset.palette).toBe(expectedPalette);
+      if (expectReadonly) {
+        expect(shadow.querySelector(".app")?.hasAttribute("data-readonly")).toBe(true);
+        expect(shadow.querySelector(".canvas")?.getAttribute("data-tool")).toBe("hand");
+        expect(shadow.querySelector(".ws-rail, .ws-toggle")).toBeNull();
+      }
+      if (expectedCards > 0) expect(shadow.querySelectorAll(".card")).toHaveLength(expectedCards);
+      if (expectedMarks > 0) expect(shadow.querySelectorAll(".mark-note")).toHaveLength(expectedMarks);
+      if (expectedInk > 0) expect(shadow.querySelectorAll("[data-ink-id]")).toHaveLength(expectedInk);
+    },
+    { interval: 5 },
+  );
   mounted = { el, handle, fetchMock, shadow };
   return mounted;
 };
@@ -89,9 +107,9 @@ describe("mountViewer", () => {
     });
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true }));
     const ask = '[aria-label="Ask about selection"]';
-    await vi.waitFor(() => expect(shadow.querySelector("button" + ask)).not.toBeNull());
+    await vi.waitFor(() => expect(shadow.querySelector("button" + ask)).not.toBeNull(), { interval: 5 });
     shadow.querySelector<HTMLButtonElement>("button" + ask)!.click();
-    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).not.toBeNull());
+    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).not.toBeNull(), { interval: 5 });
     const field = shadow.querySelector<HTMLTextAreaElement>("textarea" + ask)!;
     const send = shadow.querySelector<HTMLButtonElement>(".gen-btn--primary")!;
     expect(Array.from(shadow.querySelectorAll("figcaption"), (el) => el.textContent)).toEqual(["v3 · Plan", "v7 · Change"]);
@@ -102,18 +120,18 @@ describe("mountViewer", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
     type("x".repeat(8000));
-    await vi.waitFor(() => expect(shadow.querySelector(".gen-dialog__status")?.textContent).toContain("Shorten"));
+    await vi.waitFor(() => expect(shadow.querySelector(".gen-dialog__status")?.textContent).toContain("Shorten"), { interval: 5 });
     expect(send.disabled).toBe(true);
     type("How do these differ?");
-    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    await vi.waitFor(() => expect(send.disabled).toBe(false), { interval: 5 });
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     send.click();
-    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t save"));
+    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t save"), { interval: 5 });
     expect(field.value).toBe("How do these differ?");
     fetchMock.mockResolvedValueOnce(Response.json({ id: "m8" }))
       .mockResolvedValueOnce(Response.json({ markIds: ["m8"], seq: 3, submittedAt: "2026-01-01T00:00:00Z" }));
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
-    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).toBeNull());
+    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).toBeNull(), { interval: 5 });
     const marks = fetchMock.mock.calls.filter(([url]) => url === "/v1/marks");
     expect(marks).toHaveLength(2);
     const request = JSON.parse(marks[1]![1].body);
@@ -133,7 +151,7 @@ describe("mountViewer", () => {
     const { shadow, fetchMock } = await mount({ router: memoryRouter(null).router }, {
       cards: [{ id: "doc", title: "Plan", kind: "html", frame: { x: 0, y: 0, w: 640, h: 400 } }],
     });
-    const frame = await vi.waitUntil(() => shadow.querySelector<HTMLIFrameElement>("iframe.artifact-frame"));
+    const frame = await vi.waitUntil(() => shadow.querySelector<HTMLIFrameElement>("iframe.artifact-frame"), { interval: 5 });
     vi.stubGlobal("confirm", () => true);
     fetchMock.mockResolvedValueOnce(Response.json({ id: "m7", text: "Explain retries" }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }));
@@ -141,7 +159,7 @@ describe("mountViewer", () => {
       source: frame.contentWindow, origin: "null", data: { type: "desk:send-prompt", text: "Explain retries" },
     }));
 
-    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t send"));
+    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t send"), { interval: 5 });
     expect(shadow.querySelector('[data-mark-id="m7"]')?.getAttribute("data-send-state")).toBe("draft");
     expect(fetchMock).toHaveBeenCalledWith("/v1/feedback/submit", expect.objectContaining({
       body: JSON.stringify({ markIds: ["m7"], message: "Explain retries" }),
@@ -154,17 +172,20 @@ describe("mountViewer", () => {
       marks: [{ id: "m1", label: "#m1", cardId: null, status: "open", note: { text: "Shorter title", dx: 0, dy: 0 } }],
     });
     const swept: Element[] = [];
+    const noteSwept = Promise.withResolvers<void>();
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
     Element.prototype.animate = function (this: Element) {
       swept.push(this);
+      noteSwept.resolve();
       return { cancel: () => undefined } as Animation;
     };
     vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     try {
       shadow.querySelector<HTMLButtonElement>(".mark-note__copy")!.click();
-      await vi.waitFor(() => expect(swept).toEqual([shadow.querySelector(".mark-note")]));
+      await noteSwept.promise;
+      expect(swept).toEqual([shadow.querySelector(".mark-note")]);
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }));
-      await vi.waitFor(() => expect(shadow.querySelector(".card[data-selected]")).not.toBeNull());
+      await vi.waitFor(() => expect(shadow.querySelector(".card[data-selected]")).not.toBeNull(), { interval: 5 });
       window.dispatchEvent(new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }));
       expect(swept.at(-1)).toBe(shadow.querySelector(".card"));
     } finally {
@@ -208,11 +229,14 @@ describe("mountViewer", () => {
     const download = vi.spyOn(HTMLAnchorElement.prototype, "click");
     const blob = vi.spyOn(URL, "createObjectURL");
     const click = async (selector: string) => {
-      const button = await vi.waitFor(() => {
-        const element = shadow.querySelector<HTMLButtonElement>(selector);
-        if (!element) throw new Error("Missing " + selector);
-        return element;
-      });
+      const button = await vi.waitFor(
+        () => {
+          const element = shadow.querySelector<HTMLButtonElement>(selector);
+          if (!element) throw new Error("Missing " + selector);
+          return element;
+        },
+        { interval: 5 },
+      );
       button.click();
     };
     try {
@@ -225,18 +249,18 @@ describe("mountViewer", () => {
       files.items.add(file);
       picker.files = files.files;
       picker.dispatchEvent(new Event("change"));
-      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).not.toBeNull());
+      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).not.toBeNull(), { interval: 5 });
       expect(shadow.querySelector('[data-ink-id="original"]')).not.toBeNull();
       await click("[data-overflow-toggle] button");
       await click('[data-action="export-tldr"]');
-      await vi.waitFor(() => expect(shadow.textContent).toContain("Exported canvas"));
+      await vi.waitFor(() => expect(shadow.textContent).toContain("Exported canvas"), { interval: 5 });
       expect(download.mock.contexts).toMatchObject([{ download: "main.tldr" }]);
       const exported = blob.mock.calls[0]?.[0];
       if (!(exported instanceof Blob)) throw new Error("Missing exported file");
       const json = await exported.text();
       expect(JSON.parse(json).records.filter((r: { typeName: string }) => r.typeName === "shape")).toHaveLength(2);
       await click('button[aria-label^="Undo"]');
-      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).toBeNull());
+      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).toBeNull(), { interval: 5 });
       expect(shadow.querySelector('[data-ink-id="original"]')).not.toBeNull();
     } finally {
       blob.mockRestore();

@@ -449,7 +449,8 @@ it("keeps one artifact iframe through header controls, closes the card menu befo
 
 it("reverts to a picked older revision after confirmation and reports the outcome", async () => {
   const onNotify = vi.fn();
-  const onReverted = vi.fn();
+  const reverted = Promise.withResolvers<void>();
+  const onReverted = vi.fn(() => reverted.resolve());
   const client = fakeClient();
   const confirm = vi.fn(() => true);
   vi.stubGlobal("confirm", confirm);
@@ -463,8 +464,9 @@ it("reverts to a picked older revision after confirmation and reports the outcom
   flushSync(() => revert()?.click());
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(revert()?.disabled).toBe(true);
-  await vi.waitFor(() => expect(onReverted).toHaveBeenCalledTimes(1));
+  await reverted.promise;
+  expect(onReverted).toHaveBeenCalledTimes(1);
   expect(client.revertCard).toHaveBeenCalledWith("hero", REVS[0]?.sha);
   expect(onNotify).toHaveBeenCalledWith("Reverted Hero to v1");
-  expect(revert()?.disabled).toBe(false);
+  await vi.waitFor(() => expect(revert()?.disabled).toBe(false));
 });

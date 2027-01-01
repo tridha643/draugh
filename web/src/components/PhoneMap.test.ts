@@ -31,7 +31,9 @@ const drag = async (target: string, dx: number, dy: number, up = "pointerup") =>
 const click = (target: string) => act(async () => find(target).click());
 const hold = async () => {
   await send(BUTTON, "pointerdown", 100, 600);
-  await act(async () => new Promise((done) => setTimeout(done, 320)));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(320);
+  });
 };
 const centered = (): string | undefined => {
   const [, x = 0, y = 0, z = 1] = (/translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(find(".world").style.transform) ?? []).map(Number);
@@ -46,16 +48,25 @@ const start = async () => {
   root = createRoot(host);
   await act(async () => root.render(createElement(App, { boardId: "main", toasts: new ToastStore() })));
   await act(async () => vi.dynamicImportSettled());
-  await vi.waitFor(() => find(BUTTON));
-  await vi.waitFor(() => find(".card[data-card-id]"));
+  for (let step = 0; step < 20 && (!host.querySelector(BUTTON) || !host.querySelector(".card[data-card-id]")); step += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  find(BUTTON);
+  find(".card[data-card-id]");
   Object.assign(find(".canvas"), { setPointerCapture: () => undefined, hasPointerCapture: () => false });
 };
 const openCard = async (id: string) => {
   await click(BUTTON);
   await click(`[data-map-card="${id}"]`);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
 };
 
 beforeEach(async () => {
+  vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("hover: none") || query.includes("reduced-motion"), addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal("innerWidth", 390);
@@ -77,6 +88,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   Reflect.deleteProperty(navigator, "vibrate");
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

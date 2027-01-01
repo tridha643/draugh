@@ -64,7 +64,7 @@ export function useAutoFitHeights(session: BoardSession, shown: Board) {
   useEffect(retryBlockedFits, [shown.cards, shown.frames, shown.ink, shown.primitives, retryBlockedFits]);
 
   const flushAutoFits = useCallback((keepalive: boolean) => {
-    for (const id of [...autoFitOwedRef.current.keys()]) sendAutoFit(id, keepalive);
+    for (const id of autoFitOwedRef.current.keys()) sendAutoFit(id, keepalive);
   }, [sendAutoFit]);
 
   return { applyAutoFitHeight, retryBlockedFits, flushAutoFits };
