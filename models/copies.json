@@ -170,8 +170,8 @@
     "src/control/submit-feedback.ts#submitFeedback": "9c804d50e3bf",
     "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
     "src/adapters/kyber/history.ts#makeMutate": "4921d2240138",
-    "src/cli/relay-command.ts#deliver": "4956dba88fd8",
-    "src/cli/relay-command.ts#openQueue": "7b0f30a878ba",
+    "src/cli/relay-command.ts#deliver": "eee67a7947e1",
+    "src/cli/relay-command.ts#openQueue": "600120e00829",
     "models/hex-delivery.tla.ts": "4d7f7d88fb9d"
   },
   "review-receipts": {

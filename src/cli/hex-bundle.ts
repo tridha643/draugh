@@ -21,7 +21,10 @@ const manifest = Schema.Struct({
       ),
     ),
     events: Schema.Array(Schema.Struct({ kind: Schema.String, window_title: optionalText })),
-    transcript: Schema.Struct({ text: Schema.String }),
+    transcript: Schema.Struct({
+      text: Schema.String,
+      missing: Schema.optionalKey(Schema.Struct({ retry: Schema.optionalKey(Schema.Boolean) })),
+    }),
     note: optionalText,
     marks: Schema.Array(Schema.Struct({ id: Schema.String, frame: optionalText, description: Schema.String })),
     keyframes: Schema.Array(
@@ -48,13 +51,15 @@ export const readCapture = async (dir: string) => {
 };
 
 const frontTitles = ({ target, windows, events }: Capture) => {
-  if (target.mode === "window")
-    return [target.windowTitle, ...events.filter((e) => e.kind === "app_change").map((e) => e.window_title)];
-  if (target.mode !== "display") return [];
-  return (windows ?? []).map((snapshot) => {
+  const titles = [target.windowTitle, ...events.filter((e) => e.kind === "app_change").map((e) => e.window_title)];
+  if (target.mode === "window") return titles;
+  if (target.mode !== "display" || !windows?.length) return [];
+  // why: Hex can name the window under the ink even when another window has focus.
+  for (const snapshot of windows) {
     const [front, other] = snapshot.windows.filter((w) => w.frontmost);
-    return other ? undefined : front?.title;
-  });
+    titles.push(other ? undefined : front?.title);
+  }
+  return titles;
 };
 
 export const matchesTitle = (capture: Capture, name: string) => {

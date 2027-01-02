@@ -11,15 +11,12 @@ import {
 } from "../domain/workspace.ts";
 import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
 import { AssetStore } from "../ports/assets.ts";
-import { decodeBase64 } from "../domain/assets.ts";
-import { completeSheet, uniqueHexBoard, type HexRequest } from "../domain/hex.ts";
-import { submitFeedback } from "./submit-feedback.ts";
-import { requireHuman } from "./feedback.ts";
-import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
+import { NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
+import { submitHex } from "./submit-feedback.ts";
 import { makeDesignGuide, makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
 import { findIn } from "./workspace-registry.ts";
@@ -188,35 +185,10 @@ export const makeWorkspaceHandlers = (
         ),
     };
 
-    const submitHex = Effect.fn(function* (id: BoardId, req: HexRequest, caller: Caller) {
-      yield* requireHuman(caller, "submit Hex feedback");
-      const bytes = decodeBase64(req.dataBase64);
-      if (!bytes || !completeSheet(bytes, req.contentType))
-        return yield* new BadRequestError({ message: "invalid Hex contact sheet", issues: [] });
-      const asset = yield* uploadAsset({ bytes, contentType: req.contentType }, caller, assetPolicy);
-      // why: keep the asset pinned against eviction while locking the destination through commit.
-      return yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const board = uniqueHexBoard(registry.boards, id);
-          if (board?.name !== req.boardName || (board.generation ?? null) !== req.generation)
-            return yield* new ConflictError({ message: "Hex Board changed or ambiguous", currentBaseVersion: null });
-          const open = yield* ensureOpen(id);
-          return yield* submitFeedback(
-            {
-              idempotencyKey: req.id,
-              message: req.transcript,
-              markIds: [],
-              hex: { url: asset.url, notes: req.notes },
-            },
-            caller,
-          ).pipe(Effect.provideService(BoardStore, open.store), Effect.provideService(EventBus, open.bus));
-        }),
-      );
-    });
-
     return {
       main: main.handlers,
-      submitHex: (id, req, caller) => runAsset(submitHex(id, req, caller)),
+      submitHex: (id, req, caller) =>
+        runAsset(submitHex({ readRegistry, ensureOpen, assetPolicy, lock }, id, req, caller)),
       board: (id) => {
         const open = boards.get(id);
         return open !== undefined

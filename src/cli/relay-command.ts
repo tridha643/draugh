@@ -58,21 +58,32 @@ const openQueue = (db: DatabaseSync, folder: string, target: string, started: nu
   db.exec(`create table if not exists pairing(folder text primary key,target text,since integer);
            create table if not exists captures(id text primary key,target text,delivered integer)`);
   db.prepare(`insert into pairing values(?,?,?) on conflict(folder) do update set
-     target=excluded.target,since=excluded.since where target!=excluded.target`).run(folder, target, started);
-  const { since } = Schema.decodeUnknownSync(Schema.Struct({ since: Schema.Int }))(
-    db.prepare("select since from pairing where folder=?").get(folder),
+     target=excluded.target,since=excluded.since where target!=excluded.target and since<=excluded.since`).run(
+    folder,
+    target,
+    started,
   );
-  const claim = db.prepare("insert or ignore into captures values(?,?,0)");
+  const active = db.prepare("select 1 from pairing where folder=? and target=?");
+  const claim = db.prepare(`insert or ignore into captures
+    select ?,target,0 from pairing where folder=? and target=? and since<=?`);
   const pending = db.prepare("select 1 from captures where id=? and target=? and delivered=0");
   const finish = db.prepare("update captures set delivered=1 where id=?");
   return {
-    since,
-    pending(id: string) {
-      claim.run(id, target);
+    requireActive() {
+      if (!active.get(folder, target)) throw usageError("Held locally. Folder paired with another destination.");
+    },
+    pending(id: string, createdAtMs: number) {
+      claim.run(id, folder, target, createdAtMs);
       return pending.get(id, target) !== undefined;
     },
     delivered: (id: string) => finish.run(id),
   };
+};
+
+const holdReason = (capture: Awaited<ReturnType<typeof readCapture>>, name: string) => {
+  if (!matchesTitle(capture, name)) return "Held locally. Missing, different or changing Board title";
+  if (capture.transcript.missing?.retry) return "Waiting for Hex to finish transcription";
+  return null;
 };
 
 const connect = async (io: CliIo, folder: string, base: string, board: string, db: DatabaseSync, started: number) => {
@@ -85,15 +96,16 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
   const tell = new Map<string, string>();
   const stillPaired = async () => {
     const current = await server.destination();
+    queue.requireActive();
     return current?.generation === target.generation && current.boardName === target.boardName;
   };
   const deliver = async (name: string) => {
     const dir = join(folder, name);
     const capture = await readCapture(dir).catch(() => null);
     if (capture === null) return "Waiting for a complete Hex manifest";
-    if (capture.createdAtMs < queue.since) return null;
-    if (!matchesTitle(capture, target.boardName)) return "Held locally. Missing, different or changing Board title";
-    if (!queue.pending(capture.id)) return null;
+    if (!queue.pending(capture.id, capture.createdAtMs)) return null;
+    const reason = holdReason(capture, target.boardName);
+    if (reason !== null) return reason;
     const evidence = await readEvidence(dir, capture).catch(() => null);
     if (evidence === null) return "Waiting for a complete Hex contact sheet";
     if (!(await stillPaired())) return "Held locally. Board changed, settled or ambiguous";
@@ -107,6 +119,7 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
     return null;
   };
   return async () => {
+    queue.requireActive();
     let clear = true;
     for (const file of await readdir(folder, { withFileTypes: true })) {
       if (!file.isDirectory() || !file.name.endsWith(".hexannotation") || done.has(file.name)) continue;

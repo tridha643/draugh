@@ -18,6 +18,7 @@ import {
   type FakeWorkspaceStore,
 } from "../../test/fakes.ts";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
+import { assetAddress } from "../domain/assets.ts";
 import { boardListView } from "../domain/views.ts";
 import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, type WorkspaceHandlers } from "../domain/workspace.ts";
 import { AssetStore } from "../ports/assets.ts";
@@ -56,26 +57,34 @@ const retryFlow = async (workspace: WorkspaceHandlers) => {
 
 const nextEvent = async (iterator: AsyncIterator<DeskEvent>): Promise<DeskEvent> => (await iterator.next()).value;
 
+const hexSheet = Buffer.from("RIFF\x0c\0\0\0WEBPVP8 " + "\0".repeat(4));
+const hexRequest = {
+  id: "note",
+  boardName: "Main",
+  generation: null,
+  notes: ["Move"],
+  transcript: "Move",
+  contentType: "image/webp" as const,
+  dataBase64: hexSheet.toString("base64"),
+};
+
 describe("control/workspace", () => {
   it("rejects non-human Hex submissions and damaged sheets before creating a review", async () => {
     const { workspace, bus } = harness();
-    const req = {
-      id: "note",
-      boardName: "Main",
-      generation: null,
-      notes: ["Move"],
-      transcript: "Move",
-      contentType: "image/webp" as const,
-      dataBase64: "!",
-    };
-    await expect(workspace.submitHex(DEFAULT_BOARD_ID, req, agentCaller)).rejects.toMatchObject({
+    await expect(workspace.submitHex(DEFAULT_BOARD_ID, hexRequest, agentCaller)).rejects.toMatchObject({
       message: "Only humans may submit Hex feedback.",
     });
     for (const dataBase64 of ["!", "aGVsbG8="]) {
-      await expect(workspace.submitHex(DEFAULT_BOARD_ID, { ...req, dataBase64 }, humanCaller)).rejects.toMatchObject({
+      await expect(
+        workspace.submitHex(DEFAULT_BOARD_ID, { ...hexRequest, dataBase64 }, humanCaller),
+      ).rejects.toMatchObject({
         message: "invalid Hex contact sheet",
       });
     }
+    await expect(
+      workspace.submitHex(DEFAULT_BOARD_ID, { ...hexRequest, boardName: "Stale" }, humanCaller),
+    ).rejects.toMatchObject({ message: "Hex Board changed or ambiguous" });
+    expect(await workspace.openAsset(assetAddress(hexSheet, "webp").name)).toBeNull();
     expect(bus.log).toEqual([]);
   });
   it("drops a revoked agent's reservations on every board and tells open browsers", async () => {
@@ -614,6 +623,11 @@ describe("control/workspace assets", () => {
     await uploading;
     expect(order).toEqual(["board", "view", "feed", "upload"]);
     expect(await workspace.openAsset("missing.png")).toBeNull();
+
+    const pending = workspace.submitHex(DEFAULT_BOARD_ID, hexRequest, humanCaller);
+    await workspace.updateBoard(DEFAULT_BOARD_ID, { settled: true }, humanCaller);
+    releaseWrite();
+    await expect(pending).rejects.toMatchObject({ message: "Hex Board changed or ambiguous" });
   });
 
   it("memoizes view() and feed() via boardVersions probes and bounds feed limit cache to 16", async () => {

@@ -22,17 +22,22 @@ it("holds changes of app or display focus and missing or ambiguous titles", () =
   expect(matchesTitle({ ...capture, target: { mode: "window", windowTitle: "(1) Draft · Draugh" } }, "(1) Draft")).toBe(
     true,
   );
-  const display = { ...capture, target: { mode: "display" } };
+  const display = { ...capture, target: { mode: "display", windowTitle: title } };
   const front = { title, frontmost: true };
   const active = { windows: [{ title: "Private" }, front] };
   expect(matches({ ...capture, events: [{ kind: "click" }, { kind: "app_change", window_title: title }] })).toBe(true);
   expect(matches({ ...capture, events: [{ kind: "app_change", window_title: "Mail" }] })).toBe(false);
   expect(matches({ ...capture, target: { mode: "window" } })).toBe(false);
   expect(matches({ ...display, windows: [active] })).toBe(true);
+  expect(matches({ ...display, windows: [] })).toBe(false);
+  expect(matches({ ...display, windows: [active], target: { mode: "display", windowTitle: "Mail" } })).toBe(false);
+  expect(matches({ ...display, windows: [active], events: [{ kind: "app_change", window_title: "Mail" }] })).toBe(
+    false,
+  );
   expect(matches({ ...display, windows: [active, { windows: [{ ...front, title: "Mail" }] }] })).toBe(false);
   expect(matches({ ...display, windows: [{ windows: [front, front] }] })).toBe(false);
   expect(matches({ ...display, windows: [{ windows: [] }] })).toBe(false);
-  expect(matches({ ...display, target: { mode: "region" }, windows: [active] })).toBe(false);
+  expect(matches({ ...display, target: { mode: "region", windowTitle: title }, windows: [active] })).toBe(false);
   expect(matches(display)).toBe(false);
 });
 

@@ -33,7 +33,7 @@ const run = (argv = [...args(), "--once"]) =>
     fetchImpl,
     wait,
   });
-const capture = (id: string, createdAtMs = started, count = 1) => {
+const capture = (id: string, createdAtMs = started, count = 1, retry = false) => {
   const dir = join(folder, id + ".hexannotation");
   mkdirSync(dir, { recursive: true });
   const annotation = {
@@ -42,7 +42,7 @@ const capture = (id: string, createdAtMs = started, count = 1) => {
     createdAtMs,
     target: { mode: "window", windowTitle: "Demo · Draugh" },
     events: [],
-    transcript: { text: "test" },
+    transcript: retry ? { text: "", missing: { reason: "Downloading", retry } } : { text: "test" },
     marks: Array.from({ length: count }, (_, i) => ({ id: String(i), description: "arrow" })),
     keyframes: [],
     contactSheet: "contact-sheet.png",
@@ -165,4 +165,48 @@ it("backs off through ambiguity and a transient error, then skips completed or r
   expect(errors).toContainEqual(expect.stringContaining("Check the connection and human access"));
   expect(errors).toContainEqual(expect.stringContaining("Waiting for a complete Hex manifest"));
   expect(errors).toContainEqual(expect.stringContaining("Draugh HTTP 413"));
+});
+
+it("waits for Hex to replace a pending transcript before sending", async () => {
+  capture("pending", started, 1, true);
+  expect(await run()).toBe(1);
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("Waiting for Hex to finish transcription"));
+  expect(requests).toHaveLength(1);
+  capture("pending");
+  expect(await run()).toBe(0);
+  expect(requests.at(-1)?.body).toContain('"transcript":"test"');
+});
+
+it("stops a stale relay during upload preparation and retries its claim only on the original host", async () => {
+  capture("queued");
+  const other = [...args(), "--once"].map((s) => (s === url ? "https://second.example" : s));
+  let reads = 0;
+  let ticks = 0;
+  const result = await startCli(["relay", ...args()], {
+    home,
+    env: {},
+    signal: abort.signal,
+    log,
+    error,
+    fetchImpl: async (_, init) => {
+      if (init?.body) throw new Error("unexpected upload");
+      if (++reads === 2) {
+        vi.setSystemTime(started + 1);
+        expect(await run(other)).toBe(0);
+      }
+      return workspace();
+    },
+    wait: async () => {
+      if (++ticks === 2) abort.abort();
+    },
+  });
+  expect(result).toBe(0);
+  expect(reads).toBe(2);
+  expect(error).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenNthCalledWith(1, "Held locally. Folder paired with another destination.");
+  expect(error).toHaveBeenNthCalledWith(2, "Held locally. Folder paired with another destination.");
+  expect(requests).toHaveLength(1);
+  vi.setSystemTime(started + 2);
+  expect(await run()).toBe(0);
+  expect(requests.at(-1)?.body).toContain('"id":"queued"');
 });
