@@ -95,7 +95,7 @@ type DeltaChanges = Omit<HistoryDelta, "seq" | "markCounter">;
 
 interface CommitOptions {
   readonly markCounter?: number;
-  readonly revision?: { readonly card: StoredCard; readonly replay: Replay };
+  readonly revision?: { readonly card: StoredCard; readonly replay?: Replay };
 }
 
 const updateBoardHeader = async (
@@ -158,7 +158,7 @@ export const lockBoard = async (tx: ISql, key: string) => {
       { sha, author, message, at: new Date().toISOString(), card: opts.revision?.card },
       data,
     );
-    if (opts.revision) {
+    if (opts.revision?.replay) {
       const { replay, card } = opts.revision;
       replay.written.push(card);
       await saveIdempotencyEntry(tx, key, author, replay.idempotencyKey, {

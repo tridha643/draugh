@@ -33,7 +33,11 @@ const revisionFrame = async (m: Mutation, input: CommitCardInput, current?: Stor
   return input.placement(await readScene(m.tx, m.key));
 };
 
-const createRevision = async (m: Mutation, input: CommitCardInput, current?: StoredCard): Promise<StoredCard> => {
+export const createRevision = async (
+  m: Mutation,
+  input: CommitCardInput,
+  current?: StoredCard,
+): Promise<StoredCard> => {
   const { id, kind, content, author } = input;
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);

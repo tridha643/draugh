@@ -14,6 +14,7 @@ import { MCP_COMMANDS } from "./cli/mcp-commands.ts";
 import { manageDaemon } from "./cli/daemon-command.ts";
 import { withRuntime } from "./cli/desk-runtime.ts";
 import { serveBoards } from "./cli/serve-command.ts";
+import { relayCommand } from "./cli/relay-command.ts";
 import { watchCommand } from "./cli/watch-command.ts";
 import { PROJECT_ROOT } from "./cli/project-root.ts";
 
@@ -31,6 +32,7 @@ const USAGE = `Usage: draugh <command>
   read <card-id> [--raw]                  Card content + base version
   put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
+  relay connect --url https://host --board <id> --folder <Hex capture.folder>    Send new matching Hex annotations
   watch [--since seq] [--compact|--marks] Stream board events as NDJSON; --marks prints one line per Send to
                                           agent review (every board over --url unless --board is set)
   wait [--timeout 30] [--json|--tern]     Block until undelivered human marks arrive (delivered once)
@@ -61,6 +63,7 @@ const COMMANDS: ReadonlyMap<string, CliCommand> = new Map([
   ...MCP_COMMANDS,
   ["daemon", manageDaemon],
   ["serve", withRuntime(serveBoards)],
+  ["relay", relayCommand],
   ["watch", watchCommand],
 ]);
 

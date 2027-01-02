@@ -942,6 +942,7 @@ export const API_ROUTES = [
   route("GET", "/v1/marks/:id/crop.png", "read", "2x PNG of the crimson strokes over the target card"),
   route("POST", "/v1/marks/:id/reply", "write", "Record seen_by (seen, working, addressed) with an optional reply"),
   route("POST", "/v1/marks/:id/resolve", "edit", "Resolve a mark; agents only their own notes, human marks return 403"),
+  route("POST", "/v1/feedback/hex", "human", "Submit a Hex contact sheet and its Marks together"),
   route(
     "POST",
     "/v1/feedback/submit",

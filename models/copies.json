@@ -163,9 +163,22 @@
     "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76",
     "models/review-poll.tla.ts": "f4e3a29e3efb"
   },
+  "hex-delivery": {
+    "src/adapters/kyber/store.ts#priorSubmission": "ecd182742282",
+    "src/adapters/kyber/store.ts#submissionIdentity": "086bb77c71f5",
+    "src/adapters/kyber/hex.ts#saveHex": "bc24a815c6eb",
+    "src/control/submit-feedback.ts#submitFeedback": "42fd87711448",
+    "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
+    "src/adapters/kyber/history.ts#makeMutate": "4921d2240138",
+    "src/cli/relay-command.ts#deliver": "c44d42ee631b",
+    "src/cli/relay-command.ts#openQueue": "bf65b7a2c1b1",
+    "models/hex-delivery.tla.ts": "bea26e45c9f5"
+  },
   "review-receipts": {
-    "src/control/submit-feedback.ts#submitFeedback": "dc2964c6f576",
-    "src/adapters/kyber/store.ts#submitMarks": "036c53d622d7",
+    "src/adapters/kyber/store.ts#priorSubmission": "ecd182742282",
+    "src/adapters/kyber/store.ts#submissionIdentity": "086bb77c71f5",
+    "src/control/submit-feedback.ts#submitFeedback": "42fd87711448",
+    "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
     "src/ports/review.ts#isPendingReviewMark": "e3572ec125d8",
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90",
     "models/review-receipts.tla.ts": "3752c8847d9a"

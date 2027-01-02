@@ -1,5 +1,6 @@
 import { Duration, Effect, Stream } from "effect";
 import type { Caller, SubmitFeedbackRequest } from "../domain/api.ts";
+import type { HexEvidence } from "../domain/hex.ts";
 import { reviewMarks } from "../domain/events.ts";
 import type { SubmitFeedbackView } from "../domain/mark-views.ts";
 import { isPendingReviewMark } from "../ports/review.ts";
@@ -33,16 +34,18 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
-export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
+export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller, hex?: HexEvidence) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;
-  const picked = req.markIds ?? (yield* store.readMarks()).filter(isPendingReviewMark).map((mark) => mark.id);
+  const picked = hex
+    ? []
+    : (req.markIds ?? (yield* store.readMarks()).filter(isPendingReviewMark).map((mark) => mark.id));
   const trimmed = req.message?.trim();
   const message = trimmed === "" ? undefined : trimmed;
   const submittedAt = yield* nowIso;
   const receipt = yield* commitAndPublish(
     store.submitMarks,
-    [picked, submittedAt, caller.instance, req],
+    [picked, submittedAt, caller.instance, hex ? { ...req, hex } : req],
     "review.submitted",
     caller,
     (submission) => {

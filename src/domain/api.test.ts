@@ -466,6 +466,7 @@ describe("domain/api", () => {
       "GET /v1/marks/{id}/crop.png read",
       "POST /v1/marks/{id}/reply write",
       "POST /v1/marks/{id}/resolve edit",
+      "POST /v1/feedback/hex human",
       "POST /v1/feedback/submit human",
       "GET /v1/feedback/status human",
       "GET /v1/stream read",
