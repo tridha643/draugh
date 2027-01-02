@@ -86,7 +86,8 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
     const current = await server.destination();
     return current?.generation === target.generation && current.boardName === target.boardName;
   };
-  const deliver = async (dir: string, name: string) => {
+  const deliver = async (name: string) => {
+    const dir = join(folder, name);
     const capture = await readCapture(dir).catch(() => null);
     if (!capture) return "Waiting for a complete Hex manifest";
     if (capture.createdAtMs < queue.since) return null;
@@ -108,7 +109,7 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
     let clear = true;
     for (const file of await readdir(folder, { withFileTypes: true })) {
       if (!file.isDirectory() || !file.name.endsWith(".hexannotation") || done.has(file.name)) continue;
-      const reason = await deliver(join(folder, file.name), file.name);
+      const reason = await deliver(file.name);
       if (reason === null) done.add(file.name);
       else {
         if (tell.get(file.name) !== reason) io.error(`${file.name}: ${reason}`);
@@ -144,7 +145,7 @@ export const relayCommand: CliCommand = async (ctx) => {
     const scan = await start();
     return (await scan()) ? 0 : 1;
   }
-  let scan: Awaited<ReturnType<typeof connect>> | undefined;
+  let scan: Awaited<ReturnType<typeof start>> | undefined;
   let delay = 1000;
   while (!io.signal.aborted) {
     try {

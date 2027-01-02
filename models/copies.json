@@ -38,7 +38,7 @@
     "models/capture-renderer.tla.ts": "905e65046099"
   },
   "card-placement": {
-    "src/adapters/kyber/cards.ts#revisionFrame": "8904d0fef485",
+    "src/adapters/kyber/cards.ts#revisionFrame": "180955b77e13",
     "src/control/cards.ts#autoPlacement": "1ce90dc553dc",
     "models/card-placement.tla.ts": "7a4cc5350d3e"
   },
@@ -166,11 +166,11 @@
   "hex-delivery": {
     "src/adapters/kyber/store.ts#priorSubmission": "ecd182742282",
     "src/adapters/kyber/store.ts#submissionIdentity": "086bb77c71f5",
-    "src/adapters/kyber/hex.ts#saveHex": "bc24a815c6eb",
+    "src/adapters/kyber/hex.ts#saveHex": "eca592a5ad58",
     "src/control/submit-feedback.ts#submitFeedback": "42fd87711448",
     "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
     "src/adapters/kyber/history.ts#makeMutate": "4921d2240138",
-    "src/cli/relay-command.ts#deliver": "c44d42ee631b",
+    "src/cli/relay-command.ts#deliver": "fd83abff8cf3",
     "src/cli/relay-command.ts#openQueue": "bf65b7a2c1b1",
     "models/hex-delivery.tla.ts": "bea26e45c9f5"
   },

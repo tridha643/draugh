@@ -16,23 +16,12 @@ import { readScene } from "./tables.ts";
 export const saveHex = async (m: Mutation, hex: HexEvidence, author: InstanceId, submittedAt: string) => {
   const { tx, key, seq } = m;
   const id = Schema.decodeSync(CardId)(`hex-${randomUUID()}`);
-  const content = JSON.stringify({ url: hex.url, alt: "Hex annotation" });
+  const title = "Hex annotation";
+  const content = JSON.stringify({ url: hex.url, alt: title });
   const size = resolveFrame("image", content, undefined);
   const obstacles = placementObstacles(await readScene(tx, key));
   const frame = { ...size, ...autoCardOrigin(obstacles, null, size) };
-  const message = "Hex annotation";
-  const card = await createRevision(m, {
-    id,
-    author,
-    kind: "image",
-    title: message,
-    content,
-    frame,
-    baseVersion: null,
-    edges: undefined,
-    message,
-    idempotencyKey: id,
-  });
+  const card = await createRevision(m, { id, author, kind: "image", title, content, frame });
   await saveBody(tx, key, card.baseVersion, content);
   await upsertCardRow(tx, key, card);
   const { x, y, w, h } = frame;
@@ -54,7 +43,7 @@ export const saveHex = async (m: Mutation, hex: HexEvidence, author: InstanceId,
     resolvedAt: null,
   }));
   for (const mark of marks) await upsertMarkRow(tx, key, mark);
-  await m.commit({ upsertCards: [card], upsertMarks: marks }, message, author, {
+  await m.commit({ upsertCards: [card], upsertMarks: marks }, title, author, {
     markCounter: m.markCounter + marks.length,
     revision: { card },
   });
