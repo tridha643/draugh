@@ -15,6 +15,7 @@
     "migrate": "node src/main.ts migrate",
     "kyber": "node scripts/kyber.mjs",
     "test": "vitest run",
+    "test:browser": "playwright test -c test/browser/playwright.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit --fast",
     "lint": "oxlint -c oxlint.config.ts src test models && oxlint -c web/oxlint.config.ts web/src",
     "fmt": "oxfmt src test",
