@@ -44,6 +44,6 @@ export const uniqueHexBoard = <T extends { readonly name: string; readonly id: s
 ) => {
   const match = boards.find((b) => b.id === id);
   if (!match || match.settled) return null;
-  const name = withoutUnread(match.name);
-  return boards.some((b) => b.id !== id && withoutUnread(b.name) === name) ? null : match;
+  const names = new Set([match.name, withoutUnread(match.name)]);
+  return boards.some((b) => b.id !== id && (names.has(b.name) || names.has(withoutUnread(b.name)))) ? null : match;
 };

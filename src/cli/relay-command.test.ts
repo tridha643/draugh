@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -80,12 +80,13 @@ it("requires connect, a folder, a valid Board ID and a bare HTTPS origin", async
     ["con", "nect", ...valid.slice(1)],
     ["start", ...valid.slice(1)],
     valid.slice(0, -2),
-    valid.filter((s) => s !== "--board" && s !== "demo"),
+    [...follow(), "--board=demo"],
+    [...follow(), "--bord", "demo"],
     valid.map((s) => (s === "demo" ? "!" : s)),
     ...["invalid", "http://example.org", url + "/path"].map((base) => valid.map((s) => (s === url ? base : s))),
   ]) {
     expect(await run([...argv, "--once"])).toBe(1);
-    expect(error).toHaveBeenLastCalledWith(expect.stringContaining("Usage: draugh relay connect"));
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining("Usage: draugh relay"));
   }
   expect(requests).toHaveLength(0);
 });
@@ -209,4 +210,120 @@ it("stops a stale relay during upload preparation and retries its claim only on 
   vi.setSystemTime(started + 2);
   expect(await run()).toBe(0);
   expect(requests.at(-1)?.body).toContain('"id":"queued"');
+});
+
+const follow = () => ["connect", "--url", url, "--folder", folder];
+const otherBoard = { id: "ideas", name: "Ideas", settled: false, generation: "b" };
+const annotate = (id: string, title: string, extra = {}) => {
+  capture(id);
+  const path = join(folder, id + ".hexannotation", "annotation.json");
+  const pkg = JSON.parse(readFileSync(path, "utf8"));
+  Object.assign(pkg.annotation, { target: { mode: "window", windowTitle: title + " · Draugh" } }, extra);
+  writeFileSync(path, JSON.stringify(pkg));
+};
+
+it("follows two accessible Boards in one process and holds a mixed sheet and a display without a window list", async () => {
+  annotate("first", "Demo");
+  const sent: string[] = [];
+  let lookups = 0;
+  let tick = 0;
+  const result = await startCli(["relay", ...follow()], {
+    home,
+    env: {},
+    signal: abort.signal,
+    log,
+    error,
+    fetchImpl: async (input, init) => {
+      if (!init?.body) {
+        lookups++;
+        return Response.json({ boards: tick ? [board, otherBoard] : [board] });
+      }
+      const body = JSON.parse(String(init.body));
+      sent.push([input, body.id, body.boardName, body.generation].join(" "));
+      return receipt();
+    },
+    wait: async () => {
+      if (++tick === 1) {
+        annotate("second", "(2) Ideas");
+        annotate("mixed", "Demo", { events: [{ kind: "app_change", t: 200, window_title: "Ideas · Draugh" }] });
+        annotate("unsupported", "Demo", { target: { mode: "display" } });
+      }
+      if (tick === 3) abort.abort();
+    },
+  });
+  expect(result).toBe(0);
+  expect(lookups).toBe(6);
+  expect(sent).toEqual([
+    url + "/v1/feedback/hex?board=demo first Demo a",
+    url + "/v1/feedback/hex?board=ideas second Ideas b",
+  ]);
+  expect(log).toHaveBeenCalledWith("Watching " + folder + " for accessible Draugh Boards");
+  expect(error).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("A shared sheet cannot be split"));
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("Linux display routing is unsupported"));
+});
+
+it("never redirects a lost receipt to a recreated Board or a newly unambiguous title", async () => {
+  const once = [...follow(), "--once"];
+  annotate("demo", "Demo");
+  replies.push(workspace(), workspace(), new Response(null, { status: 503 }));
+  expect(await run(once)).toBe(1);
+  const current = { ...board, generation: "recreated" };
+  respond = () => Response.json({ boards: [current] });
+  expect(await run(once)).toBe(1);
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("Original Board unavailable or ambiguous"));
+  annotate("conflict", "Ideas");
+  respond = () => Response.json({ boards: [current, otherBoard, { ...board, name: "(1) Ideas" }] });
+  expect(await run(once)).toBe(1);
+  respond = () => Response.json({ boards: [current, otherBoard] });
+  expect(await run(once)).toBe(1);
+  expect(requests.filter((r) => r.body)).toHaveLength(1);
+});
+
+it("lists pending packages and clears them when Hex finishes, including in the same process", async () => {
+  capture("late", started, 1, true);
+  let ticks = 0;
+  wait = async () => {
+    if (++ticks === 1) {
+      await run(["held"]);
+      capture("late");
+    } else abort.abort();
+  };
+  expect(await run(args())).toBe(0);
+  expect(log).toHaveBeenCalledWith(
+    JSON.stringify([{ name: "late.hexannotation", reason: "Waiting for Hex to finish transcription" }], null, 2),
+  );
+  expect(requests.filter((r) => r.body)).toHaveLength(1);
+  expect(await run(["held"])).toBe(0);
+  expect(log).toHaveBeenLastCalledWith("[]");
+});
+
+it("requires consistent display records and an accessible Board", async () => {
+  annotate("screen", "Demo", {
+    target: { mode: "display", windowTitle: "Demo · Draugh" },
+    windows: [{ windows: [{ title: "Demo · Draugh", frontmost: true }] }],
+  });
+  annotate("elsewhere", "Foreign");
+  expect(await run([...follow(), "--once"])).toBe(1);
+  expect(requests.filter((r) => r.body)).toHaveLength(1);
+  expect(error).toHaveBeenCalledWith(
+    expect.stringContaining("elsewhere.hexannotation: Held locally. No single accessible Board"),
+  );
+  expect(await run(["held"])).toBe(0);
+  expect(log).toHaveBeenLastCalledWith(expect.stringContaining("elsewhere.hexannotation"));
+});
+
+it("retries a failed upload without blocking later Boards", async () => {
+  annotate("a", "Demo");
+  annotate("b", "Ideas");
+  respond = (init) => {
+    if (!init.body) return Response.json({ boards: [board, otherBoard] });
+    return JSON.parse(String(init.body)).id === "a" ? new Response(null, { status: 503 }) : receipt();
+  };
+  expect(await run([...follow(), "--once"])).toBe(1);
+  expect(log).toHaveBeenCalledWith("Sent 1 Mark to ideas");
+  expect(await run(["held"])).toBe(0);
+  expect(log).toHaveBeenLastCalledWith(
+    JSON.stringify([{ name: "a.hexannotation", reason: "Waiting to retry delivery" }], null, 2),
+  );
 });

@@ -42,5 +42,11 @@ it("requires an active matching Board even if unread badges obscure a duplicate 
   expect(uniqueHexBoard([other], "a")).toBeNull();
   expect(uniqueHexBoard([{ ...board, settled: true }], "a")).toBeNull();
   expect(uniqueHexBoard([board, { ...other, name: "(12) Demo" }], "a")).toBeNull();
+  const nested = [
+    { ...board, name: "(1) Demo" },
+    { ...other, name: "(2) (1) Demo" },
+  ];
+  expect(uniqueHexBoard(nested, "a")).toBeNull();
+  expect(uniqueHexBoard(nested, "b")).toBeNull();
   expect(withoutUnread("Review (42) Draft")).toBe("Review (42) Draft");
 });

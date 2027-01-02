@@ -15,6 +15,7 @@ import { MCP_COMMANDS } from "./cli/mcp-commands.ts";
 import { manageDaemon } from "./cli/daemon-command.ts";
 import { withRuntime } from "./cli/desk-runtime.ts";
 import { serveBoards } from "./cli/serve-command.ts";
+import { installedRelay } from "./cli/relay-service.ts";
 import { relayCommand } from "./cli/relay-command.ts";
 import { watchCommand } from "./cli/watch-command.ts";
 import { PROJECT_ROOT } from "./cli/project-root.ts";
@@ -33,7 +34,8 @@ const USAGE = `Usage: draugh <command>
   read <card-id> [--raw]                  Card content + base version
   put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
-  relay connect --url https://host --board <id> --folder <Hex capture.folder>    Send new matching Hex annotations
+  relay connect|install --url https://host [--board <id>] --folder <Hex capture.folder>
+  relay status|held|stop|uninstall       Manage the Hex login service
   watch [--since seq] [--compact|--marks] Stream board events as NDJSON; --marks prints one line per Send to
                                           agent review (every board over --url unless --board is set)
   wait [--timeout 30] [--json|--tern]     Block until undelivered human marks arrive (delivered once)
@@ -83,6 +85,10 @@ const withExeDevToken = (cli: ParsedCli, io: CliIo): CliIo => {
 };
 
 const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number> => {
+  if (cmd === "relay" && cli.pos.join(" ") === "run") {
+    const worker = installedRelay(io);
+    return dispatch(cmd, worker.cli, worker.io);
+  }
   const command = COMMANDS.get(cmd);
   if (command === undefined) {
     io.log(USAGE);

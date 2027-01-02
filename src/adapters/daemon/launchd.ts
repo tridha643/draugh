@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 
 export const DAEMON_LABEL = "com.desk.daemon";
 
-const xmlEscape = (str: string): string =>
+export const xmlEscape = (str: string): string =>
   str
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
