@@ -209,6 +209,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  browser:
+    name: Board in Chromium and WebKit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
+      - run: pnpm test:browser
+
   mutate-plan:
     name: Plan mutations
     if: github.event_name == 'pull_request' || inputs.full_mutations
