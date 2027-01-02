@@ -26,14 +26,19 @@ import { withReplay, withReplayedCards } from "./replay.ts";
 import { readScene } from "./tables.ts";
 import { prepareIncomingEdges, checkTree } from "./incoming-edges.ts";
 
-const revisionFrame = async (m: Mutation, input: CommitCardInput, current?: StoredCard) => {
+type RevisionInput = Pick<
+  CommitCardInput,
+  "id" | "kind" | "title" | "content" | "frame" | "placement" | "kits" | "meta" | "author"
+>;
+
+const revisionFrame = async (m: Mutation, input: RevisionInput, current?: StoredCard) => {
   const known = input.frame ?? current?.frame;
   if (known !== undefined) return known;
   if (input.placement === undefined) return resolveFrame(input.kind, input.content, undefined);
   return input.placement(await readScene(m.tx, m.key));
 };
 
-const createRevision = async (m: Mutation, input: CommitCardInput, current?: StoredCard): Promise<StoredCard> => {
+export const createRevision = async (m: Mutation, input: RevisionInput, current?: StoredCard): Promise<StoredCard> => {
   const { id, kind, content, author } = input;
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);

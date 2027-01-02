@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { request, Server } from "node:http";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,8 @@ import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { boardKey } from "./adapters/kyber/database.ts";
 import { TOOL_LIST } from "./adapters/mcp/server.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
-import { seedRegistry } from "./domain/workspace.ts";
+import { followReviews } from "./adapters/mcp/follow-reviews.ts";
+import { DEFAULT_BOARD_ID, seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
 import { instanceContent } from "./domain/card-props.ts";
 import { parseCliArgs } from "./cli/cli-args.ts";
@@ -997,6 +998,180 @@ describe("main serve, enrollment, ack, watch", () => {
       },
     });
     expect(served.code).toBe(0);
+  });
+
+  it("delivers a completed Hex package once across offline and lost replies", async () => {
+    const cli = makeCli({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const folder = cli.root;
+    const dir = join(folder, "chart-note.hexannotation");
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const url = "https://test.exe.xyz";
+    const args = ["relay", "connect", "--url", url, "--folder", folder, "--board", "main", "--once"];
+    expect((await cli.run(args.map((s) => (s === url ? "http://test.exe.xyz" : s)))).code).toBe(1);
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const post = (path: string, body: unknown) =>
+          fetch(api + path, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+        const { token } = await (await post("/auth/grants", { instance: "hex@agent", write: false })).json();
+        const abort = new AbortController();
+        const arrivals = new EventEmitter();
+        const arrived = once(arrivals, "review");
+        const notices: string[] = [];
+        const follower = followReviews(
+          {
+            baseUrl: api,
+            boardId: DEFAULT_BOARD_ID,
+            token,
+            since: 0,
+            fetchImpl: fetch,
+            signal: abort.signal,
+            reconnectMs: 5,
+          },
+          (notice) => {
+            notices.push(notice);
+            arrivals.emit("review");
+          },
+        );
+        let offline = false;
+        let lost = true;
+        const requests: string[] = [];
+        const run = () =>
+          cli.run(args, {
+            fetchImpl: async (input, init) => {
+              expect(init?.redirect).toBe("error");
+              expect(String(input)).toMatch(/^https:\/\/test\.exe\.xyz\//u);
+              if (init?.body) {
+                if (offline) throw new Error("offline");
+                requests.push(String(init.body));
+              }
+              const res = await fetch(String(input).replace(url, api), init);
+              if (init?.body && lost) {
+                lost = false;
+                throw new Error("lost reply");
+              }
+              return res;
+            },
+          });
+        try {
+          expect(await run()).toMatchObject({ code: 0 });
+          mkdirSync(dir);
+          const write = (title: string) =>
+            writeFileSync(
+              join(dir, "annotation.json"),
+              JSON.stringify({
+                formatVersion: 1,
+                annotation: {
+                  version: 1,
+                  id: "chart-note",
+                  createdAtMs: Date.now(),
+                  durationMs: 3200,
+                  target: {
+                    mode: "window",
+                    app: "Example",
+                    windowTitle: title,
+                    displayId: 1,
+                    frame: { x: 0, y: 0, width: 400, height: 300, scale: 1 },
+                  },
+                  transcript: {
+                    source: "hex",
+                    text: "Move this",
+                    segments: [{ t0: 400, t1: 1050, text: "Move this" }],
+                  },
+                  strokes: [{ t0: 600, t1: 790, fw: 400, fh: 300, pts: [1000, 2000, 0, 5000, 2000, 190] }],
+                  marks: [
+                    {
+                      id: "m1",
+                      strokes: [0],
+                      t0: 600,
+                      t1: 790,
+                      boxNorm: [0.1, 0.2, 0.5, 0.2],
+                      shape: "line",
+                      description: "underline",
+                      frame: "frames/frame-01.png",
+                    },
+                  ],
+                  events: [],
+                  keyframes: [
+                    { index: 1, t: 790, reason: "mark", file: "frames/frame-01.png", event: "underline", markId: "m1" },
+                  ],
+                  contactSheet: "contact-sheet.png",
+                  video: "recording.mp4",
+                  audio: "audio.wav",
+                },
+              }),
+            );
+          writeFileSync(join(dir, "annotation.json"), "{");
+          expect((await run()).err).toContain("manifest");
+          write("Private · Draugh");
+          expect((await run()).err).toContain("title");
+          write("(1) Main · Draugh");
+          writeFileSync(join(dir, "contact-sheet.png"), png.subarray(0, 16));
+          expect((await run()).err).toContain("contact sheet");
+          writeFileSync(join(dir, "contact-sheet.png"), png);
+          offline = true;
+          expect((await run()).err).toContain("offline");
+          const snapshot = async () => (await fetch(api + "/v1/board")).json();
+          expect((await snapshot()).cards).toHaveLength(0);
+          offline = false;
+          expect((await run()).err).toContain("lost reply");
+          expect(await run()).toMatchObject({ code: 0 });
+          cpSync(dir, join(folder, "copy.hexannotation"), { recursive: true });
+          expect(await run()).toMatchObject({ code: 0 });
+          expect(requests).toHaveLength(2);
+          expect(requests[0]).toBe(requests[1]);
+          expect(requests[0]).not.toMatch(/recording|windowTitle|audio.wav|frame-01/);
+          await arrived;
+          expect(notices[0]).toContain("Move this");
+          const board = await snapshot();
+          expect(board.cards).toHaveLength(1);
+          const [card] = board.cards;
+          expect(card.kind).toBe("image");
+          expect(board.openMarks).toMatchObject([
+            {
+              id: "m1",
+              text: "Move this\nFrame 1 · underline",
+              submittedAt: expect.any(String),
+              target: { cardId: card.id },
+            },
+          ]);
+          const { content } = await (await fetch(api + "/v1/cards/" + card.id)).json();
+          expect(Buffer.from(await (await fetch(api + JSON.parse(content).url)).arrayBuffer())).toEqual(png);
+          const body = JSON.parse(requests[0]!);
+          expect((await post("/v1/feedback/hex?board=main", { ...body, notes: ["changed"] })).status).toBe(409);
+          const stale = await post("/v1/feedback/hex?board=main", { ...body, generation: "old" });
+          expect(stale.status).toBe(409);
+          expect(await stale.json()).toMatchObject({ error: { message: "Hex Board changed or ambiguous" } });
+          const missing = await post("/v1/feedback/hex", body);
+          expect(missing.status).toBe(400);
+          expect(await missing.json()).toMatchObject({ error: { message: "expected an explicit Hex Board" } });
+          expect(
+            (
+              await fetch(api + "/v1/feedback/hex?board=main", {
+                method: "POST",
+                headers: { authorization: "Bearer " + token },
+                body: requests[0]!,
+              })
+            ).status,
+          ).toBe(403);
+          expect((await snapshot()).seq).toBe(1);
+          expect((await post("/v1/boards", { projectId: "default", name: "(1) Main" })).ok).toBe(true);
+          expect((await run()).err).toContain("ambiguous");
+          expect((await post("/v1/feedback/hex?board=main", { ...body, id: "ambiguous" })).status).toBe(409);
+          expect(notices).toHaveLength(1);
+        } finally {
+          abort.abort();
+          await follower;
+        }
+      },
+    });
+    expect(served).toMatchObject({ code: 0, err: "" });
   });
 
   it("wakes a connected thread with a sent review, also after a restart", async () => {

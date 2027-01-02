@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SubmitFeedbackRequest } from "../../../domain/api.ts";
+import { HexRequest } from "../../../domain/hex.ts";
 import { DEFAULT_BOARD_ID } from "../../../domain/workspace.ts";
 import { BadRequestError, NotFoundError } from "../../../ports/errors.ts";
 import { decodeRequestInput } from "../request-body.ts";
@@ -35,6 +36,11 @@ const feedbackStatus = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 export const feedbackRoutes = {
+  "POST /v1/feedback/hex": jsonBodyRoute(200, HexRequest, (req, ctx) => {
+    if (ctx.url.searchParams().get("board") !== ctx.boardId)
+      throw new BadRequestError({ message: "expected an explicit Hex Board", issues: [] });
+    return ctx.opts.workspace.submitHex(ctx.boardId, req, ctx.caller);
+  }),
   "POST /v1/feedback/submit": jsonBodyRoute(200, SubmitFeedbackRequest, (req, ctx) =>
     ctx.handlers.submitFeedback(
       decodeRequestInput(SubmitFeedbackRequest, { ...req, ...idempotencyFields(ctx.req) }, "submit feedback"),

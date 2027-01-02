@@ -38,7 +38,7 @@
     "models/capture-renderer.tla.ts": "905e65046099"
   },
   "card-placement": {
-    "src/adapters/kyber/cards.ts#revisionFrame": "8904d0fef485",
+    "src/adapters/kyber/cards.ts#revisionFrame": "180955b77e13",
     "src/control/cards.ts#autoPlacement": "1ce90dc553dc",
     "models/card-placement.tla.ts": "7a4cc5350d3e"
   },
@@ -163,9 +163,23 @@
     "src/adapters/mcp/events.ts#batchOf": "e58c0804ed76",
     "models/review-poll.tla.ts": "f4e3a29e3efb"
   },
+  "hex-delivery": {
+    "src/adapters/kyber/store.ts#priorSubmission": "ecd182742282",
+    "src/adapters/kyber/store.ts#submissionIdentity": "086bb77c71f5",
+    "src/adapters/kyber/hex.ts#saveHex": "eca592a5ad58",
+    "src/control/submit-feedback.ts#submitFeedback": "9c804d50e3bf",
+    "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
+    "src/adapters/kyber/history.ts#makeMutate": "4921d2240138",
+    "src/cli/relay-command.ts#deliver": "f7a4479474b1",
+    "src/cli/relay-command.ts#submit": "5fbbf38d0578",
+    "src/cli/relay-queue.ts#openQueue": "6c9f2212e246",
+    "models/hex-delivery.tla.ts": "4d7f7d88fb9d"
+  },
   "review-receipts": {
-    "src/control/submit-feedback.ts#submitFeedback": "dc2964c6f576",
-    "src/adapters/kyber/store.ts#submitMarks": "036c53d622d7",
+    "src/adapters/kyber/store.ts#priorSubmission": "ecd182742282",
+    "src/adapters/kyber/store.ts#submissionIdentity": "086bb77c71f5",
+    "src/control/submit-feedback.ts#submitFeedback": "9c804d50e3bf",
+    "src/adapters/kyber/store.ts#submitMarks": "f2087852a31b",
     "src/ports/review.ts#isPendingReviewMark": "e3572ec125d8",
     "src/ports/review.ts#resolveSubmittedMarks": "5a00d82a4a90",
     "models/review-receipts.tla.ts": "3752c8847d9a"

@@ -8,6 +8,7 @@ import type {
   PatchFrameRequest,
   SubmitFeedbackRequest,
 } from "../domain/api.ts";
+import type { HexEvidence } from "../domain/hex.ts";
 import type { Scene } from "../domain/placement.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
@@ -147,7 +148,7 @@ export interface BoardStoreShape {
     ids: ReadonlyArray<MarkId>,
     submittedAt: string,
     author: InstanceId,
-    request: SubmitFeedbackRequest,
+    request: SubmitFeedbackRequest & { readonly hex?: HexEvidence },
     eventOf?: MutationEvent<Submission>,
   ) => Effect.Effect<Submission, InternalError | ConflictError | BadRequestError | NotFoundError>;
   readonly readMarks: () => Effect.Effect<ReadonlyArray<MarkRecord>, InternalError>;

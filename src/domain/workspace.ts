@@ -1,4 +1,6 @@
 import { Option, Schema } from "effect";
+import type { HexRequest } from "./hex.ts";
+import type { SubmitFeedbackView } from "./mark-views.ts";
 import type { Caller, DeskApiHandlers } from "./api.ts";
 import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
 import { Palette, type BoardSummary } from "./board.ts";
@@ -246,6 +248,7 @@ export interface WorkspaceHandlers {
   readonly disconnectThread: (id: BoardId, url: string, caller: Caller) => Promise<void>;
   readonly deliverReviews: () => Promise<void>;
   readonly dropWebhooks: (instance: InstanceId) => Promise<void>;
+  readonly submitHex: (id: BoardId, req: HexRequest, caller: Caller) => Promise<SubmitFeedbackView>;
   readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
   readonly readAsset: (name: string) => Promise<Uint8Array | null>;
   readonly openAsset: (name: string) => Promise<AssetContent | null>;

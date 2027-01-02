@@ -16,6 +16,7 @@ import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
+import { submitHex } from "./submit-feedback.ts";
 import { makeDesignGuide, makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 import { type BoardEventTap, publishSignal, linkBus, tapEvent } from "./workspace-signals.ts";
 import { findIn } from "./workspace-registry.ts";
@@ -103,7 +104,7 @@ export const makeWorkspaceHandlers = (
           },
         },
         store: ports.store,
-        bus: ports.bus,
+        bus: Context.get(boardContext, EventBus),
         scope,
       }));
     };
@@ -186,6 +187,8 @@ export const makeWorkspaceHandlers = (
 
     return {
       main: main.handlers,
+      submitHex: (id, req, caller) =>
+        runAsset(submitHex({ readRegistry, ensureOpen, assetPolicy, lock }, id, req, caller)),
       board: (id) => {
         const open = boards.get(id);
         return open !== undefined

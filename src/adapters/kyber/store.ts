@@ -15,6 +15,7 @@ import { cardWrites } from "./cards.ts";
 import { syncCanvasChanges } from "./canvas.ts";
 import { boardKey, runDatabaseCall } from "./database.ts";
 import { contentAt, makeMutate, restoreBoard, Refusal } from "./history.ts";
+import { saveHex } from "./hex.ts";
 import { initializeBoard } from "./import.ts";
 import {
   findMarkRetry,
@@ -38,6 +39,44 @@ const missingTarget = async (tx: ISql, key: string, target: MarkTarget) => {
   const present =
     target.cardId !== null ? await readCardRow(tx, key, target.cardId) : sceneHasTarget(await readScene(tx, key), ref);
   if (!present) return new Refusal(new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` }));
+};
+
+const submissionIdentity = (request: Parameters<BoardStoreShape["submitMarks"]>[3], author: string) => {
+  // why: a Hex capture has one identity across human sessions. Instance IDs always contain @.
+  const owner = request.hex ? "hex" : author;
+  const token = request.idempotencyKey;
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([request.hex ?? request.markIds, request.message]))
+    .digest("hex");
+  return { owner, token, fingerprint };
+};
+
+const priorSubmission = async (
+  tx: ISql,
+  key: string,
+  owner: string,
+  token: string | undefined,
+  fingerprint: string,
+) => {
+  if (token === undefined) return;
+  const [prior] = await tx<
+    { seq: string; submitted: string; ids: string[]; fingerprint: string }[]
+  >`select seq,submitted,ids,fingerprint from draugh_submissions where board=${key} and author=${owner} and token=${token}`;
+  if (prior) {
+    if (prior.fingerprint !== fingerprint)
+      return new Refusal(
+        new ConflictError({
+          message: "Idempotency-Key reused with a different payload",
+          currentBaseVersion: null,
+        }),
+      );
+    return {
+      seq: Number(prior.seq),
+      submittedAt: prior.submitted,
+      markIds: prior.ids.map((id) => decodeMarkId(id)),
+      replayed: true as const,
+    };
+  }
 };
 
 const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
@@ -145,40 +184,25 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         return { mark, changed: true };
       }, eventOf),
     submitMarks: (picked, submittedAt, author, request, eventOf) =>
-      mutate<Submission, BadRequestError | ConflictError | NotFoundError>(async ({ currentSeq, seq, commit, tx }) => {
-        const token = request.idempotencyKey;
-        const fingerprint = createHash("sha256")
-          .update(JSON.stringify([request.markIds, request.message]))
-          .digest("hex");
-        if (token !== undefined) {
-          const [prior] = await tx<
-            { seq: string; submitted: string; ids: string[]; fingerprint: string }[]
-          >`select seq,submitted,ids,fingerprint from draugh_submissions where board=${key} and author=${author} and token=${token}`;
-          if (prior) {
-            if (prior.fingerprint !== fingerprint)
-              return new Refusal(
-                new ConflictError({
-                  message: "Idempotency-Key reused with a different payload",
-                  currentBaseVersion: null,
-                }),
-              );
-            return {
-              seq: Number(prior.seq),
-              submittedAt: prior.submitted,
-              markIds: prior.ids.map((id) => decodeMarkId(id)),
-              replayed: true,
-            };
-          }
-        }
-        const marks = resolveSubmittedMarks(await readPickedMarks(tx, key, picked), request.markIds);
+      mutate<Submission, BadRequestError | ConflictError | NotFoundError>(async (m) => {
+        const { currentSeq, seq, commit, tx } = m;
+        const { hex } = request;
+        const { owner, token, fingerprint } = submissionIdentity(request, author);
+        const prior = await priorSubmission(tx, key, owner, token, fingerprint);
+        if (prior) return prior;
+        const marks = hex
+          ? await saveHex(m, hex, author, submittedAt)
+          : resolveSubmittedMarks(await readPickedMarks(tx, key, picked), request.markIds);
         if (!Array.isArray(marks)) return new Refusal(marks);
         const ids = marks.map((mark) => mark.id);
         if (!ids.length && !request.message?.trim())
           return { seq: currentSeq, submittedAt, markIds: ids, replayed: true };
         if (token !== undefined)
-          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${ids}::text[])`;
-        await stampSubmittedMarks(tx, key, marks, submittedAt);
-        await commit({ submitMarks: { ids, submittedAt } }, `submit review (${ids.length})`, author);
+          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${owner},${token},${fingerprint},${seq},${submittedAt},${ids}::text[])`;
+        if (!hex) {
+          await stampSubmittedMarks(tx, key, marks, submittedAt);
+          await commit({ submitMarks: { ids, submittedAt } }, `submit review (${ids.length})`, author);
+        }
         return { seq, submittedAt, markIds: ids, marks, replayed: false };
       }, eventOf),
     setPalette: (palette, author, eventOf) =>
