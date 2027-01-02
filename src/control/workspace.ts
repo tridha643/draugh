@@ -201,10 +201,15 @@ export const makeWorkspaceHandlers = (
           if (board?.name !== req.boardName || (board.generation ?? null) !== req.generation)
             return yield* new ConflictError({ message: "Hex Board changed or ambiguous", currentBaseVersion: null });
           const open = yield* ensureOpen(id);
-          return yield* submitFeedback({ idempotencyKey: req.id, message: req.transcript }, caller, {
-            url: asset.url,
-            notes: req.notes,
-          }).pipe(Effect.provideService(BoardStore, open.store), Effect.provideService(EventBus, open.bus));
+          return yield* submitFeedback(
+            {
+              idempotencyKey: req.id,
+              message: req.transcript,
+              markIds: [],
+              hex: { url: asset.url, notes: req.notes },
+            },
+            caller,
+          ).pipe(Effect.provideService(BoardStore, open.store), Effect.provideService(EventBus, open.bus));
         }),
       );
     });

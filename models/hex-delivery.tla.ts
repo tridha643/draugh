@@ -2,10 +2,10 @@
 let attempts = 0;
 let inFlight = 0;
 let committed = { receipt: false, cards: 0, marks: 0, reviews: 0 };
-let delivered = false;
+let deliveredAt: number | null = null;
 
 export const send = () => {
-  if (delivered || attempts === 2) return;
+  if (deliveredAt !== null || attempts === 2) return;
   attempts += 1;
   inFlight += 1;
 };
@@ -25,7 +25,7 @@ export const submitHex = (lostReply: boolean) => {
       reviews: committed.reviews + 1,
     };
   }
-  if (!lostReply) delivered = true;
+  if (!lostReply) deliveredAt = attempts;
 };
 
 export const receiptIncludesEvidenceMarkAndReviewOnce = () =>
@@ -33,4 +33,8 @@ export const receiptIncludesEvidenceMarkAndReviewOnce = () =>
   committed.marks === committed.reviews &&
   committed.reviews === (committed.receipt ? 1 : 0);
 
-export const deliveryRequiresReceipt = () => !delivered || committed.receipt;
+export const deliveryRequiresReceipt = () => deliveredAt === null || committed.receipt;
+
+export const noRetryAfterDelivery = () => deliveredAt === null || attempts === deliveredAt;
+
+export const onlySentRequestsCanFinish = () => inFlight >= 0 && inFlight <= attempts && attempts <= 2;

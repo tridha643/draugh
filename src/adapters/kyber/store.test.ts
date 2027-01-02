@@ -32,6 +32,31 @@ import { parseCatFileBatch } from "./import.ts";
 import { decodeStoredCard } from "./records.ts";
 
 describe("adapters/kyber/store", () => {
+  it("commits all Hex notes once even when another human retries the same package", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["welcome"]);
+      await run(store.createMark(markDraft("m1")));
+      const req = { idempotencyKey: "capture", hex: { url: "/a/sheet.webp", notes: ["One", "Two"] } };
+      const at = new Date().toISOString();
+      const saved = await run(store.submitMarks([], at, human, req));
+      expect(saved).toMatchObject({ markIds: ["m2", "m3"], replayed: false });
+      const again = await run(store.submitMarks([], at, agent, req));
+      expect(again).toMatchObject({ markIds: ["m2", "m3"], seq: saved.seq, replayed: true });
+      expect(await sql`select author from draugh_submissions where board=${boardKey(dir)}`).toMatchObject([
+        { author: "hex" },
+      ]);
+      const { cards, marks } = await run(store.snapshot());
+      const card = cards.find((c) => c.kind === "image")!;
+      expect(card.title).toBe("Hex annotation");
+      const { x, y, w } = card.frame;
+      expect(marks[0]?.submittedAt).toBeFalsy();
+      expect(marks.slice(1)).toMatchObject([
+        { text: "One", anchor: { x: x + w + 32, y } },
+        { text: "Two", anchor: { x: x + w + 32, y: y + 104 } },
+      ]);
+      expect(await run(store.nextMarkId())).toBe("m4");
+      expect(await messages(dir)).toEqual(["Hex annotation", "mark m1", "create welcome"]);
+    }));
   it("uses no Git or loose files and leaves earlier configuration intact", () =>
     withTempBoard(async (dir) => {
       writeFileSync(join(dir, ".gitignore"), "custom");

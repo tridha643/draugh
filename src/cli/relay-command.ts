@@ -1,7 +1,6 @@
 import { mkdir, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as wait } from "node:timers/promises";
 import { Schema } from "effect";
 import { uniqueHexBoard } from "../domain/hex.ts";
 import { BadRequestError } from "../ports/errors.ts";
@@ -60,7 +59,9 @@ const openQueue = (db: DatabaseSync, folder: string, target: string, started: nu
            create table if not exists captures(id text primary key,target text,delivered integer)`);
   db.prepare(`insert into pairing values(?,?,?) on conflict(folder) do update set
      target=excluded.target,since=excluded.since where target!=excluded.target`).run(folder, target, started);
-  const since = Number(db.prepare("select since from pairing where folder=?").get(folder)?.["since"]);
+  const { since } = Schema.decodeUnknownSync(Schema.Struct({ since: Schema.Int }))(
+    db.prepare("select since from pairing where folder=?").get(folder),
+  );
   const claim = db.prepare("insert or ignore into captures values(?,?,0)");
   const pending = db.prepare("select 1 from captures where id=? and target=? and delivered=0");
   const finish = db.prepare("update captures set delivered=1 where id=?");
@@ -77,7 +78,7 @@ const openQueue = (db: DatabaseSync, folder: string, target: string, started: nu
 const connect = async (io: CliIo, folder: string, base: string, board: string, db: DatabaseSync, started: number) => {
   const server = remote(io, base, board);
   const target = await server.destination();
-  if (!target) throw usageError("Held locally. Board missing, settled or name ambiguous.");
+  if (target === null) throw usageError("Held locally. Board missing, settled or name ambiguous.");
   const queue = openQueue(db, folder, JSON.stringify([base, board, target]), started);
   io.log(`Watching ${folder} for ${target.boardName} · Draugh (${board})`);
   const done = new Set<string>();
@@ -89,15 +90,15 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
   const deliver = async (name: string) => {
     const dir = join(folder, name);
     const capture = await readCapture(dir).catch(() => null);
-    if (!capture) return "Waiting for a complete Hex manifest";
+    if (capture === null) return "Waiting for a complete Hex manifest";
     if (capture.createdAtMs < queue.since) return null;
     if (!matchesTitle(capture, target.boardName)) return "Held locally. Missing, different or changing Board title";
     if (!queue.pending(capture.id)) return null;
     const evidence = await readEvidence(dir, capture).catch(() => null);
-    if (!evidence) return "Waiting for a complete Hex contact sheet";
+    if (evidence === null) return "Waiting for a complete Hex contact sheet";
     if (!(await stillPaired())) return "Held locally. Board changed, settled or ambiguous";
     const status = await server.send(JSON.stringify({ ...target, ...evidence }));
-    if (status) {
+    if (status !== 0) {
       done.add(name);
       return `Held locally. Draugh HTTP ${status}. Check the capture and restart the relay to retry.`;
     }
@@ -123,13 +124,14 @@ const connect = async (io: CliIo, folder: string, base: string, board: string, d
 
 const validated = (ctx: LocalCtx) => {
   const { cli } = ctx;
-  const base = remoteBase(ctx) ?? "";
-  const url = URL.parse(base);
-  const board = parseBoardId(cli.values.get("board") ?? "");
+  const base = remoteBase(ctx);
+  const url = URL.parse(String(base));
+  const id = cli.values.get("board") ?? "";
+  const board = parseBoardId(id);
   const path = cli.values.get("folder");
-  if (cli.pos.join(" ") !== "connect" || !path || !board || url?.protocol !== "https:" || base !== url.origin)
+  if (cli.pos.join(" ") !== "connect" || !path || !board || !url || url.protocol !== "https:" || base !== url.origin)
     throw usageError("Usage: draugh relay connect --url https://host --board <id> --folder <Hex capture.folder>");
-  return { base, board, path };
+  return { base: url.origin, board, path };
 };
 
 export const relayCommand: CliCommand = async (ctx) => {
@@ -160,7 +162,7 @@ export const relayCommand: CliCommand = async (ctx) => {
       );
       delay = Math.min(30000, delay * 2);
     }
-    await wait(delay, undefined, { signal: io.signal }).catch(() => undefined);
+    await io.wait(delay, undefined, { signal: io.signal }).catch(() => undefined);
   }
   return 0;
 };

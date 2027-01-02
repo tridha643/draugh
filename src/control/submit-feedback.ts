@@ -34,18 +34,19 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
-export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller, hex?: HexEvidence) {
+export const submitFeedback = Effect.fn(function* (
+  req: SubmitFeedbackRequest & { readonly hex?: HexEvidence },
+  caller: Caller,
+) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;
-  const picked = hex
-    ? []
-    : (req.markIds ?? (yield* store.readMarks()).filter(isPendingReviewMark).map((mark) => mark.id));
+  const picked = req.markIds ?? (yield* store.readMarks()).filter(isPendingReviewMark).map((mark) => mark.id);
   const trimmed = req.message?.trim();
   const message = trimmed === "" ? undefined : trimmed;
   const submittedAt = yield* nowIso;
   const receipt = yield* commitAndPublish(
     store.submitMarks,
-    [picked, submittedAt, caller.instance, hex ? { ...req, hex } : req],
+    [picked, submittedAt, caller.instance, req],
     "review.submitted",
     caller,
     (submission) => {

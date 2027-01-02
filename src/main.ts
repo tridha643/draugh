@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { setTimeout as wait } from "node:timers/promises";
 import { homedir } from "node:os";
 import { decodeDeskEnv } from "./domain/env.ts";
 import { type ParsedCli, optionalField, parseCliArgs } from "./cli/cli-args.ts";
@@ -106,6 +107,7 @@ const processIo = (): CliIo => ({
   log: (line) => console.log(line),
   error: (line) => console.error(line),
   fetchImpl: fetch,
+  wait,
   launchd: {},
   stdin: process.stdin,
   stdout: process.stdout,

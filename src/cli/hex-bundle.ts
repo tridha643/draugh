@@ -52,15 +52,16 @@ const frontTitles = ({ target, windows, events }: Capture) => {
     return [target.windowTitle, ...events.filter((e) => e.kind === "app_change").map((e) => e.window_title)];
   if (target.mode !== "display") return [];
   return (windows ?? []).map((snapshot) => {
-    const front = snapshot.windows.filter((w) => w.frontmost);
-    return front.length === 1 ? front[0]?.title : undefined;
+    const [front, other] = snapshot.windows.filter((w) => w.frontmost);
+    return other ? undefined : front?.title;
   });
 };
 
 export const matchesTitle = (capture: Capture, name: string) => {
   const titles = frontTitles(capture);
   const expected = name + " · Draugh";
-  return titles.length > 0 && titles.every((title) => title === expected || withoutUnread(title ?? "") === expected);
+  if (!titles.length) return false;
+  return titles.every((title) => title !== undefined && (title === expected || withoutUnread(title) === expected));
 };
 
 export const readEvidence = async (dir: string, capture: Capture) => {

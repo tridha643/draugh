@@ -57,6 +57,27 @@ const retryFlow = async (workspace: WorkspaceHandlers) => {
 const nextEvent = async (iterator: AsyncIterator<DeskEvent>): Promise<DeskEvent> => (await iterator.next()).value;
 
 describe("control/workspace", () => {
+  it("rejects non-human Hex submissions and damaged sheets before creating a review", async () => {
+    const { workspace, bus } = harness();
+    const req = {
+      id: "note",
+      boardName: "Main",
+      generation: null,
+      notes: ["Move"],
+      transcript: "Move",
+      contentType: "image/webp" as const,
+      dataBase64: "!",
+    };
+    await expect(workspace.submitHex(DEFAULT_BOARD_ID, req, agentCaller)).rejects.toMatchObject({
+      message: "Only humans may submit Hex feedback.",
+    });
+    for (const dataBase64 of ["!", "aGVsbG8="]) {
+      await expect(workspace.submitHex(DEFAULT_BOARD_ID, { ...req, dataBase64 }, humanCaller)).rejects.toMatchObject({
+        message: "invalid Hex contact sheet",
+      });
+    }
+    expect(bus.log).toEqual([]);
+  });
   it("drops a revoked agent's reservations on every board and tells open browsers", async () => {
     const { workspace, store, bus } = harness();
     await retryFlow(workspace);

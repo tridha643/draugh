@@ -1145,8 +1145,12 @@ describe("main serve, enrollment, ack, watch", () => {
           expect(Buffer.from(await (await fetch(api + JSON.parse(content).url)).arrayBuffer())).toEqual(png);
           const body = JSON.parse(requests[0]!);
           expect((await post("/v1/feedback/hex?board=main", { ...body, notes: ["changed"] })).status).toBe(409);
-          expect((await post("/v1/feedback/hex?board=main", { ...body, generation: "old" })).status).toBe(409);
-          expect((await post("/v1/feedback/hex", body)).status).toBe(400);
+          const stale = await post("/v1/feedback/hex?board=main", { ...body, generation: "old" });
+          expect(stale.status).toBe(409);
+          expect(await stale.json()).toMatchObject({ error: { message: "Hex Board changed or ambiguous" } });
+          const missing = await post("/v1/feedback/hex", body);
+          expect(missing.status).toBe(400);
+          expect(await missing.json()).toMatchObject({ error: { message: "expected an explicit Hex Board" } });
           expect(
             (
               await fetch(api + "/v1/feedback/hex?board=main", {

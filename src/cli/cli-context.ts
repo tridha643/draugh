@@ -1,3 +1,4 @@
+import type { setTimeout as wait } from "node:timers/promises";
 import { Context, ManagedRuntime, Schema } from "effect";
 import type { LaunchdRuntime } from "../adapters/daemon/launchd.ts";
 import type { Caller, DeskApiHandlers } from "../domain/api.ts";
@@ -26,6 +27,7 @@ export interface CliIo {
   readonly cwd: string;
   readonly home: string;
   readonly signal: AbortSignal;
+  readonly wait: typeof wait<void>;
   readonly untilShutdown: (urls: ServeUrls) => Promise<void>;
   readonly reviewDeliveryMs: number;
   readonly designPollMs: number;
